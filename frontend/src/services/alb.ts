@@ -1,0 +1,158 @@
+import request from './request';
+import { getWasmPlugins } from './plugin';
+
+// ALB P0 安全页服务：复用现有全局 Wasm 插件实例 API（/v1/global/plugin-instances），不新增后端。
+// 先例见 services/plugin.ts 的 getGlobalPluginInstance / updateGlobalPluginInstance。
+
+// GET /v1/global/plugin-instances/{name} 返回的实例结构（与后端 WasmPluginInstance 对齐）。
+// 实例不存在时后端返回 { pluginName, internal:false, enabled:false } 的占位对象（无 configurations）。
+export interface AlbPluginInstance {
+  pluginName: string;
+  enabled: boolean;
+  configurations?: Record<string, any>;
+  rawConfigurations?: string;
+  internal?: boolean;
+  pluginVersion?: string;
+  scope?: string;
+  target?: any;
+  version?: string;
+  [key: string]: any;
+}
+
+// PUT 请求体：{ pluginName, enabled, configurations, internal:false }。
+export interface AlbPluginInstancePayload {
+  pluginName: string;
+  enabled: boolean;
+  configurations: Record<string, any>;
+  internal: boolean;
+}
+
+// 获取全局指定插件实例。
+export const getGlobalInstance = (name: string): Promise<AlbPluginInstance> => {
+  return request.get<any, AlbPluginInstance>(`/v1/global/plugin-instances/${name}`);
+};
+
+// 新增/更新全局指定插件实例。body 至少包含 enabled 与 configurations；
+// pluginName 固定为路径上的 name，internal 默认 false（后端禁止更新 internal=true 的实例）。
+export const putGlobalInstance = (
+  name: string,
+  body: { enabled: boolean; configurations: Record<string, any>; pluginName?: string; internal?: boolean },
+): Promise<AlbPluginInstance> => {
+  const payload: AlbPluginInstancePayload = {
+    pluginName: name,
+    enabled: body.enabled,
+    configurations: body.configurations,
+    internal: body.internal === undefined ? false : body.internal,
+  };
+  return request.put<any, AlbPluginInstance>(`/v1/global/plugin-instances/${name}`, payload);
+};
+
+// 实例作用域：对应后端 WasmPluginInstancesController 的三组 plugin-instances 端点。
+// global -> /v1/global/plugin-instances/{name}
+// domain -> /v1/domains/{domainName}/plugin-instances/{name}
+// route  -> /v1/routes/{routeName}/plugin-instances/{name}
+export type AlbInstanceScope = 'global' | 'domain' | 'route';
+
+const scopedInstancePath = (scope: AlbInstanceScope, target: string | null | undefined, name: string): string => {
+  if (scope === 'domain' || scope === 'route') {
+    const segment = scope === 'domain' ? 'domains' : 'routes';
+    return `/v1/${segment}/${encodeURIComponent(target || '')}/plugin-instances/${name}`;
+  }
+  return `/v1/global/plugin-instances/${name}`;
+};
+
+// 获取指定作用域的插件实例。实例不存在时后端同样返回 enabled:false 的占位对象（无 configurations）。
+export const getScopedInstance = (
+  name: string,
+  scope: AlbInstanceScope,
+  target?: string | null,
+): Promise<AlbPluginInstance> => {
+  return request.get<any, AlbPluginInstance>(scopedInstancePath(scope, target, name));
+};
+
+// 新增/更新指定作用域的插件实例。body 语义与 putGlobalInstance 一致：
+// pluginName 固定为路径上的 name，internal 默认 false（后端禁止更新 internal=true 的实例）。
+export const putScopedInstance = (
+  name: string,
+  scope: AlbInstanceScope,
+  target: string | null | undefined,
+  body: { enabled: boolean; configurations: Record<string, any>; pluginName?: string; internal?: boolean },
+): Promise<AlbPluginInstance> => {
+  const payload: AlbPluginInstancePayload = {
+    pluginName: name,
+    enabled: body.enabled,
+    configurations: body.configurations,
+    internal: body.internal === undefined ? false : body.internal,
+  };
+  return request.put<any, AlbPluginInstance>(scopedInstancePath(scope, target, name), payload);
+};
+
+// 复用现有 Wasm 插件列表服务（services/plugin.ts 的 getWasmPlugins）。
+export const listWasmPlugins = (lang?: string): Promise<any> => {
+  return getWasmPlugins(lang || 'zh-CN');
+};
+
+// ---- 目标组流量策略（被动离群检测 / 会话保持 / 慢启动） ----
+// 后端契约：GET/PUT /v1/target-groups/{name}/policy
+// 响应体：{ outlierDetection, slowStart, session, writable, message }
+// - writable=false：后端不可写（如 DestinationRule 下发不可用），前端回退 localStorage；
+// - 404：端点不存在（后端未就绪），同样回退。这里用 validateStatus 容忍 404 并返回 null，
+//   避免触发 request 拦截器的全局错误弹窗；其余状态码仍走统一错误处理。
+// 字段语义对齐 Istio DestinationRule.trafficPolicy；注意后端字段名为 session
+//（前端表单沿用 sessionAffinity，由页面层做映射）。
+
+export interface AlbTgOutlierDetection {
+  enabled: boolean;
+  consecutive5xx: number;
+  interval: number; // 秒
+  baseEjectionTime: number; // 秒
+  maxEjectionPercent: number; // 0-100
+}
+
+export interface AlbTgSlowStart {
+  enabled: boolean;
+  window: number; // 秒
+  aggression: number; // >= 1
+}
+
+export interface AlbTgSession {
+  enabled: boolean;
+  cookieName: string;
+  ttl: number; // 秒，0 表示会话级 Cookie
+}
+
+export interface AlbTargetGroupPolicy {
+  outlierDetection: AlbTgOutlierDetection;
+  slowStart: AlbTgSlowStart;
+  session: AlbTgSession;
+  writable?: boolean;
+  message?: string;
+}
+
+// PUT 请求体：仅三个策略段，writable/message 由后端返回。
+export type AlbTargetGroupPolicyPayload = Pick<AlbTargetGroupPolicy, 'outlierDetection' | 'slowStart' | 'session'>;
+
+// 2xx 时拦截器解包为响应体（无 status 字段）；被 validateStatus 容忍的 404
+// 会以完整 AxiosResponse 返回（status=404），据此区分“端点不存在”。
+const is404Response = (res: any): boolean => !!res && typeof res === 'object' && res.status === 404;
+
+// 获取目标组策略；端点不存在（404）时返回 null，供前端回退 localStorage。
+export const getTargetGroupPolicy = (name: string): Promise<AlbTargetGroupPolicy | null> => {
+  return request
+    .get<any, any>(`/v1/target-groups/${encodeURIComponent(name)}/policy`, {
+      validateStatus: (s: number) => (s >= 200 && s < 300) || s === 404,
+    })
+    .then((res: any) => (is404Response(res) ? null : (res as AlbTargetGroupPolicy)));
+};
+
+// 保存目标组策略；端点不存在（404）时返回 null，供前端回退 localStorage。
+export const putTargetGroupPolicy = (
+  name: string,
+  payload: AlbTargetGroupPolicyPayload,
+): Promise<AlbTargetGroupPolicy | null> => {
+  return request
+    .put<any, any>(`/v1/target-groups/${encodeURIComponent(name)}/policy`, payload, {
+      validateStatus: (s: number) => (s >= 200 && s < 300) || s === 404,
+    })
+    .then((res: any) => (is404Response(res) ? null : (res as AlbTargetGroupPolicy)));
+};

@@ -1,0 +1,221 @@
+/* antd v6 uses css-in-js (auto-injected); no static antd.css import. */
+
+/* ==========================================================================
+   P2 theme tokens — default / compact / glass / dark
+   layout.tsx mirrors localStorage('hg-theme') onto <html data-hg-theme="…">
+   (before paint), so portaled overlays (dropdown/popover) share the variables.
+   Theme-sensitive colors flow through these tokens; no hardcoded conflicts.
+   ========================================================================== */
+:root {
+  --hg-grid-line: rgba(22, 119, 255, 0.045);
+  --hg-content-bg-color: #f7f9fc;
+  --hg-content-bg-image:
+    linear-gradient(to right, var(--hg-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--hg-grid-line) 1px, transparent 1px);
+  --hg-content-bg-size: 24px 24px;
+  --hg-header-bg: #ffffff;
+  --hg-sider-bg: #ffffff;
+  --hg-menu-text: #5f6b7a;
+  --hg-menu-hover-bg: rgba(0, 0, 0, 0.04);
+  --hg-menu-hover-text: #1f2733;
+  --hg-menu-selected-bg: #e6f4ff;
+  --hg-menu-selected-text: #1677ff;
+  --hg-card-bg: #ffffff;
+  --hg-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 12px rgba(0, 0, 0, 0.06);
+  --hg-card-shadow-hover: 0 2px 4px rgba(0, 0, 0, 0.06), 0 8px 20px rgba(0, 0, 0, 0.1);
+  --hg-btn-hover-shadow: 0 2px 8px rgba(15, 35, 72, 0.14);
+}
+
+/* dark: navy grid/sider/header; antd darkAlgorithm covers component internals */
+:root[data-hg-theme='dark'] {
+  --hg-grid-line: rgba(122, 162, 255, 0.07);
+  --hg-content-bg-color: #0d1220;
+  --hg-header-bg: #101728;
+  --hg-sider-bg: #101728;
+  --hg-menu-text: rgba(255, 255, 255, 0.72);
+  --hg-menu-hover-bg: rgba(255, 255, 255, 0.08);
+  --hg-menu-hover-text: #ffffff;
+  --hg-menu-selected-bg: rgba(22, 119, 255, 0.22);
+  --hg-menu-selected-text: #69b1ff;
+  --hg-card-bg: #151c2c;
+  --hg-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 12px rgba(0, 0, 0, 0.35);
+  --hg-card-shadow-hover: 0 2px 4px rgba(0, 0, 0, 0.45), 0 8px 20px rgba(0, 0, 0, 0.5);
+  --hg-btn-hover-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+/* glass: light gradient base + translucent blurred cards/header/sider */
+:root[data-hg-theme='glass'] {
+  --hg-content-bg-color: #eef3fb;
+  --hg-content-bg-image:
+    linear-gradient(to right, rgba(22, 119, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(22, 119, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(135deg, #e7efff 0%, #f8faff 48%, #e9f3ff 100%);
+  --hg-content-bg-size: 24px 24px, 24px 24px, 100% 100%;
+  --hg-header-bg: rgba(255, 255, 255, 0.72);
+  --hg-sider-bg: rgba(255, 255, 255, 0.66);
+  --hg-card-bg: rgba(255, 255, 255, 0.62);
+  --hg-card-shadow: 0 1px 2px rgba(31, 64, 104, 0.05), 0 4px 16px rgba(31, 64, 104, 0.08);
+  --hg-card-shadow-hover: 0 2px 4px rgba(31, 64, 104, 0.07), 0 8px 24px rgba(31, 64, 104, 0.13);
+}
+
+/* G1: single top bar — page header transparent & compact (no duplicate white bar) */
+.ant-pro-page-container {
+  background: transparent;
+}
+.ant-pro-page-container .ant-page-header {
+  /* page titles now live in the global top bar; hide per-page header */
+  display: none;
+}
+
+/* G2: consistent content gutter + layout background (theme-driven grid/gradient) */
+.ant-pro .ant-pro-layout .ant-pro-layout-container .ant-pro-layout-content {
+  background-color: var(--hg-content-bg-color);
+  background-image: var(--hg-content-bg-image);
+  background-size: var(--hg-content-bg-size);
+  min-height: calc(100vh - 56px - 64px);
+  transition: background-color 0.2s ease;
+}
+.ant-pro-layout
+.ant-pro-layout-container
+.ant-pro-layout-content
+.ant-pro-page-container
+.ant-pro-page-container-children-content {
+  padding-block: 16px;
+  padding-inline: 24px;
+}
+
+/* G7: card radius + subtle elevation; P2 hover transition (.2s) */
+.ant-card {
+  border-radius: 12px;
+  box-shadow: var(--hg-card-shadow);
+  transition: box-shadow 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
+}
+.ant-card:hover {
+  box-shadow: var(--hg-card-shadow-hover);
+}
+
+/* P2 dark surfaces: header / sider / cards (override pro css-in-js) */
+:root[data-hg-theme='dark'] .ant-pro-layout .ant-layout-header,
+:root[data-hg-theme='dark'] .ant-pro-global-header {
+  background: var(--hg-header-bg) !important;
+}
+:root[data-hg-theme='dark'] .ant-pro-sider,
+:root[data-hg-theme='dark'] .ant-pro-sider .ant-layout-sider-children,
+:root[data-hg-theme='dark'] .ant-pro-sider .ant-menu,
+:root[data-hg-theme='dark'] .ant-pro-sider .ant-menu-sub {
+  background: var(--hg-sider-bg) !important;
+}
+:root[data-hg-theme='dark'] .ant-card {
+  background: var(--hg-card-bg);
+  border-color: #243050;
+}
+
+/* P2 glass surfaces: translucent + backdrop blur; inner menu stays transparent */
+:root[data-hg-theme='glass'] .ant-pro-layout .ant-layout-header {
+  background: var(--hg-header-bg) !important;
+  -webkit-backdrop-filter: blur(12px) saturate(1.3);
+  backdrop-filter: blur(12px) saturate(1.3);
+}
+:root[data-hg-theme='glass'] .ant-pro-global-header {
+  background: transparent !important;
+}
+:root[data-hg-theme='glass'] .ant-pro-sider {
+  background: var(--hg-sider-bg) !important;
+  -webkit-backdrop-filter: blur(12px) saturate(1.3);
+  backdrop-filter: blur(12px) saturate(1.3);
+}
+:root[data-hg-theme='glass'] .ant-pro-sider .ant-menu,
+:root[data-hg-theme='glass'] .ant-pro-sider .ant-menu-sub {
+  background: transparent !important;
+}
+:root[data-hg-theme='glass'] .ant-card {
+  background: var(--hg-card-bg);
+  border-color: rgba(255, 255, 255, 0.7);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  backdrop-filter: blur(14px) saturate(1.4);
+}
+
+/* G4: table density + header */
+.ant-table-thead > tr > th {
+  font-weight: 600;
+}
+
+/* G5: keep footer at bottom, unobtrusive */
+.ant-pro-layout .ant-pro-layout-footer {
+  padding: 12px 0 16px;
+}
+
+/* monitoring stat values keep unit on one line */
+.hg-stat .ant-statistic-content {
+  white-space: nowrap;
+}
+.hg-stat .ant-statistic-title {
+  white-space: nowrap;
+}
+
+/* P0: sider selected item — rounded pill; P2 colors via theme variables */
+.ant-pro-sider .ant-menu-item,
+.ant-pro-sider .ant-menu-submenu-title {
+  color: var(--hg-menu-text);
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+.ant-pro-sider .ant-menu-item {
+  margin-inline: 8px !important;
+  width: calc(100% - 16px) !important;
+  border-radius: 8px !important;
+  margin-block: 2px;
+}
+.ant-pro-sider .ant-menu-item-selected,
+.ant-pro-sider .ant-menu-submenu-selected > .ant-menu-submenu-title {
+  background-color: var(--hg-menu-selected-bg) !important;
+  color: var(--hg-menu-selected-text) !important;
+  border-radius: 8px !important;
+}
+.ant-pro-sider .ant-menu-item-selected a,
+.ant-pro-sider .ant-menu-item-selected .anticon {
+  color: var(--hg-menu-selected-text) !important;
+}
+.ant-pro-sider .ant-menu-item:not(.ant-menu-item-selected):hover,
+.ant-pro-sider .ant-menu-submenu-title:hover {
+  background-color: var(--hg-menu-hover-bg);
+  color: var(--hg-menu-hover-text);
+}
+
+/* ==========================================================================
+   P2 motion — page fade-in on route change + button hover micro-shadow.
+   Card/menu hover transitions live above (.2s). antd's own `transition: all`
+   on buttons already animates the shadow smoothly.
+   ========================================================================== */
+.hg-page-fade {
+  animation: hg-page-in 0.24s ease-out both;
+}
+@keyframes hg-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.ant-btn-default:not(:disabled):hover,
+.ant-btn-dashed:not(:disabled):hover,
+.ant-btn-primary:not(:disabled):hover {
+  box-shadow: var(--hg-btn-hover-shadow);
+}
+
+/* P2 a11y: honor OS reduced-motion preference for every animation/transition */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .hg-page-fade {
+    animation: none !important;
+  }
+}
