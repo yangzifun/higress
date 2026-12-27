@@ -2,7 +2,7 @@
 
 <p align="center">基于 Higress Console v2.2.8 深度改造的企业级 L7 应用负载均衡 / 应用交付控制器（ALB/ADC）控制台。</p>
 
-<p align="center">去 AI 网关 · 安全内建 · 监控原生集成 · 峰巢风格 UI · 单根 main 分支</p>
+<p align="center">去 AI 网关 · 安全内建 · 监控原生集成 · 单根 main 分支</p>
 
 > 本仓库为**定制修改版**：单根提交、仅 `main` 分支，不保留上游历史。上游基线：`higress-group/higress-console` v2.2.8（commit 96ff697）。远端镜像仓库：`yangzifun/higress`（main=定制版）。
 
