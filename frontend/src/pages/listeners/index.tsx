@@ -492,7 +492,19 @@ const ListenerList: React.FC = () => {
             label="CA 证书（校验客户端证书）"
             tooltip="复用现有 TLS 证书列表；证书名作为 mtls.caSecret 下发；证书轮换后需重新保存以刷新"
             dependencies={['mtlsEnabled']}
-            rules={[({ getFieldValue }) => ({ required: !!getFieldValue('mtlsEnabled'), message: '开启 mTLS 时必须选择 CA 证书' })]}
+            rules={[
+              ({ getFieldValue }) => ({ required: !!getFieldValue('mtlsEnabled'), message: '开启 mTLS 时必须选择 CA 证书' }),
+              ({ getFieldValue }) => ({
+                // 后端按 K8s Secret 名（DNS subdomain，≤253 字符）校验 caSecret，这里前置拦截，避免 400
+                validator: (_: any, value: string) => {
+                  if (!getFieldValue('mtlsEnabled') || !value) return Promise.resolve();
+                  if (value.length > 253 || !/^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$/.test(value)) {
+                    return Promise.reject(new Error('CA 证书名需符合 K8s Secret 命名：小写字母/数字/-/.，以字母数字开头结尾，不超过 253 字符'));
+                  }
+                  return Promise.resolve();
+                },
+              }),
+            ]}
           >
             <Select
               allowClear

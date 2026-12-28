@@ -107,7 +107,8 @@ public class ListenerTlsController {
 
     private static final Pattern LISTENER_KEY_PATTERN =
         Pattern.compile("^(https?)[-:](\\d{1,5})$", Pattern.CASE_INSENSITIVE);
-    private static final Pattern CA_SECRET_NAME_PATTERN = Pattern.compile("^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$");
+    private static final Pattern CA_SECRET_NAME_PATTERN =
+        Pattern.compile("^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$");
     private static final int PORT_MAX = 65535;
     private static final int SECRET_NAME_MAX_LENGTH = 253;
     private static final String MESH_CONFIG_KEY = "mesh";
