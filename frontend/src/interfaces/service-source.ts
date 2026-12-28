@@ -71,6 +71,7 @@ export const ServiceProtocols = {
   unspecified: { key: '', name: 'serviceSource.protocols.unspecified', i18n: true, tlsEnabled: false },
   http: { key: 'http', name: 'HTTP', tlsEnabled: false },
   https: { key: 'https', name: 'HTTPS', tlsEnabled: true },
+  http2: { key: 'http2', name: 'HTTP/2', tlsEnabled: false },
   grpc: { key: 'grpc', name: 'gRPC', tlsEnabled: false },
   grpcs: { key: 'grpcs', name: 'gRPCS', tlsEnabled: true },
 };

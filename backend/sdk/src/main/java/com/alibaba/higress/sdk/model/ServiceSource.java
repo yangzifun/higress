@@ -90,7 +90,8 @@ public class ServiceSource implements VersionedDto {
     private Integer port;
 
     @Schema(description = "Service source protocol. Used in static and dns types.", allowableValues = {
-        V1McpBridge.PROTOCOL_HTTP, V1McpBridge.PROTOCOL_HTTPS, V1McpBridge.PROTOCOL_GRPC, V1McpBridge.PROTOCOL_GRPCS})
+        V1McpBridge.PROTOCOL_HTTP, V1McpBridge.PROTOCOL_HTTPS, V1McpBridge.PROTOCOL_HTTP2,
+        V1McpBridge.PROTOCOL_GRPC, V1McpBridge.PROTOCOL_GRPCS})
     private String protocol;
 
     @Schema(description = "Service source SNI. Used in static and dns types when TLS is enabled.")

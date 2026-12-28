@@ -86,6 +86,8 @@ public class V1McpBridge implements io.kubernetes.client.common.KubernetesObject
 
     public static final String PROTOCOL_HTTPS = "https";
 
+    public static final String PROTOCOL_HTTP2 = "http2";
+
     public static final String PROTOCOL_GRPC = "grpc";
 
     public static final String PROTOCOL_GRPCS = "grpcs";

@@ -211,7 +211,7 @@ const SourceForm: React.FC = forwardRef((props, ref) => {
     }
     let newProtocol: string | null = null;
     if ([ServiceSourceTypes.static.key, ServiceSourceTypes.dns.key].indexOf(type) !== -1) {
-      newProtocol = form.getFieldValue("protocol") || ServiceProtocols.unspecified.key;
+      newProtocol = form.getFieldValue("protocol") || ServiceProtocols.http.key;
     }
     form.setFieldValue("protocol", newProtocol);
     updateProtocol(newProtocol);
@@ -896,13 +896,14 @@ const SourceForm: React.FC = forwardRef((props, ref) => {
           <Form.Item
             label={t('serviceSource.serviceSourceForm.protocol')}
             name="protocol"
+            tooltip="http2/grpc：H2 回源；https/grpcs：TLS 回源；TLS+H2 需路由「回源协议」叠加 GRPC"
           >
             <Select
               onChange={(v) => updateProtocol(v)}
             >
               {
                 // eslint-disable-next-line @iceworks/best-practices/recommend-polyfill
-                Object.entries(ServiceProtocols).map(([k, v]) =>
+                Object.entries(ServiceProtocols).filter(([k]) => k !== 'unspecified').map(([k, v]) =>
                   (<Option key={k} value={v.key}>{v.i18n ? t(v.name) : v.name}</Option>))
               }
             </Select>

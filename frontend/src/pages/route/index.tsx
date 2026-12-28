@@ -31,6 +31,18 @@ import RouteForm from './components/RouteForm';
 const { Text } = Typography;
 const { Option } = Select;
 
+// 回源协议注解 key：透传到 Ingress annotations，决定网关回源协议
+const BACKEND_PROTOCOL_ANNOTATION = 'higress.io/backend-protocol';
+// 回源协议可选项；空值表示默认（不写注解，回源 HTTP/1.1）
+const UPSTREAM_PROTOCOL_OPTIONS = [
+  { label: '默认(HTTP/1.1)', value: '' },
+  { label: 'HTTP', value: 'HTTP' },
+  { label: 'HTTPS', value: 'HTTPS' },
+  { label: 'HTTP2', value: 'HTTP2' },
+  { label: 'GRPC', value: 'GRPC' },
+];
+const UPSTREAM_PROTOCOL_TOOLTIP = 'HTTP2/GRPC 启用 H2 回源，HTTPS 启用 TLS 回源；GRPC 叠加来源协议 https/grpcs 时经 ALPN 协商 h2（TLS+H2）。默认不写注解，回源 HTTP/1.1。';
+
 interface RouteFormProps {
   name: string;
   domains: string[];
@@ -126,6 +138,19 @@ const RouteList: React.FC = () => {
       },
     },
     {
+      title: '回源',
+      dataIndex: 'customConfigs',
+      key: 'upstreamProtocol',
+      width: 90,
+      render: (customConfigs: Record<string, string> | undefined) => {
+        const protocol = customConfigs?.[BACKEND_PROTOCOL_ANNOTATION] || 'H1';
+        const color = protocol === 'HTTPS' ? 'green'
+          : (protocol === 'HTTP2' || protocol === 'GRPC') ? 'blue'
+            : 'default';
+        return <Tag color={color}>{protocol}</Tag>;
+      },
+    },
+    {
       title: t('aiRoute.columns.auth'),
       dataIndex: ['authConfig', 'allowedConsumers'],
       key: 'authConfig.allowedConsumers',
@@ -165,6 +190,8 @@ const RouteList: React.FC = () => {
   const [openModal, setOpenModal] = useState(false);
   const [confirmLoading, setConfirmLoading] = useState(false);
   const [currentRoute, setCurrentRoute] = useState<Route | null>();
+  // 回源协议（受控）：提交时合并进 customConfigs，Select 优先
+  const [upstreamProtocol, setUpstreamProtocol] = useState<string>('');
   const [openDrawer, setOpenDrawer] = useState(false);
   const formRef = useRef(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -243,6 +270,7 @@ const RouteList: React.FC = () => {
 
   const onEditDrawer = (route: Route) => {
     setCurrentRoute(route);
+    setUpstreamProtocol(route.customConfigs?.[BACKEND_PROTOCOL_ANNOTATION] || '');
     setOpenDrawer(true);
   };
 
@@ -253,6 +281,7 @@ const RouteList: React.FC = () => {
   const onShowDrawer = () => {
     setOpenDrawer(true);
     setCurrentRoute(null);
+    setUpstreamProtocol('');
   };
 
   const normalizeRoutePredicate = (predicate: RoutePredicate) => {
@@ -277,6 +306,14 @@ const RouteList: React.FC = () => {
         }
       }
 
+      // 回源协议：Select 优先，合并进 customConfigs；非空写入注解，空值删除该 key，其余键保留
+      const mergedCustomConfigs: Record<string, string> = { ...(customConfigs || {}) };
+      if (upstreamProtocol) {
+        mergedCustomConfigs[BACKEND_PROTOCOL_ANNOTATION] = upstreamProtocol;
+      } else {
+        delete mergedCustomConfigs[BACKEND_PROTOCOL_ANNOTATION];
+      }
+
       const route: Route = {
         name,
         domains,
@@ -284,7 +321,7 @@ const RouteList: React.FC = () => {
         methods,
         path,
         urlParams,
-        customConfigs,
+        customConfigs: mergedCustomConfigs,
         authConfig,
         services: services.map((service) => ({
           name: service.name,
@@ -308,6 +345,7 @@ const RouteList: React.FC = () => {
       }
       setOpenDrawer(false);
       refresh();
+      setUpstreamProtocol('');
       currentRoute ? setCurrentRoute(null) : formRef.current.reset();
     } catch (errInfo) {
       // eslint-disable-next-line no-console
@@ -318,6 +356,7 @@ const RouteList: React.FC = () => {
   const handleDrawerCancel = () => {
     setOpenDrawer(false);
     setCurrentRoute(null);
+    setUpstreamProtocol('');
   };
 
   const onShowModal = (route: Route) => {
@@ -692,6 +731,22 @@ const RouteList: React.FC = () => {
         }
       >
         <RouteForm ref={formRef} value={currentRoute} />
+        {/* 回源协议：受控 Select，独立于 RouteForm 表单，提交时合并进 customConfigs（Select 优先） */}
+        <Form layout="vertical" component={false}>
+          <Form.Item
+            label="回源协议"
+            tooltip={UPSTREAM_PROTOCOL_TOOLTIP}
+          >
+            <Select
+              allowClear
+              placeholder="默认(HTTP/1.1)"
+              value={upstreamProtocol}
+              onChange={(v) => setUpstreamProtocol(v ?? '')}
+              options={UPSTREAM_PROTOCOL_OPTIONS}
+              style={{ width: '100%' }}
+            />
+          </Form.Item>
+        </Form>
       </Drawer>
     </PageContainer>
   );

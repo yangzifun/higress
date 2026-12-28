@@ -237,7 +237,13 @@ const SourceList: React.FC = () => {
   }, [openDrawer, currentServiceSource]);
 
   const onEditDrawer = (domain: ServiceSource) => {
-    setCurrentServiceSource(domain);
+    // 编辑回填：static/dns 的 protocol 为空时按 http 兜底（与创建默认一致）；
+    // 用浅拷贝承载归一化结果，避免 SourceForm 内部 resetFields 回写污染列表记录。
+    const protocolApplicable = domain.type === ServiceSourceTypes.static.key || domain.type === ServiceSourceTypes.dns.key;
+    const source = protocolApplicable && !domain.protocol
+      ? { ...domain, protocol: ServiceProtocols.http.key }
+      : domain;
+    setCurrentServiceSource(source);
     setOpenDrawer(true);
   };
 
@@ -298,6 +304,13 @@ const SourceList: React.FC = () => {
       } else {
         // 不支持自定义端口映射的类型不下发 vport
         delete values.vport;
+      }
+
+      // 回源协议兜底：static/dns 未指定（空）时按 http 下发，保证 protocol 恒为具体值随 values 传给后端
+      if (values.type === ServiceSourceTypes.static.key || values.type === ServiceSourceTypes.dns.key) {
+        if (!values.protocol) {
+          values.protocol = ServiceProtocols.http.key;
+        }
       }
 
       if (currentServiceSource) {
