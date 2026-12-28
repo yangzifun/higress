@@ -1,0 +1,111 @@
+# =============================================================================
+# hg-tls-mtls-<domain-slug> — per-domain mTLS 模板(按需启用, 默认不下发)
+#
+# !!! 这是模板, 不要直接 apply !!!  apply-https.sh 也不会应用它。
+# 启用前必须替换全部占位符:
+#   <domain-slug>        metadata.name 后缀, 域名转小写连字符, 如 www-example-com
+#   <domain>             filter_chain_match.server_names 的精确域名, 如 www.example.com
+#   <CA_SECRET>          客户端 CA 的 Secret 名(higress-system 命名空间, Opaque 类型,
+#                        键 ca.crt=PEM CA 证书; Istio SDS 约定 CA 用 ca.crt 键)
+#   <ROUTE_CONFIG_NAME>  8443 监听器现有 RDS 路由名, 查询:
+#                        docker exec higress-ai-gateway curl -s localhost:15000/config_dump \
+#                          | grep -o '"route_config_name": *"[^"]*"' | sort -u
+#
+# 启用步骤(详见 README.md):
+#   1. 创建 CA secret: kubectl-free 时经 apiserver POST /api/v1/namespaces/
+#      higress-system/secrets (type Opaque, data.ca.crt=base64(PEM))。
+#   2. 复制本文件为 envoyfilter-mtls-<domain-slug>.yaml 并替换占位符。
+#   3. 经 apiserver apply(参照 apply-https.sh 的 apply_ef 逻辑), 观察握手。
+#
+# 重要风险:
+#   - require_client_certificate: true 会拒绝所有未携带客户端证书的连接,
+#     务必先灰度/通知客户端, 避免误伤。Envoy 无"观察模式", 如需宽松可临时改
+#     false 并用路由级插件校验客户端证书头。
+#   - 若该域名已由 Ingress TLS(certIdentifier) 生成了同 server_names 的 chain,
+#     再 ADD 一条相同匹配的 chain 会造成重复 filter chain match, 可能导致整个
+#     listener 被 Envoy 拒绝(NACK) → 全站 HTTPS 中断。启用前必须确认该 SNI 无
+#     现有 chain(config_dump 检查), 或先移除该域名 Ingress 上的 TLS 配置。
+#   - priority: 15 介于兜底(10)与套件强化(20)之间: 套件 MERGE 会覆盖本 chain;
+#     本文件也自带相同 tls_params, 单独应用时同样满足基线。
+# =============================================================================
+apiVersion: networking.istio.io/v1alpha3
+kind: EnvoyFilter
+metadata:
+  name: hg-tls-mtls-<domain-slug>
+  namespace: higress-system
+spec:
+  priority: 15
+  configPatches:
+    - applyTo: FILTER_CHAIN
+      match:
+        context: GATEWAY
+        listener:
+          name: 0.0.0.0_8443
+          portNumber: 8443
+      patch:
+        operation: ADD
+        value:
+          name: hg-mtls-<domain-slug>
+          filter_chain_match:
+            server_names: ["<domain>"]
+          transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+              require_client_certificate: true
+              common_tls_context:
+                # 服务端证书: 默认复用默认证书 secret; 如该域名有专用证书,
+                # 替换为对应 secret 名(kubernetes.io/tls, tls.crt/tls.key)。
+                tls_certificate_sds_secret_configs:
+                  - name: kubernetes://cert-ny5jx0l661p07m6p
+                    sds_config:
+                      api_config_source:
+                        api_type: GRPC
+                        transport_api_version: V3
+                        grpc_services:
+                          - envoy_grpc:
+                              cluster_name: sds-grpc
+                        set_node_on_first_message_only: true
+                      resource_api_version: V3
+                # 客户端 CA: Opaque secret, 键 ca.crt。
+                # 文件备用方案(需挂载): validation_context:
+                #   trusted_ca: {filename: /etc/certs/client-ca.pem}
+                validation_context_sds_secret_config:
+                  name: kubernetes://<CA_SECRET>
+                  sds_config:
+                    api_config_source:
+                      api_type: GRPC
+                      transport_api_version: V3
+                      grpc_services:
+                        - envoy_grpc:
+                            cluster_name: sds-grpc
+                      set_node_on_first_message_only: true
+                    resource_api_version: V3
+                alpn_protocols: ["h2", "http/1.1"]
+                tls_params:
+                  tls_minimum_protocol_version: TLSv1_2
+                  tls_maximum_protocol_version: TLSv1_3
+                  cipher_suites:
+                    - ECDHE-ECDSA-AES128-GCM-SHA256
+                    - ECDHE-RSA-AES128-GCM-SHA256
+                    - ECDHE-ECDSA-AES256-GCM-SHA384
+                    - ECDHE-RSA-AES256-GCM-SHA384
+                    - ECDHE-ECDSA-CHACHA20-POLY1305
+                    - ECDHE-RSA-CHACHA20-POLY1305
+          filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: https_mtls_<domain_slug>
+                codec_type: AUTO
+                # mTLS 域名必须走真实路由: 替换 <ROUTE_CONFIG_NAME> 为现有
+                # 8443 监听器的 RDS 路由名(见文件头查询命令)。
+                rds:
+                  config_source:
+                    ads: {}
+                    resource_api_version: V3
+                  route_config_name: <ROUTE_CONFIG_NAME>
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router

@@ -1,0 +1,63 @@
+# =============================================================================
+# hg-tls-ciphers — 8443 监听器全部 TLS filter chain 的加密套件/协议版本强化
+#
+# 机制:
+#   applyTo: FILTER_CHAIN + operation: MERGE, match 只给 listener name(不给
+#   filterChain) → 对该监听器 **所有** filter chain 做 proto 合并:
+#     - 重复字段(cipher_suites)整体替换;
+#     - 嵌套消息(common_tls_context/tls_params)递归合并;
+#     - 未提及字段(tls_certificate_sds_secret_configs、alpn_protocols、
+#       validation_context 等)原样保留 → 不影响现网 SNI 多证书。
+#   8443 上所有 chain 均为 TLS chain, 合并 transport_socket 是安全的。
+#
+# 顺序:
+#   priority: 20, 晚于 hg-tls-default-cert(10) 与 mTLS 模板(15) → MERGE 覆盖
+#   包括兜底 chain 在内的全部 chain。EnvoyFilter 按 priority 升序执行。
+#
+# 说明:
+#   - cipher_suites 仅约束 TLS1.2 及以下; TLS1.3 套件由 RFC 固定
+#     (TLS_AES_128_GCM_SHA256 / TLS_AES_256_GCM_SHA384 / TLS_CHACHA20_POLY1305_SHA256),
+#     不可也无需在此配置。
+#   - 全部为 ECDHE 前向保密 + AEAD(AESGCM/CHACHA20) 套件, 满足主流基线。
+#   - 会话复用: Envoy 默认自动生成进程内 session ticket key(单实例可复用)。
+#     如需跨实例/跨重启复用, 显式配置 session_ticket_keys(见下方注释), 并自行
+#     管理密钥轮换(建议 ≤24h 轮换, 保留旧 key 一段时间以兼容在途会话)。
+# =============================================================================
+apiVersion: networking.istio.io/v1alpha3
+kind: EnvoyFilter
+metadata:
+  name: hg-tls-ciphers
+  namespace: higress-system
+spec:
+  priority: 20
+  configPatches:
+    - applyTo: FILTER_CHAIN
+      match:
+        context: GATEWAY
+        listener:
+          name: 0.0.0.0_8443
+          portNumber: 8443
+      patch:
+        operation: MERGE
+        value:
+          transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+              common_tls_context:
+                tls_params:
+                  cipher_suites:
+                    - ECDHE-ECDSA-AES128-GCM-SHA256
+                    - ECDHE-RSA-AES128-GCM-SHA256
+                    - ECDHE-ECDSA-AES256-GCM-SHA384
+                    - ECDHE-RSA-AES256-GCM-SHA384
+                    - ECDHE-ECDSA-CHACHA20-POLY1305
+                    - ECDHE-RSA-CHACHA20-POLY1305
+                  tls_minimum_protocol_version: TLSv1_2
+                  tls_maximum_protocol_version: TLSv1_3
+                # --- 可选: 显式 session ticket keys(默认不启用) ---
+                # 48 或 80 字节随机密钥; 文件方式(挂载进容器)或 inline_bytes(base64)。
+                # 多 key 时第一个用于加密, 其余仅用于解密在途会话 → 支持平滑轮换。
+                # session_ticket_keys:
+                #   - filename: /etc/certs/tls-ticket.key
+                #   # - inline_bytes: <base64(80字节随机数)>

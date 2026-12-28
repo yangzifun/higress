@@ -156,3 +156,52 @@ export const putTargetGroupPolicy = (
     })
     .then((res: any) => (is404Response(res) ? null : (res as AlbTargetGroupPolicy)));
 };
+
+// ---- 监听级 TLS/协议设置（HTTP/2、HTTP/3、HSTS、TLS 最低版本、mTLS） ----
+// 后端契约：GET/PUT /v1/listeners/{key}/tls，key 为 `protocol:port`（如 https:443）。
+// 响应体：{ key, http2, http3, hsts, tlsMinVersion, mtls:{enabled,caSecret}, writable, message, source }
+// - writable=false：后端不可写，前端回退 localStorage('alb-listener-tls')；
+// - 404：端点不存在（后端未就绪），同样回退。这里用 validateStatus 容忍 404 并返回 null，
+//   避免触发 request 拦截器的全局错误弹窗；其余状态码仍走统一错误处理。
+// tlsMinVersion 取值 TLSv1_2 / TLSv1_3；mtls.caSecret 复用现有 TLS 证书列表的证书名。
+
+export interface AlbListenerMtls {
+  enabled: boolean;
+  caSecret?: string;
+}
+
+export interface AlbListenerTls {
+  key: string;
+  http2: boolean;
+  http3: boolean;
+  hsts: boolean;
+  tlsMinVersion: 'TLSv1_2' | 'TLSv1_3';
+  mtls: AlbListenerMtls;
+  writable?: boolean;
+  message?: string;
+  source?: string; // 后端返回的配置来源，仅展示用
+}
+
+// PUT 请求体：仅配置字段，key/writable/message/source 由后端返回。
+export type AlbListenerTlsPayload = Pick<AlbListenerTls, 'http2' | 'http3' | 'hsts' | 'tlsMinVersion' | 'mtls'>;
+
+// 获取监听 TLS/协议设置；端点不存在（404）时返回 null，供前端回退 localStorage。
+export const getListenerTls = (key: string): Promise<AlbListenerTls | null> => {
+  return request
+    .get<any, any>(`/v1/listeners/${encodeURIComponent(key)}/tls`, {
+      validateStatus: (s: number) => (s >= 200 && s < 300) || s === 404,
+    })
+    .then((res: any) => (is404Response(res) ? null : (res as AlbListenerTls)));
+};
+
+// 保存监听 TLS/协议设置；端点不存在（404）时返回 null，供前端回退 localStorage。
+export const putListenerTls = (
+  key: string,
+  payload: AlbListenerTlsPayload,
+): Promise<AlbListenerTls | null> => {
+  return request
+    .put<any, any>(`/v1/listeners/${encodeURIComponent(key)}/tls`, payload, {
+      validateStatus: (s: number) => (s >= 200 && s < 300) || s === 404,
+    })
+    .then((res: any) => (is404Response(res) ? null : (res as AlbListenerTls)));
+};

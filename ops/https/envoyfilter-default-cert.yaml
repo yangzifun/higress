@@ -1,0 +1,122 @@
+# =============================================================================
+# hg-tls-default-cert — 为 0.0.0.0_8443 (TLS) 监听器追加"默认证书兜底" filter chain
+#
+# 目的:
+#   Higress 现网 8443 监听器只有按 SNI 匹配的 per-domain filter chain，
+#   未知 SNI / 不带 SNI(直接 IP 访问) 的连接无 chain 可匹配 → TLS 握手被拒
+#   (SSL_ERROR_SYSCALL)。本 EnvoyFilter 用 applyTo: FILTER_CHAIN + operation: ADD
+#   追加一条 **不带 filter_chain_match** 的 chain：Envoy 按"最具体匹配优先"选择
+#   chain，空 match 即默认兜底，任何未被 per-domain chain 命中的连接都用默认证书
+#   完成握手。
+#
+# 证书来源(二选一):
+#   A. SDS(默认, 下方生效配置): 资源名 kubernetes://cert-ny5jx0l661p07m6p。
+#      这是 Istio/Higress 网关的标准 SDS 命名: secret 位于网关命名空间
+#      higress-system、类型 kubernetes.io/tls(含 tls.crt/tls.key)，由网关内
+#      istio-agent 通过 bootstrap 静态集群 sds-grpc 下发(现网 per-domain SNI
+#      证书即走此通道, 故 sds-grpc 必然存在)。
+#   B. 文件挂载(备用, 见下方注释块): 若 SDS 不可用, 可把 secret 挂载进容器
+#      /etc/certs, 改用 tls_certificates 文件路径。需要修改 run 脚本增加
+#      -v <secret目录>:/etc/certs, 且证书轮换需重建容器, 故优先 SDS。
+#
+# 兜底 chain 的路由行为:
+#   未知 SNI 握手成功后返回固定 404(direct_response)，不依赖任何 RDS 路由名，
+#   开箱即用。若希望无 SNI 流量也走真实路由, 见文末注释的 rds 替换方案。
+#
+# 注意:
+#   - priority: 10 先于 hg-tls-ciphers(20) 执行, 使套件强化 MERGE 能覆盖本 chain。
+#   - 应用前确认 8443 尚无其它"空 match" chain, 否则重复默认 chain 可能导致
+#     listener 被 Envoy 拒绝(NACK)。检查: docker exec higress-ai-gateway \
+#     curl -s localhost:15000/config_dump | grep -A3 filter_chain_match
+#   - 不修改 higress-console 源码; 仅通过 apiserver 下发 CR。
+# =============================================================================
+apiVersion: networking.istio.io/v1alpha3
+kind: EnvoyFilter
+metadata:
+  name: hg-tls-default-cert
+  namespace: higress-system
+spec:
+  # 不写 workloadSelector: standalone all-in-one 只有一个网关代理, 且
+  # higress-system 为根命名空间 + context: GATEWAY 已足够限定作用范围,
+  # 避免 standalone 模拟 Pod 标签不确定导致补丁不生效。
+  priority: 10
+  configPatches:
+    - applyTo: FILTER_CHAIN
+      match:
+        context: GATEWAY
+        listener:
+          name: 0.0.0.0_8443
+          portNumber: 8443
+      patch:
+        operation: ADD
+        value:
+          name: hg-default-fallback
+          # 故意不写 filter_chain_match → Envoy 默认(兜底) chain
+          transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+              require_client_certificate: false
+              common_tls_context:
+                # --- 方案 A: SDS 引用默认证书 secret(生效) ---
+                tls_certificate_sds_secret_configs:
+                  - name: kubernetes://cert-ny5jx0l661p07m6p
+                    sds_config:
+                      api_config_source:
+                        api_type: GRPC
+                        transport_api_version: V3
+                        grpc_services:
+                          - envoy_grpc:
+                              cluster_name: sds-grpc
+                        set_node_on_first_message_only: true
+                      resource_api_version: V3
+                # --- 方案 B: 文件路径(备用)。启用时删除上面整段
+                # tls_certificate_sds_secret_configs, 取消下面注释, 并把证书
+                # 挂载到容器 /etc/certs(cert-chain.pem=证书链, key.pem=私钥):
+                # tls_certificates:
+                #   - certificate_chain:
+                #       filename: /etc/certs/cert-chain.pem
+                #     private_key:
+                #       filename: /etc/certs/key.pem
+                alpn_protocols: ["h2", "http/1.1"]
+                tls_params:
+                  tls_minimum_protocol_version: TLSv1_2
+                  tls_maximum_protocol_version: TLSv1_3
+                  cipher_suites:
+                    - ECDHE-ECDSA-AES128-GCM-SHA256
+                    - ECDHE-RSA-AES128-GCM-SHA256
+                    - ECDHE-ECDSA-AES256-GCM-SHA384
+                    - ECDHE-RSA-AES256-GCM-SHA384
+                    - ECDHE-ECDSA-CHACHA20-POLY1305
+                    - ECDHE-RSA-CHACHA20-POLY1305
+          filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: https_default
+                codec_type: AUTO
+                route_config:
+                  name: hg_default_fallback
+                  virtual_hosts:
+                    - name: hg_default_fallback
+                      domains: ["*"]
+                      routes:
+                        - match:
+                            prefix: "/"
+                          direct_response:
+                            status: 404
+                            body:
+                              inline_string: "higress default fallback: unknown SNI\n"
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+                # --- 可选: 让兜底 chain 走真实 RDS 路由(替换上面整段 route_config) ---
+                # 先查现有 chain 的路由名:
+                #   docker exec higress-ai-gateway curl -s localhost:15000/config_dump \
+                #     | python3 -c 'import json,sys; ...'  # 或直接 grep route_config_name
+                # rds:
+                #   config_source:
+                #     ads: {}
+                #     resource_api_version: V3
+                #   route_config_name: <现有8443监听的route_config_name>
