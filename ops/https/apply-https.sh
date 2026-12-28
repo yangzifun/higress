@@ -13,6 +13,10 @@
 #   3. python urllib PUT higress-config:
 #        mesh.defaultConfig.disableAlpnH2: false   (开启 ALPN h2)
 #        mesh.mseIngressGlobalConfig.enableH3: true (开启 HTTP/3)
+#        higress.downstream.http2.initialStreamWindowSize: 8388608 (8MiB)
+#        higress.downstream.http2.initialConnectionWindowSize: 16777216 (16MiB)
+#        (H2 流窗口=缓冲型 L7 过滤器(WAF 响应体检测)的额外缓冲上限;
+#         64KiB 默认值会导致 >64KiB 响应 response_payload_too_large 断流)
 #      仅文本级修改这两个键, 其余内容原样保留; 带 resourceVersion 乐观并发。
 #   4. curl apiserver apply EnvoyFilter(create/replace):
 #        hg-tls-default-cert(兜底证书) + hg-tls-ciphers(套件强化)
@@ -139,15 +143,22 @@ if mesh is None:
     raise SystemExit("higress-config has no data.mesh key; check ConfigMap structure")
 new = set_key(mesh, "defaultConfig", "disableAlpnH2", "false")
 new = set_key(new, "mseIngressGlobalConfig", "enableH3", "true")
+hig = data.get("higress")
+if hig is None:
+    raise SystemExit("higress-config has no data.higress key; check ConfigMap structure")
+newh = set_key(hig, "http2", "initialStreamWindowSize", "8388608")
+newh = set_key(newh, "http2", "initialConnectionWindowSize", "16777216")
 try:
     import yaml  # 有 PyYAML 则顺带做语法校验, 没有也不阻塞
     yaml.safe_load(new)
+    yaml.safe_load(newh)
 except ImportError:
     pass
-if new == mesh:
+if new == mesh and newh == hig:
     print("configmap already in target state; skip PUT")
 else:
     data["mesh"] = new
+    data["higress"] = newh
     for attempt in range(2):
         try:
             call("PUT", url, cm)
@@ -156,11 +167,15 @@ else:
             if e.code == 409 and attempt == 0:
                 cm = call("GET", url)
                 cm.setdefault("data", {})["mesh"] = new
+                cm["data"]["higress"] = newh
                 continue
             raise
     print("PUT ok")
 for ln in new.split("\n"):
     if re.search(r"disableAlpnH2|enableH3", ln):
+        print("  " + ln.strip())
+for ln in newh.split("\n"):
+    if re.search(r"initialStreamWindowSize|initialConnectionWindowSize", ln):
         print("  " + ln.strip())
 PY
 )
@@ -410,7 +425,7 @@ cp "$RUN_SCRIPT" "$RUN_SCRIPT_BACKUP"
 log "run script backed up: $RUN_SCRIPT_BACKUP"
 
 # ============================ 3. 修改 configmap ==============================
-log "patching higress-config via python urllib PUT (disableAlpnH2=false, enableH3=true)"
+log "patching higress-config via python urllib PUT (disableAlpnH2=false, enableH3=true, h2 windows 8/16MiB)"
 run_py "$PY_PATCH" "$APISERVER" "$NAMESPACE" 2>&1 | tee -a "$LOG_FILE"
 
 # ============================ 4. apply EnvoyFilter ===========================
@@ -439,7 +454,7 @@ case "$curl_features" in
 esac
 
 log "=== apply-https SUCCESS ==="
-log "已生效: ALPN h2 + HTTP/3(需防火墙放行 UDP 443) + 默认证书兜底 + TLS1.2/1.3 套件强化"
+log "已生效: ALPN h2 + HTTP/3(需防火墙放行 UDP 443) + 默认证书兜底 + TLS1.2/1.3 套件强化 + H2 流窗口 8MiB(大响应缓冲)"
 log "下一步: bash $SCRIPT_DIR/verify-https.sh <域名> 127.0.0.1 443"
 log "备份/日志: $BACKUP_DIR ; 回滚见 README.md"
 exit 0
