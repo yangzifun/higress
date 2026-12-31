@@ -3,8 +3,8 @@ import { EnableHttpsValue, Protocol } from '@/interfaces/domain';
 import { Route, upstreamServiceToString } from '@/interfaces/route';
 import { TlsCertificate } from '@/interfaces/tls-certificate';
 import { getGatewayDomains, getGatewayRoutes, getTlsCertificates } from '@/services';
-import { AlbListenerTls, AlbListenerTlsPayload, getListenerTls, putListenerTls } from '@/services/alb';
-import { DeleteOutlined, PlusOutlined, RedoOutlined, SettingOutlined } from '@ant-design/icons';
+import { AlbConnectionSettings, AlbListenerTls, AlbListenerTlsPayload, getConnectionSettings, getListenerTls, putConnectionSettings, putListenerTls } from '@/services/alb';
+import { DeleteOutlined, FieldTimeOutlined, PlusOutlined, RedoOutlined, SettingOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
 import { Alert, Button, Form, InputNumber, Modal, Select, Space, Switch, Table, Tag, Typography, message } from 'antd';
@@ -162,6 +162,59 @@ const ListenerList: React.FC = () => {
   const { data: certsResp, run: runCerts } = useRequest(getTlsCertificates, { manual: true });
   const mtlsOn = Form.useWatch('mtlsEnabled', tlsForm);
   const tlsHttpsEditing = tlsEditing?.protocol === Protocol.https;
+
+  // ---- 全局连接超时（WS/SSE 空闲、请求总时长） ----
+  const [connOpen, setConnOpen] = useState(false);
+  const [connLoading, setConnLoading] = useState(false);
+  const [connSaving, setConnSaving] = useState(false);
+  const [connMeta, setConnMeta] = useState<AlbConnectionSettings | null>(null);
+  const [connForm] = Form.useForm();
+
+  useEffect(() => {
+    getConnectionSettings().then((r) => { if (r) setConnMeta(r); }).catch(() => {});
+  }, []);
+
+  const openConnModal = async () => {
+    setConnOpen(true);
+    connForm.resetFields();
+    setConnLoading(true);
+    try {
+      const res = await getConnectionSettings();
+      if (res) {
+        setConnMeta(res);
+        connForm.setFieldsValue({ idleTimeout: res.idleTimeout, routeTimeout: res.routeTimeout });
+      } else {
+        setConnMeta(null);
+        connForm.setFieldsValue({ idleTimeout: 180, routeTimeout: 0 });
+      }
+    } catch (e) {
+      setConnMeta(null);
+      connForm.setFieldsValue({ idleTimeout: 180, routeTimeout: 0 });
+    }
+    setConnLoading(false);
+  };
+
+  const saveConnSettings = async () => {
+    const v = await connForm.validateFields();
+    if (!connMeta) {
+      message.error('连接超时接口不可用，请先部署最新后端。');
+      return;
+    }
+    setConnSaving(true);
+    try {
+      const res = await putConnectionSettings({ idleTimeout: v.idleTimeout, routeTimeout: v.routeTimeout });
+      if (res && res.writable !== false) {
+        setConnMeta(res);
+        setConnOpen(false);
+        message.success('连接超时已保存，全局生效（WS/长连接）。');
+      } else {
+        message.warning(res?.message || '后端不可写，配置未生效。');
+      }
+    } catch (e) {
+      message.error('保存失败，请重试。');
+    }
+    setConnSaving(false);
+  };
 
   useEffect(() => { run(); runRoutes(); }, []);
 
@@ -384,6 +437,14 @@ const ListenerList: React.FC = () => {
             <Form.Item>
               <Button type="primary" icon={<PlusOutlined />} onClick={addListener}>{t('listeners.addListener')}</Button>
             </Form.Item>
+            <Form.Item>
+              <Button icon={<FieldTimeOutlined />} onClick={openConnModal}>连接超时</Button>
+            </Form.Item>
+            {connMeta && (
+              <Form.Item>
+                <Tag color="cyan">WS 空闲 {connMeta.idleTimeout === 0 ? '不限' : `${connMeta.idleTimeout}s`}</Tag>
+              </Form.Item>
+            )}
           </Form>
         </ChartCard>
 
@@ -514,6 +575,49 @@ const ListenerList: React.FC = () => {
               options={certList.map((c) => ({ value: c.name, label: c.name }))}
               notFoundContent="暂无证书，请先在 TLS 证书页创建"
             />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title="连接超时（全局 · WS/长连接）"
+        open={connOpen}
+        onOk={saveConnSettings}
+        onCancel={() => setConnOpen(false)}
+        confirmLoading={connSaving}
+        okButtonProps={{ disabled: connLoading || !connMeta || connMeta.writable === false }}
+      >
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="空闲超时决定 WebSocket/SSE/长连接静默多久被断开；0=不限；对所有监听全局生效。"
+          description={connMeta?.note}
+        />
+        {connMeta?.writable === false && (
+          <Alert type="warning" showIcon style={{ marginBottom: 12 }} message={connMeta.message || '后端不可写。'} />
+        )}
+        <Form form={connForm} layout="vertical">
+          <Form.Item
+            name="idleTimeout"
+            label="空闲超时（秒）"
+            tooltip="WS/SSE 双向无数据超过该值即断开；0=不限；最大 86400"
+            rules={[{ required: true, type: 'number', min: 0, max: 86400, message: '请输入 0-86400 秒' }]}
+          >
+            <InputNumber min={0} max={86400} precision={0} style={{ width: 200 }} addonAfter="秒" />
+          </Form.Item>
+          <Space wrap style={{ marginBottom: 12 }}>
+            {[{ v: 180, l: '3分钟' }, { v: 600, l: '10分钟' }, { v: 1800, l: '30分钟' }, { v: 3600, l: '1小时' }, { v: 0, l: '不限' }].map((p) => (
+              <Button key={p.v} size="small" onClick={() => connForm.setFieldValue('idleTimeout', p.v)}>{p.l}</Button>
+            ))}
+          </Space>
+          <Form.Item
+            name="routeTimeout"
+            label="请求总超时（秒）"
+            tooltip="请求总时长上限；0=不限（WS 建议保持 0）"
+            rules={[{ required: true, type: 'number', min: 0, max: 86400, message: '请输入 0-86400 秒' }]}
+          >
+            <InputNumber min={0} max={86400} precision={0} style={{ width: 200 }} addonAfter="秒" />
           </Form.Item>
         </Form>
       </Modal>

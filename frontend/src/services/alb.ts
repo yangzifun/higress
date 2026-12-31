@@ -205,3 +205,35 @@ export const putListenerTls = (
     })
     .then((res: any) => (is404Response(res) ? null : (res as AlbListenerTls)));
 };
+
+// ---- 全局连接超时（WebSocket/SSE/长连接空闲、请求总时长） ----
+// 后端契约：GET/PUT /v1/listeners/connection-settings（higress-config downstream.idleTimeout/routeTimeout，秒）。
+// idleTimeout：流/连接空闲超时，WS 静默超过该值即断开；0=不限；最大 86400。全局生效。
+export interface AlbConnectionSettings {
+  idleTimeout: number;
+  routeTimeout: number;
+  writable?: boolean;
+  message?: string | null;
+  source?: string | null;
+  note?: string;
+}
+
+export type AlbConnectionSettingsPayload = Partial<Pick<AlbConnectionSettings, 'idleTimeout' | 'routeTimeout'>>;
+
+export const getConnectionSettings = (): Promise<AlbConnectionSettings | null> => {
+  return request
+    .get<any, any>('/v1/listeners/connection-settings', {
+      validateStatus: (s: number) => (s >= 200 && s < 300) || s === 404,
+    })
+    .then((res: any) => (is404Response(res) ? null : (res as AlbConnectionSettings)));
+};
+
+export const putConnectionSettings = (
+  payload: AlbConnectionSettingsPayload,
+): Promise<AlbConnectionSettings | null> => {
+  return request
+    .put<any, any>('/v1/listeners/connection-settings', payload, {
+      validateStatus: (s: number) => (s >= 200 && s < 300) || s === 404,
+    })
+    .then((res: any) => (is404Response(res) ? null : (res as AlbConnectionSettings)));
+};

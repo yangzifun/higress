@@ -112,6 +112,12 @@ public class ListenerTlsController {
     private static final int PORT_MAX = 65535;
     private static final int SECRET_NAME_MAX_LENGTH = 253;
     private static final String MESH_CONFIG_KEY = "mesh";
+    private static final String HIGRESS_CONFIG_KEY = "higress";
+    private static final String DOWNSTREAM_KEY = "downstream";
+    private static final String IDLE_TIMEOUT_KEY = "idleTimeout";
+    private static final String ROUTE_TIMEOUT_KEY = "routeTimeout";
+    private static final int TIMEOUT_MAX_SECONDS = 86400;
+    private static final int DEFAULT_IDLE_TIMEOUT_SECONDS = 180;
     private static final String MSE_INGRESS_GLOBAL_CONFIG_KEY = "mseIngressGlobalConfig";
     private static final String DEFAULT_CONFIG_KEY = "defaultConfig";
     private static final String DISABLE_ALPN_H2_KEY = "disableAlpnH2";
@@ -218,6 +224,121 @@ public class ListenerTlsController {
             state.put("writable", false);
         }
         return ResponseEntity.ok(Response.success(state));
+    }
+
+    @GetMapping("/connection-settings")
+    @Operation(summary = "Get global connection timeout settings: idleTimeout (stream/connection idle, governs "
+        + "WebSocket/SSE idle disconnect) and routeTimeout (0 = unlimited), from higress-config downstream")
+    public ResponseEntity<Response<Map<String, Object>>> getConnectionSettings() {
+        return ResponseEntity.ok(Response.success(readConnectionSettings()));
+    }
+
+    @PutMapping("/connection-settings")
+    @Operation(summary = "Update global connection timeouts. Accepts any subset of {idleTimeout, routeTimeout} in "
+        + "seconds; 0 = unlimited; max 86400. Applies to WebSocket/SSE/long-poll idle streams on all listeners")
+    public ResponseEntity<Response<Map<String, Object>>> updateConnectionSettings(
+        @RequestBody Map<String, Object> body) {
+        if (body == null) {
+            throw new ValidationException("Request body is required.");
+        }
+        Integer idleTimeout = parseTimeoutField(body, IDLE_TIMEOUT_KEY);
+        Integer routeTimeout = parseTimeoutField(body, ROUTE_TIMEOUT_KEY);
+        if (idleTimeout == null && routeTimeout == null) {
+            throw new ValidationException("Nothing to update: provide at least one of idleTimeout, routeTimeout.");
+        }
+        String error = writeConnectionSettings(idleTimeout, routeTimeout);
+        Map<String, Object> state = readConnectionSettings();
+        if (error != null) {
+            state.put("writable", false);
+            state.put("message", error);
+        }
+        return ResponseEntity.ok(Response.success(state));
+    }
+
+    private Map<String, Object> readConnectionSettings() {
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put(IDLE_TIMEOUT_KEY, DEFAULT_IDLE_TIMEOUT_SECONDS);
+        state.put(ROUTE_TIMEOUT_KEY, 0);
+        boolean writable = true;
+        String message = null;
+        String source = null;
+        V1ConfigMap configMap = null;
+        try {
+            configMap = kubernetesClientService.readConfigMap(KubernetesConstants.HIGRESS_CONFIG);
+        } catch (ApiException e) {
+            message = "Failed to read higress-config: " + apiErrorMessage(e);
+        }
+        if (configMap == null || MapUtils.isEmpty(configMap.getData())) {
+            writable = false;
+            if (message == null) {
+                message = "higress-config ConfigMap is missing or empty.";
+            }
+        } else {
+            source = KubernetesConstants.HIGRESS_CONFIG;
+            Map<String, Object> higress = parseYamlMap(configMap.getData().get(HIGRESS_CONFIG_KEY));
+            Map<String, Object> downstream = asMap(higress.get(DOWNSTREAM_KEY));
+            if (downstream != null) {
+                if (downstream.get(IDLE_TIMEOUT_KEY) instanceof Number) {
+                    state.put(IDLE_TIMEOUT_KEY, ((Number)downstream.get(IDLE_TIMEOUT_KEY)).intValue());
+                }
+                if (downstream.get(ROUTE_TIMEOUT_KEY) instanceof Number) {
+                    state.put(ROUTE_TIMEOUT_KEY, ((Number)downstream.get(ROUTE_TIMEOUT_KEY)).intValue());
+                }
+            }
+        }
+        state.put("writable", writable);
+        state.put("message", message);
+        state.put("source", source);
+        state.put("note", "全局生效：idleTimeout 为流/连接空闲超时（WebSocket/SSE 静默超过该值即断开，0=不限）；"
+            + "routeTimeout 为请求总时长（0=不限）。");
+        return state;
+    }
+
+    private String writeConnectionSettings(Integer idleTimeout, Integer routeTimeout) {
+        V1ConfigMap configMap;
+        try {
+            configMap = kubernetesClientService.readConfigMap(KubernetesConstants.HIGRESS_CONFIG);
+        } catch (ApiException e) {
+            return "Failed to read higress-config: " + apiErrorMessage(e);
+        }
+        if (configMap == null || MapUtils.isEmpty(configMap.getData())) {
+            return "higress-config ConfigMap is missing or empty; connection timeouts cannot be updated.";
+        }
+        Map<String, String> data = configMap.getData();
+        Map<String, Object> higress = parseYamlMap(data.get(HIGRESS_CONFIG_KEY));
+        Map<String, Object> downstream = asMap(higress.get(DOWNSTREAM_KEY));
+        if (downstream == null) {
+            downstream = new LinkedHashMap<>();
+            higress.put(DOWNSTREAM_KEY, downstream);
+        }
+        if (idleTimeout != null) {
+            downstream.put(IDLE_TIMEOUT_KEY, idleTimeout);
+        }
+        if (routeTimeout != null) {
+            downstream.put(ROUTE_TIMEOUT_KEY, routeTimeout);
+        }
+        data.put(HIGRESS_CONFIG_KEY, dumpYaml(higress));
+        try {
+            kubernetesClientService.replaceConfigMap(configMap);
+        } catch (ApiException e) {
+            return "Failed to update higress-config: " + apiErrorMessage(e);
+        }
+        return null;
+    }
+
+    private static Integer parseTimeoutField(Map<String, Object> body, String field) {
+        Object value = body.get(field);
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof Number)) {
+            throw new ValidationException(field + " must be a number (seconds).");
+        }
+        int seconds = ((Number)value).intValue();
+        if (seconds < 0 || seconds > TIMEOUT_MAX_SECONDS) {
+            throw new ValidationException(field + " must be between 0 and " + TIMEOUT_MAX_SECONDS + " seconds.");
+        }
+        return seconds;
     }
 
     private Map<String, Object> readTlsState(ListenerKey listenerKey) {
