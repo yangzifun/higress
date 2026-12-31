@@ -28,5 +28,6 @@ docker run -d --name higress-ai-gateway --restart always --network bridge \
   -e 'GEMINI_MODELS=gemini-*' -e 'GROK_MODELS=grok-*' -e 'GROQ_MODELS=*' -e 'MISTRAL_MODELS=mistral-*,open-mistral-*' \
   -e 'OLLAMA_MODELS=llama*,codellama*' -e 'SPARK_MODELS=*' -e 'STEPFUN_MODELS=step-*' -e 'HUNYUAN_MODELS=hunyuan-*' \
   -e 'TOGETHERAI_MODELS=*' \
+  -e CERTD_PASSWORD="$(cat /opt/higress-ops/certd/admin-pass.txt 2>/dev/null)" \
   --shm-size 67108864 --memory "$MEM" --memory-swap "$MEM" -e GATEWAY_CONCURRENCY=8 "$IMG"
 echo "gateway recreated from $IMG (mem=$MEM)"
