@@ -291,6 +291,9 @@ const TlsCertificateList: React.FC = () => {
         if (res?.cfProxyDomain) {
           setAcmeCfProxyDomain(res.cfProxyDomain);
         }
+        if (res?.cfZone) {
+          setAcmeCfProxyDomain(res.cfZone);
+        }
         if (res?.delegationZone) {
           setAcmeDelegationZone(res.delegationZone);
         }
@@ -321,10 +324,10 @@ const TlsCertificateList: React.FC = () => {
       return;
     }
     const cloudflare = acmeDnsProvider === 'cloudflare';
-    const cfProxyDomain = acmeCfProxyDomain.trim();
+    const cfZone = acmeCfProxyDomain.trim();
     const cfApiToken = acmeCfApiToken.trim();
-    if (cloudflare && !cfProxyDomain) {
-      message.error('请输入 CF 托管域名（如 example.com）');
+    if (cloudflare && !cfZone) {
+      message.error('请输入 CF 托管域名 zone（如 sunglowsec.cn）');
       return;
     }
     if (cloudflare && !cfApiToken && !acmeState?.cfTokenConfigured) {
@@ -341,7 +344,7 @@ const TlsCertificateList: React.FC = () => {
         dnsProvider: acmeDnsProvider,
         ...(cloudflare
           ? {
-            cfProxyDomain,
+            cfZone,
             ...(cfApiToken ? { cfApiToken } : {}), // 已配置 Token 时留空保持不变
           }
           : {
@@ -633,16 +636,17 @@ const TlsCertificateList: React.FC = () => {
               {acmeDnsProvider === 'cloudflare' ? (
                 <>
                   <div style={{ marginTop: 12 }}>
-                    <div style={ACME_LABEL_STYLE}>CF 托管域名</div>
+                    <div style={ACME_LABEL_STYLE}>CF 托管域名（zone）</div>
                     <Input
                       value={acmeCfProxyDomain}
                       onChange={(e) => setAcmeCfProxyDomain(e.target.value)}
                       disabled={acmeDisabled}
-                      placeholder="example.com"
+                      placeholder="sunglowsec.cn"
                       style={{ maxWidth: 420 }}
                     />
                     <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
-                      已托管在 Cloudflare 的域名：DNS-01 挑战委托到该域名，TXT 记录由系统自动写入 CF
+                      托管在 Cloudflare 的 zone；系统自动生成随机挑战子域名，隔离共用该 zone 的多系统，TXT 自动写入 CF
+                      {acmeState?.cfProxyDomain ? `；当前挑战子域：${acmeState.cfProxyDomain}` : ''}
                     </div>
                   </div>
                   <div style={{ marginTop: 12 }}>

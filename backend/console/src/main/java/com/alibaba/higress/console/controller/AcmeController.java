@@ -126,9 +126,14 @@ public class AcmeController {
         String dnsProvider = parseDnsProvider(body.get("dnsProvider"));
         String cfProxyDomain = parseCfProxyDomain(body.get("cfProxyDomain"));
         String cfApiToken = parseCfApiToken(body.get("cfApiToken"));
+        String cfZone = parseCfProxyDomain(body.get("cfZone"));
         Map<String, Object> saved = acmeStateService.readState();
         String effectiveProvider = dnsProvider != null ? dnsProvider : AcmeStateService.dnsProvider(saved);
         boolean cloudflare = AcmeStateService.DNS_PROVIDER_CLOUDFLARE.equals(effectiveProvider);
+        // A shared Cloudflare zone gets a random challenge subdomain per system to avoid collisions.
+        if (cloudflare && StringUtils.isNotBlank(cfZone)) {
+            cfProxyDomain = AcmeStateService.randomSubdomain(cfZone);
+        }
         if (cloudflare) {
             String effectiveDomain = cfProxyDomain != null ? cfProxyDomain : AcmeStateService.cfProxyDomain(saved);
             String effectiveToken = cfApiToken != null ? cfApiToken : AcmeStateService.cfApiToken(saved);
@@ -144,7 +149,7 @@ public class AcmeController {
         }
         try {
             acmeStateService.saveConfig(domains, ca, delegationZone, publicIp != null ? publicIp : "");
-            acmeStateService.saveDnsProvider(dnsProvider, cfProxyDomain, cfApiToken);
+            acmeStateService.saveDnsProvider(dnsProvider, cfProxyDomain, cfApiToken, cfZone);
             acmeStateService.setAccountSecret(acmeClientService.getAccountSecretName());
             acmeClientService.ensureAccount(ca);
             return ResponseEntity.ok(Response.success(buildState()));
@@ -296,6 +301,7 @@ public class AcmeController {
             state.put("publicIp", AcmeStateService.publicIp(saved));
             state.put("dnsProvider", AcmeStateService.dnsProvider(saved));
             state.put("cfProxyDomain", AcmeStateService.cfProxyDomain(saved));
+            state.put("cfZone", AcmeStateService.cfZone(saved));
             state.put("cfTokenConfigured", StringUtils.isNotBlank(AcmeStateService.cfApiToken(saved)));
             state.put("cnameVerified", AcmeStateService.boolValue(saved, "cnameVerified"));
             state.put("nsVerified", AcmeStateService.boolValue(saved, "nsVerified"));

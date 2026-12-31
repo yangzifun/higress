@@ -43,6 +43,7 @@ export interface AcmeState {
   publicIp?: string; // 网关公网 IP（用于 glue A 记录）
   dnsProvider?: AcmeDnsProvider; // DNS 验证方式；缺省视为 self
   cfProxyDomain?: string; // Cloudflare 托管域名（cloudflare 模式，如 example.com）
+  cfZone?: string; // Cloudflare zone（共用 zone 时系统生成随机挑战子域名）
   cfTokenConfigured?: boolean; // CF API Token 是否已配置（true 时 setup 的 cfApiToken 留空保持不变）
   dnsRecords?: AcmeDnsRecord[]; // DNS 记录：self 三条（NS 委托 / glue A / CNAME）；cloudflare 仅 CNAME
   cnameVerified?: boolean; // CNAME 记录是否验证通过
@@ -63,6 +64,7 @@ export interface AcmeSetupPayload {
   publicIp?: string; // 网关公网 IP（用于 glue A 记录）
   dnsProvider?: AcmeDnsProvider; // DNS 验证方式，缺省 self
   cfProxyDomain?: string; // Cloudflare 托管域名（cloudflare 模式必填）
+  cfZone?: string; // Cloudflare zone；提供时后端生成随机挑战子域名（隔离多系统）
   cfApiToken?: string; // CF API Token（Zone.DNS 编辑权限；已配置时留空保持不变）
 }
 
