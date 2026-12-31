@@ -639,6 +639,10 @@ public class ObservabilityController {
         if (decoded.isEmpty() || "-".equals(decoded) || "unknown".equalsIgnoreCase(decoded)) {
             return null;
         }
+        // Skip unresolved Envoy command operators (logged when the geo-ip plugin did not run for a request).
+        if (decoded.startsWith("%") || decoded.contains("%REQ(") || decoded.contains("%FILTER_STATE(")) {
+            return null;
+        }
         return decoded;
     }
 
