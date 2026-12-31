@@ -7,6 +7,8 @@ import { getTrafficGeo, GeoItem, TrafficGeo } from '@/services/geo';
 // 底图 geoJSON 懒加载失败或无省份数据时降级为横向条形 Top10；自管 60s 刷新。
 
 const GEO_JSON_URL = 'https://geo.datav.aliyun.com/areas_v3/bound/100000_full.json';
+// 内置底图优先（离线可用），CDN 仅作兜底。
+const LOCAL_GEO_JSON_URL = '/geo/china.json';
 const REFRESH_MS = 60000;
 const GEO_LIMIT = 2000;
 
@@ -27,11 +29,13 @@ function loadChinaMap(): Promise<Record<string, string> | null> {
   if (!chinaMapPromise) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15000);
-    chinaMapPromise = fetch(GEO_JSON_URL, { signal: controller.signal })
-      .then((res) => {
+    const fetchJson = (url: string) =>
+      fetch(url, { signal: controller.signal }).then((res) => {
         if (!res.ok) throw new Error(`geoJSON HTTP ${res.status}`);
         return res.json();
-      })
+      });
+    chinaMapPromise = fetchJson(LOCAL_GEO_JSON_URL)
+      .catch(() => fetchJson(GEO_JSON_URL))
       .then((json: any) => {
         if (!json || !Array.isArray(json.features) || json.features.length === 0) {
           throw new Error('geoJSON 格式异常');
