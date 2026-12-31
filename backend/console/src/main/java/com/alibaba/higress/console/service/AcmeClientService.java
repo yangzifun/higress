@@ -97,7 +97,7 @@ public class AcmeClientService {
         "https://acme-staging-v02.api.letsencrypt.org/directory";
 
     private static final int KEY_SIZE = 2048;
-    private static final int HTTP_TIMEOUT_MILLIS = 15000;
+    private static final int HTTP_TIMEOUT_MILLIS = 30000;
     private static final long POLL_TIMEOUT_MILLIS = 180000L;
     private static final long POLL_INTERVAL_MILLIS = 3000L;
     private static final String USER_AGENT = "higress-console-acme/1.0";
