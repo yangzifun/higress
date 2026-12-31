@@ -23,11 +23,15 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyFactory;
 import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
+import java.security.SecureRandom;
 import java.security.Signature;
 import java.security.cert.X509Certificate;
+import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.RSAPrivateCrtKey;
 import java.security.interfaces.RSAPublicKey;
+import java.security.spec.ECGenParameterSpec;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.RSAPrivateCrtKeySpec;
 import java.security.spec.RSAPublicKeySpec;
@@ -47,12 +51,17 @@ import javax.crypto.spec.SecretKeySpec;
 import javax.security.auth.x500.X500Principal;
 
 import org.apache.commons.lang3.StringUtils;
+import org.bouncycastle.asn1.ASN1Integer;
+import org.bouncycastle.asn1.ASN1Sequence;
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
 import org.bouncycastle.asn1.pkcs.RSAPrivateKey;
 import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.ExtensionsGenerator;
 import org.bouncycastle.asn1.x509.GeneralName;
 import org.bouncycastle.asn1.x509.GeneralNames;
+import org.bouncycastle.jce.ECNamedCurveTable;
+import org.bouncycastle.jce.spec.ECNamedCurveParameterSpec;
+import org.bouncycastle.math.ec.ECPoint;
 import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.bouncycastle.pkcs.PKCS10CertificationRequest;
@@ -79,9 +88,11 @@ import lombok.extern.slf4j.Slf4j;
  * through the RFC 8555 section 7.3.4 externalAccountBinding JWS.
  *
  * <p>
- * Account: RSA 2048 key pair, JWS RS256; the PKCS#8 private key PEM and the account URI (kid) are stored in the
- * Kubernetes Secret {@code hg-acme-account} (higress-system) via {@link KubernetesClientService}. The JWK
- * thumbprint is base64url(SHA-256(canonical JSON {"e","kty","n"})).
+ * Account: RSA 2048/4096 (JWS RS256) or EC P-256/P-384 (JWS ES256/ES384) key pair per the configured keyType;
+ * the PKCS#8 private key PEM, the account URI (kid) and the keyType are stored in the Kubernetes Secret
+ * {@code hg-acme-account} (higress-system) via {@link KubernetesClientService}. The JWK thumbprint is
+ * base64url(SHA-256(canonical JSON)) with lexicographically ordered keys: {"e","kty","n"} for RSA,
+ * {"crv","kty","x","y"} for EC.
  * </p>
  *
  * <p>
@@ -90,8 +101,9 @@ import lombok.extern.slf4j.Slf4j;
  * {@link CloudflareDnsService} for the Cloudflare-hosted proxy zone (cloudflare mode, CNAME delegation) or
  * through {@link DcvWorkerService} for the Worker-managed delegation names (worker mode, CNAME delegation)
  * -&gt; trigger challenges -&gt; poll challenge/order until valid (180s timeout, 3s interval) -&gt; finalize
- * with a BouncyCastle PKCS#10 CSR (SAN = domains, SHA256withRSA) -&gt; poll order valid -&gt; download the
- * certificate chain. Cloudflare/Worker TXT records are cleared again after every issuance attempt.
+ * with a BouncyCastle PKCS#10 CSR (SAN = domains, signed SHA256withRSA/SHA256withECDSA/SHA384withECDSA per
+ * keyType) -&gt; poll order valid -&gt; download the certificate chain. Cloudflare/Worker TXT records are
+ * cleared again after every issuance attempt.
  * </p>
  */
 @Slf4j
@@ -125,7 +137,10 @@ public class AcmeClientService {
             new CaInfo("https://acme-api.actalis.com/acme/directory", true, "Actalis"));
     }
 
-    private static final int KEY_SIZE = 2048;
+    private static final int RSA_KEY_SIZE_2048 = 2048;
+    private static final int RSA_KEY_SIZE_4096 = 4096;
+    private static final int EC_P256_COORDINATE_BYTES = 32;
+    private static final int EC_P384_COORDINATE_BYTES = 48;
     private static final int HTTP_TIMEOUT_MILLIS = 30000;
     private static final long POLL_TIMEOUT_MILLIS = 180000L;
     private static final long POLL_INTERVAL_MILLIS = 3000L;
@@ -134,6 +149,7 @@ public class AcmeClientService {
     private static final String ACCOUNT_KEY_FIELD = "accountKey";
     private static final String ACCOUNT_URI_FIELD = "accountUri";
     private static final String ACCOUNT_CA_FIELD = "ca";
+    private static final String ACCOUNT_KEY_TYPE_FIELD = "keyType";
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
 
     @Value("${higress.acme.email:ops@sunglowsec.com}")
@@ -211,7 +227,7 @@ public class AcmeClientService {
 
     /**
      * Load the ACME account from the Kubernetes Secret, registering a new one (newAccount, terms agreed) when
-     * absent or created for a different CA. Used by setup and by every issuance.
+     * absent or created for a different CA or key type. Used by setup and by every issuance.
      */
     public void ensureAccount(String ca) {
         loadOrCreateAccount(ca);
@@ -229,6 +245,7 @@ public class AcmeClientService {
             throw new AcmeException("No domains configured for ACME issuance.");
         }
         Map<String, Object> state = acmeStateService.readState();
+        String keyType = AcmeStateService.keyType(state);
         boolean cloudflare = AcmeStateService.isCloudflare(state);
         boolean worker = AcmeStateService.isWorker(state);
         String cfProxyDomain = AcmeStateService.cfProxyDomain(state);
@@ -240,7 +257,7 @@ public class AcmeClientService {
         if (worker && StringUtils.isBlank(AcmeStateService.dcvWorkerKey(state))) {
             throw new AcmeException("The worker DNS provider requires dcvWorkerKey; update the ACME setup first.");
         }
-        log.info("ACME issue started: domains={}, ca={}, dnsProvider={}.", domains, ca,
+        log.info("ACME issue started: domains={}, ca={}, keyType={}, dnsProvider={}.", domains, ca, keyType,
             AcmeStateService.dnsProvider(state));
         // Worker mode: every primary domain needs a registered delegation subdomain before publishing TXT.
         Map<String, String> workerSubdomains = new LinkedHashMap<>();
@@ -281,7 +298,7 @@ public class AcmeClientService {
 
         KeyPair certKeyPair;
         try {
-            certKeyPair = CertificateUtil.generateRsaKeyPair(KEY_SIZE);
+            certKeyPair = generateKeyPair(keyType);
         } catch (Exception e) {
             throw new AcmeException("Failed to generate the certificate key pair: " + e.getMessage(), e);
         }
@@ -381,7 +398,7 @@ public class AcmeClientService {
                     pollChallenge(directory, challenge.url, account);
                 }
             }
-            byte[] csrDer = buildCsr(domains, certKeyPair);
+            byte[] csrDer = buildCsr(domains, certKeyPair, keyType);
             Map<String, Object> finalizePayload = new LinkedHashMap<>();
             finalizePayload.put("csr", CertificateUtil.base64UrlEncode(csrDer));
             postJws(directory, finalizeUrl, finalizePayload, account);
@@ -446,26 +463,34 @@ public class AcmeClientService {
 
     private synchronized Account loadOrCreateAccount(String ca) {
         String directoryUrl = directoryUrl(ca);
+        String keyType = acmeStateService.getKeyType();
         V1Secret existing = readAccountSecret();
         if (existing != null && existing.getData() != null) {
             String storedCa = secretValue(existing, ACCOUNT_CA_FIELD);
+            String storedKeyType = secretValue(existing, ACCOUNT_KEY_TYPE_FIELD);
+            if (storedKeyType == null) {
+                // Secrets written before keyType support carry RSA-2048 accounts.
+                storedKeyType = AcmeStateService.KEY_TYPE_RSA_2048;
+            }
             String keyPem = secretValue(existing, ACCOUNT_KEY_FIELD);
             String accountUri = secretValue(existing, ACCOUNT_URI_FIELD);
-            if (directoryUrl.equals(storedCa) && StringUtils.isNotBlank(keyPem) && StringUtils.isNotBlank(accountUri)) {
-                PrivateKey privateKey = parsePrivateKeyPem(keyPem);
-                log.info("ACME account loaded from Secret {} (kid={}).", accountSecretName, accountUri);
-                return new Account(privateKey, accountUri);
+            if (directoryUrl.equals(storedCa) && keyType.equals(storedKeyType) && StringUtils.isNotBlank(keyPem)
+                && StringUtils.isNotBlank(accountUri)) {
+                PrivateKey privateKey = parsePrivateKeyPem(keyPem, keyType);
+                log.info("ACME account loaded from Secret {} (kid={}, keyType={}).", accountSecretName, accountUri,
+                    keyType);
+                return new Account(privateKey, accountUri, keyType);
             }
-            log.info("ACME account Secret {} is missing or registered for another CA; registering a new account.",
-                accountSecretName);
+            log.info("ACME account Secret {} is missing or registered for another CA/key type; registering a new "
+                + "account.", accountSecretName);
         }
         KeyPair keyPair;
         try {
-            keyPair = CertificateUtil.generateRsaKeyPair(KEY_SIZE);
+            keyPair = generateKeyPair(keyType);
         } catch (Exception e) {
             throw new AcmeException("Failed to generate the ACME account key pair: " + e.getMessage(), e);
         }
-        Account account = new Account(keyPair.getPrivate(), null);
+        Account account = new Account(keyPair.getPrivate(), null, keyType);
         Map<String, String> directory = getDirectory(ca);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("termsOfServiceAgreed", true);
@@ -481,9 +506,9 @@ public class AcmeClientService {
         if (StringUtils.isBlank(accountUri)) {
             throw new AcmeException("ACME newAccount returned no account URL (Location header).");
         }
-        Account registered = new Account(keyPair.getPrivate(), accountUri);
-        saveAccountSecret(existing, keyPair, accountUri, directoryUrl);
-        log.info("ACME account registered: kid={}, ca={}.", accountUri, ca);
+        Account registered = new Account(keyPair.getPrivate(), accountUri, keyType);
+        saveAccountSecret(existing, keyPair, accountUri, directoryUrl, keyType);
+        log.info("ACME account registered: kid={}, ca={}, keyType={}.", accountUri, ca, keyType);
         return registered;
     }
 
@@ -536,7 +561,8 @@ public class AcmeClientService {
         }
     }
 
-    private void saveAccountSecret(V1Secret existing, KeyPair keyPair, String accountUri, String directoryUrl) {
+    private void saveAccountSecret(V1Secret existing, KeyPair keyPair, String accountUri, String directoryUrl,
+        String keyType) {
         String keyPem;
         try {
             keyPem = CertificateUtil.toPem(CertificateUtil.PRIVATE_KEY_PEM_TYPE, keyPair.getPrivate().getEncoded());
@@ -547,6 +573,7 @@ public class AcmeClientService {
         data.put(ACCOUNT_KEY_FIELD, keyPem.getBytes(StandardCharsets.UTF_8));
         data.put(ACCOUNT_URI_FIELD, accountUri.getBytes(StandardCharsets.UTF_8));
         data.put(ACCOUNT_CA_FIELD, directoryUrl.getBytes(StandardCharsets.UTF_8));
+        data.put(ACCOUNT_KEY_TYPE_FIELD, keyType.getBytes(StandardCharsets.UTF_8));
         V1Secret secret = new V1Secret();
         V1ObjectMeta metadata = new V1ObjectMeta();
         metadata.setName(accountSecretName);
@@ -573,11 +600,15 @@ public class AcmeClientService {
         return value != null ? StringUtils.trimToNull(new String(value, StandardCharsets.UTF_8)) : null;
     }
 
-    private static PrivateKey parsePrivateKeyPem(String pem) {
+    private static PrivateKey parsePrivateKeyPem(String pem, String keyType) {
         try (PemReader reader = new PemReader(new StringReader(pem))) {
             PemObject object = reader.readPemObject();
             if (object == null) {
                 throw new AcmeException("ACME account key PEM is empty.");
+            }
+            if (isEcKeyType(keyType)) {
+                // EC account keys are stored as PKCS#8 PEM.
+                return KeyFactory.getInstance("EC").generatePrivate(new PKCS8EncodedKeySpec(object.getContent()));
             }
             KeyFactory factory = KeyFactory.getInstance("RSA");
             if (CertificateUtil.RSA_PRIVATE_KEY_PEM_TYPE.equals(object.getType())) {
@@ -661,14 +692,15 @@ public class AcmeClientService {
     }
 
     /**
-     * POST a JWS (RS256) to an ACME endpoint. A null payload means POST-as-GET (empty string payload).
-     * Retries once on badNonce. Caches the Replay-Nonce of every response.
+     * POST a JWS (RS256 for RSA accounts, ES256/ES384 for EC accounts) to an ACME endpoint. A null payload
+     * means POST-as-GET (empty string payload). Retries once on badNonce. Caches the Replay-Nonce of every
+     * response.
      */
     private HttpResponse postJws(Map<String, String> directory, String url, Object payload, Account account) {
         for (int attempt = 0;; attempt++) {
             String nonce = attempt == 0 ? takeNonce(directory) : freshNonce(directory);
             Map<String, Object> protectedHeader = new LinkedHashMap<>();
-            protectedHeader.put("alg", "RS256");
+            protectedHeader.put("alg", account.alg);
             if (account.accountUri != null) {
                 protectedHeader.put("kid", account.accountUri);
             } else {
@@ -679,7 +711,7 @@ public class AcmeClientService {
             String protectedB64 = CertificateUtil.base64UrlEncode(toJsonBytes(protectedHeader));
             String payloadB64 = payload == null ? "" : CertificateUtil.base64UrlEncode(toJsonBytes(payload));
             String signingInput = protectedB64 + "." + payloadB64;
-            byte[] signature = sign(account.privateKey, signingInput.getBytes(StandardCharsets.US_ASCII));
+            byte[] signature = sign(account, signingInput.getBytes(StandardCharsets.US_ASCII));
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("protected", protectedB64);
             body.put("payload", payloadB64);
@@ -764,22 +796,113 @@ public class AcmeClientService {
         }
     }
 
-    private static byte[] sign(PrivateKey privateKey, byte[] data) {
+    private static byte[] sign(Account account, byte[] data) {
         try {
-            Signature signature = Signature.getInstance("SHA256withRSA");
-            signature.initSign(privateKey);
+            Signature signature = Signature.getInstance(signatureAlgorithm(account.keyType));
+            signature.initSign(account.privateKey);
             signature.update(data);
-            return signature.sign();
+            byte[] signed = signature.sign();
+            if (isEcKeyType(account.keyType)) {
+                // JWS ES256/ES384 require raw R||S, while JCA ECDSA produces ASN.1 DER.
+                return ecdsaDerToRaw(signed, ecCoordinateBytes(account.keyType));
+            }
+            return signed;
         } catch (Exception e) {
             throw new AcmeException("Failed to sign the ACME JWS: " + e.getMessage(), e);
         }
     }
 
     /**
-     * Build a PKCS#10 CSR with BouncyCastle: CN = primary domain, SAN = all requested domains (wildcards
-     * included), signed SHA256withRSA. Returns DER bytes.
+     * Convert an ASN.1 DER ECDSA signature (a SEQUENCE of two INTEGERs, as produced by JCA SHA256withECDSA /
+     * SHA384withECDSA) into the raw R||S form required by JWS ES256/ES384: two unsigned big-endian integers
+     * of the curve coordinate length (32 bytes for P-256, 48 bytes for P-384).
      */
-    private static byte[] buildCsr(List<String> domains, KeyPair keyPair) {
+    private static byte[] ecdsaDerToRaw(byte[] der, int coordinateBytes) {
+        ASN1Sequence sequence = ASN1Sequence.getInstance(der);
+        BigInteger r = ASN1Integer.getInstance(sequence.getObjectAt(0)).getValue();
+        BigInteger s = ASN1Integer.getInstance(sequence.getObjectAt(1)).getValue();
+        byte[] rBytes = unsignedBytes(r, coordinateBytes);
+        byte[] sBytes = unsignedBytes(s, coordinateBytes);
+        byte[] raw = new byte[coordinateBytes * 2];
+        System.arraycopy(rBytes, 0, raw, 0, coordinateBytes);
+        System.arraycopy(sBytes, 0, raw, coordinateBytes, coordinateBytes);
+        return raw;
+    }
+
+    /**
+     * Generate an account/certificate key pair for the given key type: RSA-2048/RSA-4096 -&gt; RSA 2048/4096,
+     * ECC-P256/ECC-P384 -&gt; EC secp256r1/secp384r1.
+     */
+    private static KeyPair generateKeyPair(String keyType) throws Exception {
+        if (isEcKeyType(keyType)) {
+            KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+            generator.initialize(new ECGenParameterSpec(ecCurveName(keyType)), new SecureRandom());
+            return generator.generateKeyPair();
+        }
+        return CertificateUtil.generateRsaKeyPair(rsaKeySize(keyType));
+    }
+
+    /**
+     * Whether the key type is an EC curve (ECC-P256/ECC-P384) rather than RSA.
+     */
+    private static boolean isEcKeyType(String keyType) {
+        return AcmeStateService.KEY_TYPE_ECC_P256.equals(keyType) || AcmeStateService.KEY_TYPE_ECC_P384.equals(keyType);
+    }
+
+    /**
+     * The RSA key size in bits for an RSA key type: 2048 (RSA-2048) or 4096 (RSA-4096).
+     */
+    private static int rsaKeySize(String keyType) {
+        return AcmeStateService.KEY_TYPE_RSA_4096.equals(keyType) ? RSA_KEY_SIZE_4096 : RSA_KEY_SIZE_2048;
+    }
+
+    /**
+     * The JCA named curve for an EC key type: secp256r1 (ECC-P256) or secp384r1 (ECC-P384).
+     */
+    private static String ecCurveName(String keyType) {
+        return AcmeStateService.KEY_TYPE_ECC_P384.equals(keyType) ? "secp384r1" : "secp256r1";
+    }
+
+    /**
+     * The JWK crv value for an EC key type: P-256 (ECC-P256) or P-384 (ECC-P384).
+     */
+    private static String ecJwkCurve(String keyType) {
+        return AcmeStateService.KEY_TYPE_ECC_P384.equals(keyType) ? "P-384" : "P-256";
+    }
+
+    /**
+     * The unsigned coordinate/signature half length in bytes for an EC key type: 32 (P-256) or 48 (P-384).
+     */
+    private static int ecCoordinateBytes(String keyType) {
+        return AcmeStateService.KEY_TYPE_ECC_P384.equals(keyType) ? EC_P384_COORDINATE_BYTES : EC_P256_COORDINATE_BYTES;
+    }
+
+    /**
+     * The JWS algorithm for the key type: RS256 (RSA-2048/RSA-4096), ES256 (ECC-P256) or ES384 (ECC-P384).
+     */
+    private static String jwsAlgorithm(String keyType) {
+        if (AcmeStateService.KEY_TYPE_ECC_P384.equals(keyType)) {
+            return "ES384";
+        }
+        return isEcKeyType(keyType) ? "ES256" : "RS256";
+    }
+
+    /**
+     * The JCA signature algorithm for the key type: SHA256withRSA (RSA), SHA256withECDSA (ECC-P256) or
+     * SHA384withECDSA (ECC-P384).
+     */
+    private static String signatureAlgorithm(String keyType) {
+        if (AcmeStateService.KEY_TYPE_ECC_P384.equals(keyType)) {
+            return "SHA384withECDSA";
+        }
+        return isEcKeyType(keyType) ? "SHA256withECDSA" : "SHA256withRSA";
+    }
+
+    /**
+     * Build a PKCS#10 CSR with BouncyCastle: CN = primary domain, SAN = all requested domains (wildcards
+     * included), signed per keyType (SHA256withRSA / SHA256withECDSA / SHA384withECDSA). Returns DER bytes.
+     */
+    private static byte[] buildCsr(List<String> domains, KeyPair keyPair, String keyType) {
         try {
             String cn = null;
             for (String domain : domains) {
@@ -800,7 +923,7 @@ public class AcmeClientService {
             ExtensionsGenerator extensions = new ExtensionsGenerator();
             extensions.addExtension(Extension.subjectAlternativeName, false, new GeneralNames(names));
             builder.addAttribute(PKCSObjectIdentifiers.pkcs_9_at_extensionRequest, extensions.generate());
-            ContentSigner signer = new JcaContentSignerBuilder("SHA256withRSA").build(keyPair.getPrivate());
+            ContentSigner signer = new JcaContentSignerBuilder(signatureAlgorithm(keyType)).build(keyPair.getPrivate());
             PKCS10CertificationRequest csr = builder.build(signer);
             return csr.getEncoded();
         } catch (Exception e) {
@@ -1022,27 +1145,59 @@ public class AcmeClientService {
     }
 
     /**
-     * An ACME account: RSA private key, account URI (kid) and the JWK thumbprint used by dns-01.
+     * An ACME account: RSA or EC private key per keyType, the matching JWS algorithm (RS256/ES256/ES384),
+     * account URI (kid) and the JWK thumbprint used by dns-01.
      */
     private static final class Account {
 
         private final PrivateKey privateKey;
         private final String accountUri;
+        private final String keyType;
+        private final String alg;
         private final String e;
         private final String n;
+        private final String crv;
+        private final String x;
+        private final String y;
         private final String thumbprint;
 
-        private Account(PrivateKey privateKey, String accountUri) {
+        private Account(PrivateKey privateKey, String accountUri, String keyType) {
             this.privateKey = privateKey;
             this.accountUri = accountUri;
+            this.keyType = keyType;
+            this.alg = jwsAlgorithm(keyType);
             try {
-                RSAPrivateCrtKey crt = (RSAPrivateCrtKey)privateKey;
-                KeyFactory factory = KeyFactory.getInstance("RSA");
-                RSAPublicKey publicKey = (RSAPublicKey)factory
-                    .generatePublic(new RSAPublicKeySpec(crt.getModulus(), crt.getPublicExponent()));
-                this.e = CertificateUtil.base64UrlEncode(unsignedBytes(publicKey.getPublicExponent(), 0));
-                this.n = CertificateUtil.base64UrlEncode(unsignedBytes(publicKey.getModulus(), KEY_SIZE / 8));
-                String canonicalJwk = "{\"e\":\"" + e + "\",\"kty\":\"RSA\",\"n\":\"" + n + "\"}";
+                String canonicalJwk;
+                if (isEcKeyType(keyType)) {
+                    ECPrivateKey ecKey = (ECPrivateKey)privateKey;
+                    int coordinateBytes = ecCoordinateBytes(keyType);
+                    if (ecKey.getParams().getOrder().bitLength() != coordinateBytes * 8) {
+                        throw new AcmeException("The ACME account key does not match key type " + keyType + ".");
+                    }
+                    // Derive the public point W = s*G on the named curve.
+                    ECNamedCurveParameterSpec spec = ECNamedCurveTable.getParameterSpec(ecCurveName(keyType));
+                    ECPoint w = spec.getG().multiply(ecKey.getS()).normalize();
+                    this.crv = ecJwkCurve(keyType);
+                    this.x = CertificateUtil
+                        .base64UrlEncode(unsignedBytes(w.getAffineXCoord().toBigInteger(), coordinateBytes));
+                    this.y = CertificateUtil
+                        .base64UrlEncode(unsignedBytes(w.getAffineYCoord().toBigInteger(), coordinateBytes));
+                    this.e = null;
+                    this.n = null;
+                    canonicalJwk = "{\"crv\":\"" + crv + "\",\"kty\":\"EC\",\"x\":\"" + x + "\",\"y\":\"" + y + "\"}";
+                } else {
+                    RSAPrivateCrtKey crt = (RSAPrivateCrtKey)privateKey;
+                    KeyFactory factory = KeyFactory.getInstance("RSA");
+                    RSAPublicKey publicKey = (RSAPublicKey)factory
+                        .generatePublic(new RSAPublicKeySpec(crt.getModulus(), crt.getPublicExponent()));
+                    this.e = CertificateUtil.base64UrlEncode(unsignedBytes(publicKey.getPublicExponent(), 0));
+                    this.n = CertificateUtil
+                        .base64UrlEncode(unsignedBytes(publicKey.getModulus(), rsaKeySize(keyType) / 8));
+                    this.crv = null;
+                    this.x = null;
+                    this.y = null;
+                    canonicalJwk = "{\"e\":\"" + e + "\",\"kty\":\"RSA\",\"n\":\"" + n + "\"}";
+                }
                 this.thumbprint = CertificateUtil
                     .base64UrlEncode(CertificateUtil.sha256(canonicalJwk.getBytes(StandardCharsets.UTF_8)));
             } catch (Exception ex) {
@@ -1052,9 +1207,16 @@ public class AcmeClientService {
 
         private Map<String, Object> jwk() {
             Map<String, Object> jwk = new LinkedHashMap<>();
-            jwk.put("e", e);
-            jwk.put("kty", "RSA");
-            jwk.put("n", n);
+            if (isEcKeyType(keyType)) {
+                jwk.put("crv", crv);
+                jwk.put("kty", "EC");
+                jwk.put("x", x);
+                jwk.put("y", y);
+            } else {
+                jwk.put("e", e);
+                jwk.put("kty", "RSA");
+                jwk.put("n", n);
+            }
             return jwk;
         }
     }

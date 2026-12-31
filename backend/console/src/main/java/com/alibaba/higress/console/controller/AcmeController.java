@@ -117,25 +117,27 @@ public class AcmeController {
     }
 
     @GetMapping
-    @Operation(summary = "Get ACME status: configured/enabled/autoListen/domains/ca/caOptions/caRequiresEab/"
-        + "eabConfigured/delegationZone/publicIp/dnsProvider/cfProxyDomain/cfTokenConfigured/dnsRecords/"
-        + "dcvWorkerUrl/dcvWorkerConfigured/cnameVerified/nsVerified/status/lastError/lastCert/lastJob/"
-        + "targetSecret, plus writable/message")
+    @Operation(summary = "Get ACME status: configured/enabled/autoListen/domains/ca/keyType/caOptions/"
+        + "caRequiresEab/eabConfigured/delegationZone/publicIp/dnsProvider/cfProxyDomain/cfTokenConfigured/"
+        + "dnsRecords/dcvWorkerUrl/dcvWorkerConfigured/cnameVerified/nsVerified/status/lastError/lastCert/"
+        + "lastJob/targetSecret, plus writable/message")
     public ResponseEntity<Response<Map<String, Object>>> status() {
         return ResponseEntity.ok(Response.success(buildState()));
     }
 
     @PostMapping("/setup")
     @Operation(summary = "Set up native ACME issuance as a partial update: omitted/null fields (domains/CA/"
-        + "delegationZone/publicIp/dnsProvider/cfProxyDomain/cfApiToken/dcvWorkerUrl/dcvWorkerKey/eabKid/eabHmac) "
-        + "keep their current values; dnsProvider only accepts worker (the default), registers DCV Worker "
-        + "subdomains and ensures the ACME account Secret for the chosen CA. Returns the GET structure")
+        + "keyType/delegationZone/publicIp/dnsProvider/cfProxyDomain/cfApiToken/dcvWorkerUrl/dcvWorkerKey/eabKid/"
+        + "eabHmac) keep their current values; keyType only accepts RSA-2048 (default)/RSA-4096/ECC-P256/ECC-P384, "
+        + "dnsProvider only accepts worker (the default), registers DCV Worker subdomains and ensures the ACME "
+        + "account Secret for the chosen CA/key type. Returns the GET structure")
     public ResponseEntity<Response<Map<String, Object>>> setup(@RequestBody Map<String, Object> body) {
         if (body == null) {
             throw new ValidationException("Request body is required.");
         }
         List<String> domains = parseDomains(body.get("domains"));
         String ca = parseCa(body.get("ca"));
+        String keyType = parseKeyType(body.get("keyType"));
         String delegationZone = parseDelegationZone(body.get("delegationZone"));
         String publicIp = parsePublicIp(body.get("publicIp"));
         String dnsProvider = parseDnsProvider(body.get("dnsProvider"));
@@ -179,7 +181,7 @@ public class AcmeController {
         List<String> effectiveDomains = domains != null ? domains : AcmeStateService.domains(saved);
         String effectiveCa = ca != null ? ca : AcmeStateService.ca(saved);
         try {
-            acmeStateService.saveConfig(domains, ca, delegationZone, publicIp);
+            acmeStateService.saveConfig(domains, ca, delegationZone, publicIp, keyType);
             acmeStateService.saveDnsProvider(dnsProvider, cfProxyDomain, cfApiToken, cfZone);
             acmeStateService.saveWorker(dcvWorkerUrl, dcvWorkerKey);
             acmeStateService.saveEab(eabKid, eabHmac);
@@ -366,6 +368,7 @@ public class AcmeController {
             state.put("domains", domains);
             String ca = AcmeStateService.ca(saved);
             state.put("ca", ca);
+            state.put("keyType", AcmeStateService.keyType(saved));
             state.put("caOptions", AcmeClientService.caOptions());
             state.put("caRequiresEab", AcmeClientService.caRequiresEab(ca));
             state.put("eabConfigured", AcmeStateService.isEabConfigured(saved));
@@ -408,6 +411,7 @@ public class AcmeController {
             state.put("autoListen", true);
             state.put("domains", Collections.emptyList());
             state.put("ca", AcmeStateService.DEFAULT_CA);
+            state.put("keyType", AcmeStateService.DEFAULT_KEY_TYPE);
             state.put("caOptions", AcmeClientService.caOptions());
             state.put("caRequiresEab", false);
             state.put("eabConfigured", false);
@@ -477,6 +481,29 @@ public class AcmeController {
             throw new ValidationException("ca must be one of [" + supportedCaKeys() + "].");
         }
         return ca;
+    }
+
+    /**
+     * Optional account/certificate key type; null (absent or blank) keeps the currently stored value
+     * (RSA-2048 by default). Only RSA-2048, RSA-4096, ECC-P256 and ECC-P384 are accepted (case-insensitive,
+     * normalized to the canonical form).
+     */
+    private static String parseKeyType(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof String)) {
+            throw new ValidationException("keyType must be a string.");
+        }
+        String raw = StringUtils.trimToNull((String)value);
+        if (raw == null) {
+            return null;
+        }
+        String keyType = AcmeStateService.normalizeKeyType(raw);
+        if (keyType == null) {
+            throw new ValidationException("keyType must be one of [RSA-2048, RSA-4096, ECC-P256, ECC-P384].");
+        }
+        return keyType;
     }
 
     private static String supportedCaKeys() {

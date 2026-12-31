@@ -45,10 +45,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Persists the native ACME engine state (domains, CA, delegation zone, public IP, DNS provider mode with the
- * Cloudflare proxy settings or the DCV Worker delegation settings, autoListen, enabled, account Secret reference,
- * EAB credentials, current DNS-01 TXT values, issuance status, last certificate and the issuance job history)
- * as JSON under the {@code acme.native} key of the console ConfigMap via {@link ConfigService}. Only the DCV
+ * Persists the native ACME engine state (domains, CA, key type, delegation zone, public IP, DNS provider mode
+ * with the Cloudflare proxy settings or the DCV Worker delegation settings, autoListen, enabled, account Secret
+ * reference, EAB credentials, current DNS-01 TXT values, issuance status, last certificate and the issuance job
+ * history) as JSON under the {@code acme.native} key of the console ConfigMap via {@link ConfigService}. Only the DCV
  * Worker delegation mode (dnsProvider=worker) is exposed by the APIs; the self/cloudflare settings are kept
  * for compatibility.
  *
@@ -64,6 +64,11 @@ public class AcmeStateService {
     public static final String CONFIG_KEY = "acme.native";
     public static final String DEFAULT_CA = "letsencrypt";
     public static final String STAGING_CA = "letsencrypt_staging";
+    public static final String KEY_TYPE_RSA_2048 = "RSA-2048";
+    public static final String KEY_TYPE_RSA_4096 = "RSA-4096";
+    public static final String KEY_TYPE_ECC_P256 = "ECC-P256";
+    public static final String KEY_TYPE_ECC_P384 = "ECC-P384";
+    public static final String DEFAULT_KEY_TYPE = KEY_TYPE_RSA_2048;
     public static final String DEFAULT_DELEGATION_ZONE = "acme.sunglowsec.com";
     public static final String DNS_PROVIDER_SELF = "self";
     public static final String DNS_PROVIDER_CLOUDFLARE = "cloudflare";
@@ -76,6 +81,8 @@ public class AcmeStateService {
     public static final String STATUS_ERROR = "error";
 
     private static final int MAX_JOBS = 50;
+    private static final String[] SUPPORTED_KEY_TYPES =
+        {KEY_TYPE_RSA_2048, KEY_TYPE_RSA_4096, KEY_TYPE_ECC_P256, KEY_TYPE_ECC_P384};
     private static final String[] PUBLIC_RESOLVERS = {"223.5.5.5", "8.8.8.8"};
     private static final int DNS_TIMEOUT_MILLIS = 5000;
     private static final int HTTP_TIMEOUT_MILLIS = 5000;
@@ -148,9 +155,10 @@ public class AcmeStateService {
     /**
      * Persist the setup configuration, keeping existing flags/status/TXT values untouched. Null arguments keep
      * the currently stored values (partial update), so the system settings and the issuance wizard can update
-     * their own fields without overwriting each other.
+     * their own fields without overwriting each other. keyType must be one of RSA-2048/RSA-4096/ECC-P256/
+     * ECC-P384 when provided; it defaults to RSA-2048 when unset.
      */
-    public synchronized void saveConfig(List<String> domains, String ca, String zone, String ip) {
+    public synchronized void saveConfig(List<String> domains, String ca, String zone, String ip, String keyType) {
         mutate(state -> {
             if (domains != null) {
                 state.put("domains", domains);
@@ -158,6 +166,13 @@ public class AcmeStateService {
             if (ca != null) {
                 state.put("ca", ca);
             }
+            if (keyType != null) {
+                if (!isSupportedKeyType(keyType)) {
+                    throw new BusinessException("keyType must be one of [RSA-2048, RSA-4096, ECC-P256, ECC-P384].");
+                }
+                state.put("keyType", normalizeKeyType(keyType));
+            }
+            state.put("keyType", keyType(state));
             if (zone != null) {
                 state.put("delegationZone", zone);
             }
@@ -327,6 +342,25 @@ public class AcmeStateService {
 
     public synchronized void setAccountSecret(String accountSecret) {
         mutate(state -> state.put("accountSecret", accountSecret));
+    }
+
+    /**
+     * The configured account/certificate key type, falling back to RSA-2048 when unset.
+     */
+    public String getKeyType() {
+        return keyType(readState());
+    }
+
+    /**
+     * Persist the account/certificate key type; only RSA-2048/RSA-4096 (RS256), ECC-P256 (ES256) and
+     * ECC-P384 (ES384) are accepted (case-insensitive, stored in canonical form).
+     */
+    public synchronized void setKeyType(String keyType) {
+        String normalized = normalizeKeyType(keyType);
+        if (normalized == null) {
+            throw new BusinessException("keyType must be one of [RSA-2048, RSA-4096, ECC-P256, ECC-P384].");
+        }
+        mutate(state -> state.put("keyType", normalized));
     }
 
     public synchronized void setAutoFlags(boolean enabled, Boolean autoListen) {
@@ -711,6 +745,43 @@ public class AcmeStateService {
             return (String)state.get("ca");
         }
         return DEFAULT_CA;
+    }
+
+    /**
+     * Whether the given key type is supported: RSA-2048, RSA-4096, ECC-P256 or ECC-P384 (case-insensitive).
+     */
+    public static boolean isSupportedKeyType(String keyType) {
+        return normalizeKeyType(keyType) != null;
+    }
+
+    /**
+     * Normalize a key type to its canonical form (case-insensitive); returns null when blank or unsupported.
+     */
+    public static String normalizeKeyType(String keyType) {
+        String trimmed = StringUtils.trimToNull(keyType);
+        if (trimmed == null) {
+            return null;
+        }
+        for (String supported : SUPPORTED_KEY_TYPES) {
+            if (supported.equalsIgnoreCase(trimmed)) {
+                return supported;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The account/certificate key type stored in the state; falls back to {@link #DEFAULT_KEY_TYPE}
+     * (RSA-2048) when unset or not one of RSA-2048/RSA-4096/ECC-P256/ECC-P384.
+     */
+    public static String keyType(Map<String, Object> state) {
+        if (state != null && state.get("keyType") instanceof String) {
+            String normalized = normalizeKeyType((String)state.get("keyType"));
+            if (normalized != null) {
+                return normalized;
+            }
+        }
+        return DEFAULT_KEY_TYPE;
     }
 
     public static String delegationZone(Map<String, Object> state) {
