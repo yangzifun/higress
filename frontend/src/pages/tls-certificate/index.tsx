@@ -1,13 +1,12 @@
 /* eslint-disable */
 // @ts-nocheck
-import ChartCard from '@/components/ChartCard';
 import { TlsCertificate, TlsCertificateResponse } from '@/interfaces/tls-certificate';
 import { addTlsCertificate, deleteTlsCertificate, getTlsCertificates, updateTlsCertificate } from '@/services';
 import { AcmeCa, AcmeDnsProvider, AcmeState, getAcmeState, issueAcme, setAcmeAuto, setupAcme, verifyAcmeDns } from '@/services/acme';
-import { ExclamationCircleOutlined, RedoOutlined } from '@ant-design/icons';
+import { DownOutlined, ExclamationCircleOutlined, RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Alert, Button, Card, ConfigProvider, Drawer, Form, Input, Modal, Select, Space, Spin, Steps, Switch, Table, Tag, Tooltip, Typography, message } from 'antd';
+import { Alert, Button, Card, ConfigProvider, Drawer, Dropdown, Form, Input, Modal, Select, Space, Spin, Steps, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
 import dayjs from 'dayjs';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation, Trans } from 'react-i18next';
@@ -167,6 +166,8 @@ const TlsCertificateList: React.FC = () => {
   const [dataSource, setDataSource] = useState<TlsCertificate[]>([]);
   const [currentTlsCertificate, setCurrentTlsCertificate] = useState<TlsCertificate | null>();
   const [openDrawer, setOpenDrawer] = useState(false);
+  // 创建 Drawer 的当前 tab：upload 上传证书 / issue 签发证书（ACME 向导），由「创建证书」下拉菜单决定。
+  const [drawerTab, setDrawerTab] = useState<'upload' | 'issue'>('upload');
   const [openModal, setOpenModal] = useState(false);
   const [confirmLoading, setConfirmLoading] = useState(false);
 
@@ -354,7 +355,7 @@ const TlsCertificateList: React.FC = () => {
       });
       applyAcmeState(res);
       setAcmeCfApiToken(''); // Token 不回显：提交成功后清空输入
-      setAcmeStep(1); // 保存成功进入第二步：解析 DNS
+      setAcmeStep(1); // 保存成功进入第二步：解析 DNS（展示后端自动生成的代签记录）
       message.success(cloudflare ? 'ACME 配置已保存，请按 CNAME 记录完成 DNS 解析' : 'ACME 配置已保存，请按三条记录完成 DNS 解析');
     } catch (e) { /* 错误已由 request 拦截器统一弹窗提示 */ }
     setAcmeAction('');
@@ -493,12 +494,18 @@ const TlsCertificateList: React.FC = () => {
 
   const onEditDrawer = (tlsCertificate: TlsCertificate) => {
     setCurrentTlsCertificate(tlsCertificate);
+    setDrawerTab('upload'); // 编辑仅针对手工上传的证书内容
     setOpenDrawer(true);
   };
 
-  const onShowDrawer = () => {
-    setOpenDrawer(true);
+  // 「创建证书」下拉菜单入口：upload 上传证书 / issue 签发证书；签发入口重置向导到第一步（填写域名）。
+  const onShowDrawer = (mode: 'upload' | 'issue') => {
     setCurrentTlsCertificate(null);
+    setDrawerTab(mode);
+    if (mode === 'issue') {
+      setAcmeStep(0);
+    }
+    setOpenDrawer(true);
   };
 
   const handleDrawerOK = async () => {
@@ -544,260 +551,230 @@ const TlsCertificateList: React.FC = () => {
     setCurrentTlsCertificate(null);
   };
 
-  return (
-    <PageContainer>
-      <Form
-        form={form}
-        style={{
-          background: '#fff',
-          borderRadius: 12,
-          boxShadow: CARD_SHADOW,
-          padding: 16,
-          marginBottom: 16,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
-          <Button
-            type="primary"
-            onClick={onShowDrawer}
-          >
-            {t('tlsCertificate.createTlsCertificate')}
-          </Button>
-          <Button
-            shape="circle"
-            icon={<RedoOutlined />}
-            onClick={refresh}
-            aria-label={t('misc.refresh', '刷新')}
-            title={t('misc.refresh', '刷新')}
+  // 「签发」tab 内容：ACME 三步向导（填写域名 → 解析 DNS → 签发），复用页面级 ACME state/handlers。
+  // 第一步点击「生成代签记录」（footer）调 handleAcmeSetup，第二步表格展示后端自动生成的代签记录。
+  const acmeWizard = (
+    <Spin spinning={acmeLoading}>
+      {acmeAlertMessage && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="ACME 服务不可用"
+          description={acmeAlertMessage}
+        />
+      )}
+      <Steps current={acmeStep} size="small" items={ACME_STEPS} style={{ marginBottom: 16 }} />
+      {acmeStep === 0 && (
+        <div>
+          <div style={ACME_LABEL_STYLE}>通配域名</div>
+          <Input
+            value={acmeDomainInput}
+            onChange={(e) => setAcmeDomainInput(e.target.value)}
+            disabled={acmeDisabled}
+            placeholder="*.sunglowsec.com"
+            style={{ maxWidth: 420 }}
           />
-        </div>
-      </Form>
-      <ChartCard
-        title="ACME 自动签发（Let's Encrypt）"
-        description="三步完成证书自动签发：填写域名 → 解析 DNS（自建 DNS 服务 / Cloudflare 代签发，一次配置续期复用）→ 签发并开启自动续期。"
-        style={{ marginBottom: 16 }}
-        extra={
-          <Button
-            shape="circle"
-            icon={<RedoOutlined />}
-            onClick={refreshAcmeState}
-            disabled={acmeLoading}
-            aria-label="刷新 ACME 状态"
-            title="刷新 ACME 状态"
-          />
-        }
-      >
-        <Spin spinning={acmeLoading}>
-          {acmeAlertMessage && (
-            <Alert
-              type="warning"
-              showIcon
-              style={{ marginBottom: 12 }}
-              message="ACME 服务不可用"
-              description={acmeAlertMessage}
+          <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
+            自动附带主域名，一张证书包含：{acmePreviewDomains.join('、') || '-'}
+          </div>
+          <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontSize: 13, color: '#1f2733' }}>CA 机构</span>
+            <Select
+              size="small"
+              style={{ width: 200 }}
+              value={acmeCa}
+              onChange={(value: AcmeCa) => setAcmeCa(value)}
+              disabled={acmeDisabled}
+              options={ACME_CA_OPTIONS}
             />
-          )}
-          <Steps current={acmeStep} size="small" items={ACME_STEPS} style={{ marginBottom: 16 }} />
-          {acmeStep === 0 && (
-            <div>
-              <div style={ACME_LABEL_STYLE}>通配域名</div>
-              <Input
-                value={acmeDomainInput}
-                onChange={(e) => setAcmeDomainInput(e.target.value)}
-                disabled={acmeDisabled}
-                placeholder="*.sunglowsec.com"
-                style={{ maxWidth: 420 }}
-              />
-              <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
-                自动附带主域名，一张证书包含：{acmePreviewDomains.join('、') || '-'}
-              </div>
-              <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ fontSize: 13, color: '#1f2733' }}>CA 机构</span>
-                <Select
-                  size="small"
-                  style={{ width: 200 }}
-                  value={acmeCa}
-                  onChange={(value: AcmeCa) => setAcmeCa(value)}
-                  disabled={acmeDisabled}
-                  options={ACME_CA_OPTIONS}
-                />
-              </div>
-              <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ fontSize: 13, color: '#1f2733' }}>DNS 验证方式</span>
-                <Select
-                  size="small"
-                  style={{ width: 220 }}
-                  value={acmeDnsProvider}
-                  onChange={(value: AcmeDnsProvider) => setAcmeDnsProvider(value)}
-                  disabled={acmeDisabled}
-                  options={ACME_DNS_PROVIDER_OPTIONS}
-                />
-              </div>
-              {acmeDnsProvider === 'cloudflare' ? (
-                <>
-                  <div style={{ marginTop: 12 }}>
-                    <div style={ACME_LABEL_STYLE}>CF 托管域名（zone）</div>
-                    <Input
-                      value={acmeCfProxyDomain}
-                      onChange={(e) => setAcmeCfProxyDomain(e.target.value)}
-                      disabled={acmeDisabled}
-                      placeholder="sunglowsec.cn"
-                      style={{ maxWidth: 420 }}
-                    />
-                    <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
-                      托管在 Cloudflare 的 zone；系统自动生成随机挑战子域名，隔离共用该 zone 的多系统，TXT 自动写入 CF
-                      {acmeState?.cfProxyDomain ? `；当前挑战子域：${acmeState.cfProxyDomain}` : ''}
-                    </div>
-                  </div>
-                  <div style={{ marginTop: 12 }}>
-                    <div style={ACME_LABEL_STYLE}>CF API Token</div>
-                    <Input.Password
-                      value={acmeCfApiToken}
-                      onChange={(e) => setAcmeCfApiToken(e.target.value)}
-                      disabled={acmeDisabled}
-                      placeholder="需具备 Zone.DNS 编辑权限的 API Token"
-                      autoComplete="new-password"
-                      style={{ maxWidth: 420 }}
-                    />
-                    {acmeState?.cfTokenConfigured && (
-                      <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>已配置，留空保持不变</div>
-                    )}
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div style={{ marginTop: 12 }}>
-                    <div style={ACME_LABEL_STYLE}>委托子域（可选）</div>
-                    <Input
-                      value={acmeDelegationZone}
-                      onChange={(e) => setAcmeDelegationZone(e.target.value)}
-                      disabled={acmeDisabled}
-                      placeholder="acme.sunglowsec.com"
-                      style={{ maxWidth: 420 }}
-                    />
-                    <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
-                      ACME 校验专用子域：将 NS 委托到该子域，由网关自动应答 DNS-01 校验
-                    </div>
-                  </div>
-                  <div style={{ marginTop: 12 }}>
-                    <div style={ACME_LABEL_STYLE}>网关公网 IP（可选）</div>
-                    <Input
-                      value={acmePublicIp}
-                      onChange={(e) => setAcmePublicIp(e.target.value)}
-                      disabled={acmeDisabled}
-                      placeholder="用于 glue A 记录，如 47.100.1.1"
-                      style={{ maxWidth: 420 }}
-                    />
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-          {acmeStep === 1 && (
-            <div>
-              <Alert
-                type="info"
-                showIcon
-                style={{ marginBottom: 12 }}
-                message={acmeIsCloudflare
-                  ? '只需在域名 DNS 服务商添加下列 CNAME，将 DNS-01 挑战委托到 Cloudflare 托管域名；TXT 由系统自动写入 CF，一次配置续期复用'
-                  : '到域名 DNS 服务商（新网）添加以下三条记录：NS 委托+glue A+ CNAME；一次配置续期复用；完成后点击验证'}
-              />
-              <Table
-                size="small"
-                pagination={false}
-                columns={acmeDnsColumns}
-                dataSource={acmeDnsRecords}
-                rowKey={(record, index) => `${record.host}|${record.type}|${index}`}
-                style={{ marginBottom: 12 }}
-              />
-              <Space wrap size={[8, 4]}>
-                <span style={{ fontSize: 13, color: '#1f2733' }}>验证状态：</span>
-                {acmeCnameVerified ? <Tag color="green">CNAME：已验证</Tag> : <Tag color="orange">CNAME：待验证</Tag>}
-                {!acmeIsCloudflare && (acmeNsVerified ? <Tag color="green">NS 委托：已验证</Tag> : <Tag color="orange">NS 委托：待验证</Tag>)}
-                {acmeAutoStatusTags}
-              </Space>
-            </div>
-          )}
-          {acmeStep === 2 && (
-            <div>
-              <Space direction="vertical" size={12} style={{ width: '100%' }}>
-                <div>
-                  <Space>
-                    <span style={{ fontSize: 13, color: '#1f2733' }}>自动续期</span>
-                    <Switch
-                      checked={!!acmeState?.enabled}
-                      loading={acmeAction === 'auto'}
-                      disabled={acmeDisabled}
-                      onChange={handleAcmeAuto}
-                    />
-                  </Space>
-                  <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 4 }}>开启后到期前自动续期并自动部署到网关</div>
-                </div>
-                <div>
-                  <Space>
-                    <span style={{ fontSize: 13, color: '#1f2733' }}>签发后自动监听域名</span>
-                    <Switch
-                      checked={acmeAutoListen}
-                      loading={acmeAction === 'auto'}
-                      disabled={acmeDisabled}
-                      onChange={handleAcmeAutoListen}
-                    />
-                  </Space>
-                  <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 4 }}>
-                    签发后自动为域名启用 HTTPS 并绑定证书；快到期自动续期；仅删除已到期证书，临期证书保留
-                  </div>
-                </div>
-              </Space>
+          </div>
+          <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontSize: 13, color: '#1f2733' }}>DNS 验证方式</span>
+            <Select
+              size="small"
+              style={{ width: 220 }}
+              value={acmeDnsProvider}
+              onChange={(value: AcmeDnsProvider) => setAcmeDnsProvider(value)}
+              disabled={acmeDisabled}
+              options={ACME_DNS_PROVIDER_OPTIONS}
+            />
+          </div>
+          {acmeDnsProvider === 'cloudflare' ? (
+            <>
               <div style={{ marginTop: 12 }}>
-                <Space wrap size={[8, 4]} style={{ marginBottom: 8 }}>
-                  {acmeAutoStatusTags}
-                </Space>
-                {acmeIssuing && (
-                  <Space style={{ marginBottom: 8 }}>
-                    <Spin size="small" />
-                    <span style={{ fontSize: 13, color: '#8a94a6' }}>签发中…（每 3 秒自动查询，最长等待 180 秒）</span>
-                  </Space>
-                )}
-                {acmeState?.status === 'error' && (
-                  <Alert
-                    type="error"
-                    showIcon
-                    style={{ marginBottom: 8 }}
-                    message="证书签发失败"
-                    description={acmeState.lastError || '未知错误，请重试'}
-                  />
-                )}
-                {acmeIssueTimeout && (
-                  <Alert
-                    type="warning"
-                    showIcon
-                    style={{ marginBottom: 8 }}
-                    message="签发超时"
-                    description="180 秒内未返回结果，后端可能仍在处理；可点击右上角刷新按钮查看最新状态，或稍后重试。"
-                  />
-                )}
-                <div style={ACME_SECTION_STYLE}>最近证书</div>
-                {acmeState?.lastCert ? (
-                  <Space wrap size={[8, 4]}>
-                    <span>到期时间：{formatDateTime(acmeState.lastCert.notAfter)}</span>
-                    {acmeCertStatus && <Tag color={acmeCertStatus.color}>{acmeCertStatus.label}</Tag>}
-                    <Tag>颁发者：{acmeState.lastCert.issuer || '-'}</Tag>
-                    {(acmeState.lastCert.domains || []).map((d) => <Tag key={d} color="blue">{d}</Tag>)}
-                  </Space>
-                ) : (
-                  <span style={{ color: '#8a94a6' }}>{acmeIssuing ? '正在签发，请稍候…' : '尚未签发证书，点击「立即签发」开始'}</span>
+                <div style={ACME_LABEL_STYLE}>CF 托管域名（zone）</div>
+                <Input
+                  value={acmeCfProxyDomain}
+                  onChange={(e) => setAcmeCfProxyDomain(e.target.value)}
+                  disabled={acmeDisabled}
+                  placeholder="sunglowsec.cn"
+                  style={{ maxWidth: 420 }}
+                />
+                <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
+                  托管在 Cloudflare 的 zone；系统自动生成随机挑战子域名，隔离共用该 zone 的多系统，TXT 自动写入 CF
+                  {acmeState?.cfProxyDomain ? `；当前挑战子域：${acmeState.cfProxyDomain}` : ''}
+                </div>
+              </div>
+              <div style={{ marginTop: 12 }}>
+                <div style={ACME_LABEL_STYLE}>CF API Token</div>
+                <Input.Password
+                  value={acmeCfApiToken}
+                  onChange={(e) => setAcmeCfApiToken(e.target.value)}
+                  disabled={acmeDisabled}
+                  placeholder="需具备 Zone.DNS 编辑权限的 API Token"
+                  autoComplete="new-password"
+                  style={{ maxWidth: 420 }}
+                />
+                {acmeState?.cfTokenConfigured && (
+                  <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>已配置，留空保持不变</div>
                 )}
               </div>
-            </div>
+            </>
+          ) : (
+            <>
+              <div style={{ marginTop: 12 }}>
+                <div style={ACME_LABEL_STYLE}>委托子域（可选）</div>
+                <Input
+                  value={acmeDelegationZone}
+                  onChange={(e) => setAcmeDelegationZone(e.target.value)}
+                  disabled={acmeDisabled}
+                  placeholder="acme.sunglowsec.com"
+                  style={{ maxWidth: 420 }}
+                />
+                <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
+                  ACME 校验专用子域：将 NS 委托到该子域，由网关自动应答 DNS-01 校验
+                </div>
+              </div>
+              <div style={{ marginTop: 12 }}>
+                <div style={ACME_LABEL_STYLE}>网关公网 IP（可选）</div>
+                <Input
+                  value={acmePublicIp}
+                  onChange={(e) => setAcmePublicIp(e.target.value)}
+                  disabled={acmeDisabled}
+                  placeholder="用于 glue A 记录，如 47.100.1.1"
+                  style={{ maxWidth: 420 }}
+                />
+              </div>
+            </>
           )}
-          <div style={{ marginTop: 16, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        </div>
+      )}
+      {acmeStep === 1 && (
+        <div>
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginBottom: 12 }}
+            message={acmeIsCloudflare
+              ? '只需在域名 DNS 服务商添加下列 CNAME，将 DNS-01 挑战委托到 Cloudflare 托管域名；TXT 由系统自动写入 CF，一次配置续期复用'
+              : '到域名 DNS 服务商（新网）添加以下三条记录：NS 委托+glue A+ CNAME；一次配置续期复用；完成后点击验证'}
+          />
+          <Table
+            size="small"
+            pagination={false}
+            columns={acmeDnsColumns}
+            dataSource={acmeDnsRecords}
+            rowKey={(record, index) => `${record.host}|${record.type}|${index}`}
+            style={{ marginBottom: 12 }}
+          />
+          <Space wrap size={[8, 4]}>
+            <span style={{ fontSize: 13, color: '#1f2733' }}>验证状态：</span>
+            {acmeCnameVerified ? <Tag color="green">CNAME：已验证</Tag> : <Tag color="orange">CNAME：待验证</Tag>}
+            {!acmeIsCloudflare && (acmeNsVerified ? <Tag color="green">NS 委托：已验证</Tag> : <Tag color="orange">NS 委托：待验证</Tag>)}
+            {acmeAutoStatusTags}
+          </Space>
+        </div>
+      )}
+      {acmeStep === 2 && (
+        <div>
+          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            <div>
+              <Space>
+                <span style={{ fontSize: 13, color: '#1f2733' }}>自动续期</span>
+                <Switch
+                  checked={!!acmeState?.enabled}
+                  loading={acmeAction === 'auto'}
+                  disabled={acmeDisabled}
+                  onChange={handleAcmeAuto}
+                />
+              </Space>
+              <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 4 }}>开启后到期前自动续期并自动部署到网关</div>
+            </div>
+            <div>
+              <Space>
+                <span style={{ fontSize: 13, color: '#1f2733' }}>签发后自动监听域名</span>
+                <Switch
+                  checked={acmeAutoListen}
+                  loading={acmeAction === 'auto'}
+                  disabled={acmeDisabled}
+                  onChange={handleAcmeAutoListen}
+                />
+              </Space>
+              <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 4 }}>
+                签发后自动为域名启用 HTTPS 并绑定证书；快到期自动续期；仅删除已到期证书，临期证书保留
+              </div>
+            </div>
+          </Space>
+          <div style={{ marginTop: 12 }}>
+            <Space wrap size={[8, 4]} style={{ marginBottom: 8 }}>
+              {acmeAutoStatusTags}
+            </Space>
+            {acmeIssuing && (
+              <Space style={{ marginBottom: 8 }}>
+                <Spin size="small" />
+                <span style={{ fontSize: 13, color: '#8a94a6' }}>签发中…（每 3 秒自动查询，最长等待 180 秒）</span>
+              </Space>
+            )}
+            {acmeState?.status === 'error' && (
+              <Alert
+                type="error"
+                showIcon
+                style={{ marginBottom: 8 }}
+                message="证书签发失败"
+                description={acmeState.lastError || '未知错误，请重试'}
+              />
+            )}
+            {acmeIssueTimeout && (
+              <Alert
+                type="warning"
+                showIcon
+                style={{ marginBottom: 8 }}
+                message="签发超时"
+                description="180 秒内未返回结果，后端可能仍在处理；可点击右上角刷新按钮查看最新状态，或稍后重试。"
+              />
+            )}
+            <div style={ACME_SECTION_STYLE}>最近证书</div>
+            {acmeState?.lastCert ? (
+              <Space wrap size={[8, 4]}>
+                <span>到期时间：{formatDateTime(acmeState.lastCert.notAfter)}</span>
+                {acmeCertStatus && <Tag color={acmeCertStatus.color}>{acmeCertStatus.label}</Tag>}
+                <Tag>颁发者：{acmeState.lastCert.issuer || '-'}</Tag>
+                {(acmeState.lastCert.domains || []).map((d) => <Tag key={d} color="blue">{d}</Tag>)}
+              </Space>
+            ) : (
+              <span style={{ color: '#8a94a6' }}>{acmeIssuing ? '正在签发，请稍候…' : '尚未签发证书，点击「立即签发」开始'}</span>
+            )}
+          </div>
+        </div>
+      )}
+    </Spin>
+  );
+
+  // Drawer footer：上传（含编辑）= 取消/确定；签发 = 随向导步骤变化（上一步/生成代签记录/验证解析/下一步/立即签发）。
+  const isIssueMode = !currentTlsCertificate && drawerTab === 'issue';
+  const drawerFooter = (
+    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+      <Space>
+        <Button onClick={handleDrawerCancel}>{t('misc.cancel')}</Button>
+        {isIssueMode ? (
+          <>
             {acmeStep > 0 && (
               <Button disabled={acmeDisabled} onClick={() => setAcmeStep(acmeStep - 1)}>上一步</Button>
             )}
             {acmeStep === 0 && (
               <Button type="primary" loading={acmeAction === 'setup'} disabled={acmeDisabled} onClick={handleAcmeSetup}>
-                下一步
+                生成代签记录
               </Button>
             )}
             {acmeStep === 1 && (
@@ -815,9 +792,56 @@ const TlsCertificateList: React.FC = () => {
                 立即签发
               </Button>
             )}
-          </div>
-        </Spin>
-      </ChartCard>
+          </>
+        ) : (
+          <Button type="primary" onClick={handleDrawerOK}>
+            {t('misc.confirm')}
+          </Button>
+        )}
+      </Space>
+    </div>
+  );
+
+  return (
+    <PageContainer>
+      <Form
+        form={form}
+        style={{
+          background: '#fff',
+          borderRadius: 12,
+          boxShadow: CARD_SHADOW,
+          padding: 16,
+          marginBottom: 16,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            支持上传已有证书，或 ACME 自动签发（Let's Encrypt）：填写域名后自动生成代签 DNS 记录
+          </Typography.Text>
+          <Space>
+            <Dropdown
+              menu={{
+                items: [
+                  { key: 'upload', label: '上传证书' },
+                  { key: 'issue', label: '签发证书' },
+                ],
+                onClick: ({ key }) => onShowDrawer(key as 'upload' | 'issue'),
+              }}
+            >
+              <Button type="primary">
+                {t('tlsCertificate.createTlsCertificate')} <DownOutlined />
+              </Button>
+            </Dropdown>
+            <Button
+              shape="circle"
+              icon={<RedoOutlined />}
+              onClick={refresh}
+              aria-label={t('misc.refresh', '刷新')}
+              title={t('misc.refresh', '刷新')}
+            />
+          </Space>
+        </div>
+      </Form>
       <ConfigProvider theme={{ components: { Table: { headerBg: '#f5f7fa', rowHoverBg: '#e6f4ff' } } }}>
         <Card variant="borderless" style={{ borderRadius: 12, boxShadow: CARD_SHADOW }} styles={{ body: { padding: 16 } }}>
           <Table
@@ -846,21 +870,53 @@ const TlsCertificateList: React.FC = () => {
         </p>
       </Modal>
       <Drawer
-        title={t(currentTlsCertificate ? 'tlsCertificate.editTlsCertificate' : 'tlsCertificate.createTlsCertificate')}
+        title={currentTlsCertificate
+          ? t('tlsCertificate.editTlsCertificate')
+          : (drawerTab === 'issue' ? '签发证书（ACME 自动签发）' : t('tlsCertificate.createTlsCertificate'))}
         placement="right"
-        width={660}
+        width={720}
         onClose={handleDrawerCancel}
         open={openDrawer}
-        extra={
-          <Space>
-            <Button onClick={handleDrawerCancel}>{t('misc.cancel')}</Button>
-            <Button type="primary" onClick={handleDrawerOK}>
-              {t('misc.confirm')}
-            </Button>
-          </Space>
-        }
+        footer={drawerFooter}
       >
-        <TlsCertificateForm ref={formRef} value={currentTlsCertificate} />
+        {currentTlsCertificate ? (
+          <TlsCertificateForm ref={formRef} value={currentTlsCertificate} />
+        ) : (
+          <Tabs
+            activeKey={drawerTab}
+            onChange={(key) => setDrawerTab(key as 'upload' | 'issue')}
+            items={[
+              {
+                key: 'upload',
+                label: '上传',
+                children: <TlsCertificateForm ref={formRef} value={currentTlsCertificate} />,
+              },
+              {
+                key: 'issue',
+                label: '签发',
+                children: (
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12 }}>
+                      <span style={{ fontSize: 12, color: '#8a94a6' }}>
+                        三步完成自动签发：填写域名 → 解析 DNS（自动生成代签记录）→ 签发并开启自动续期
+                      </span>
+                      <Button
+                        shape="circle"
+                        size="small"
+                        icon={<RedoOutlined />}
+                        onClick={refreshAcmeState}
+                        disabled={acmeLoading}
+                        aria-label="刷新 ACME 状态"
+                        title="刷新 ACME 状态"
+                      />
+                    </div>
+                    {acmeWizard}
+                  </div>
+                ),
+              },
+            ]}
+          />
+        )}
       </Drawer>
     </PageContainer>
   );
