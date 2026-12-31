@@ -3,7 +3,7 @@
 import ChartCard from '@/components/ChartCard';
 import { TlsCertificate, TlsCertificateResponse } from '@/interfaces/tls-certificate';
 import { addTlsCertificate, deleteTlsCertificate, getTlsCertificates, updateTlsCertificate } from '@/services';
-import { AcmeCa, AcmeState, getAcmeState, issueAcme, setAcmeAuto, setupAcme, verifyAcmeDns } from '@/services/acme';
+import { AcmeCa, AcmeDnsProvider, AcmeState, getAcmeState, issueAcme, setAcmeAuto, setupAcme, verifyAcmeDns } from '@/services/acme';
 import { ExclamationCircleOutlined, RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
@@ -59,6 +59,12 @@ const ACME_CA_OPTIONS = [
   { value: 'letsencrypt_staging', label: '测试（Staging）' },
 ];
 
+// DNS 验证方式选项：self 自建 DNS 服务 / cloudflare Cloudflare 代签发。
+const ACME_DNS_PROVIDER_OPTIONS = [
+  { value: 'self', label: '自建 DNS 服务' },
+  { value: 'cloudflare', label: 'Cloudflare 代签发' },
+];
+
 const ACME_STEPS = [
   { title: '填写域名' },
   { title: '解析 DNS' },
@@ -87,12 +93,14 @@ const buildAcmeDomains = (text: string): string[] => {
   return result;
 };
 
-// 由后端状态推导当前步：未 setup→0；已 setup 但 CNAME/NS 未全部验证→1；均已验证→2。
+// 由后端状态推导当前步：未 setup→0；已 setup 但验证未完成→1；验证完成→2。
+// self 需 CNAME + NS 双验证；cloudflare 仅 CNAME（nsVerified 忽略）。
 const acmeStepFromState = (res: AcmeState | null): number => {
   if (!res || !res.configured) {
     return 0;
   }
-  if (!res.cnameVerified || !res.nsVerified) {
+  const cloudflare = res.dnsProvider === 'cloudflare';
+  if (!res.cnameVerified || (!cloudflare && !res.nsVerified)) {
     return 1;
   }
   return 2;
@@ -180,6 +188,9 @@ const TlsCertificateList: React.FC = () => {
   const [acmeDelegationZone, setAcmeDelegationZone] = useState(DEFAULT_ACME_DELEGATION_ZONE); // 委托子域，可选
   const [acmePublicIp, setAcmePublicIp] = useState(''); // 网关公网 IP，可选（用于 glue A 记录）
   const [acmeCa, setAcmeCa] = useState<AcmeCa>('letsencrypt');
+  const [acmeDnsProvider, setAcmeDnsProvider] = useState<AcmeDnsProvider>('self'); // DNS 验证方式，默认自建 DNS 服务
+  const [acmeCfProxyDomain, setAcmeCfProxyDomain] = useState(''); // CF 托管域名（cloudflare 模式）
+  const [acmeCfApiToken, setAcmeCfApiToken] = useState(''); // CF API Token（后端不回显，提交成功后清空）
   const [acmeAutoListen, setAcmeAutoListen] = useState(true); // 签发后自动监听域名，默认开
   const [acmeState, setAcmeState] = useState<AcmeState | null>(null);
   const [acmeError, setAcmeError] = useState('');
@@ -265,7 +276,7 @@ const TlsCertificateList: React.FC = () => {
       if (res?.autoListen !== undefined) {
         setAcmeAutoListen(!!res.autoListen);
       }
-      // 仅首次加载回填表单，避免后续刷新覆盖用户正在编辑的域名 / CA / 委托子域 / 公网 IP
+      // 仅首次加载回填表单，避免后续刷新覆盖用户正在编辑的域名 / CA / DNS 验证方式 / CF 配置 / 委托子域 / 公网 IP
       if (!acmeFormSynced.current) {
         acmeFormSynced.current = true;
         if (res?.domains && res.domains.length > 0) {
@@ -273,6 +284,12 @@ const TlsCertificateList: React.FC = () => {
         }
         if (res?.ca) {
           setAcmeCa(res.ca);
+        }
+        if (res?.dnsProvider) {
+          setAcmeDnsProvider(res.dnsProvider);
+        }
+        if (res?.cfProxyDomain) {
+          setAcmeCfProxyDomain(res.cfProxyDomain);
         }
         if (res?.delegationZone) {
           setAcmeDelegationZone(res.delegationZone);
@@ -303,6 +320,17 @@ const TlsCertificateList: React.FC = () => {
       message.error('请输入域名（如 *.sunglowsec.com）');
       return;
     }
+    const cloudflare = acmeDnsProvider === 'cloudflare';
+    const cfProxyDomain = acmeCfProxyDomain.trim();
+    const cfApiToken = acmeCfApiToken.trim();
+    if (cloudflare && !cfProxyDomain) {
+      message.error('请输入 CF 托管域名（如 example.com）');
+      return;
+    }
+    if (cloudflare && !cfApiToken && !acmeState?.cfTokenConfigured) {
+      message.error('请输入 CF API Token（需 Zone.DNS 编辑权限）');
+      return;
+    }
     setAcmeAction('setup');
     try {
       const delegationZone = acmeDelegationZone.trim();
@@ -310,12 +338,21 @@ const TlsCertificateList: React.FC = () => {
       const res = await setupAcme({
         domains,
         ca: acmeCa,
-        ...(delegationZone ? { delegationZone } : {}), // 可选：缺省由后端取默认值
-        ...(publicIp ? { publicIp } : {}), // 可选：用于 glue A 记录
+        dnsProvider: acmeDnsProvider,
+        ...(cloudflare
+          ? {
+            cfProxyDomain,
+            ...(cfApiToken ? { cfApiToken } : {}), // 已配置 Token 时留空保持不变
+          }
+          : {
+            ...(delegationZone ? { delegationZone } : {}), // 可选：缺省由后端取默认值
+            ...(publicIp ? { publicIp } : {}), // 可选：用于 glue A 记录
+          }),
       });
       applyAcmeState(res);
+      setAcmeCfApiToken(''); // Token 不回显：提交成功后清空输入
       setAcmeStep(1); // 保存成功进入第二步：解析 DNS
-      message.success('ACME 配置已保存，请按三条记录完成 DNS 解析');
+      message.success(cloudflare ? 'ACME 配置已保存，请按 CNAME 记录完成 DNS 解析' : 'ACME 配置已保存，请按三条记录完成 DNS 解析');
     } catch (e) { /* 错误已由 request 拦截器统一弹窗提示 */ }
     setAcmeAction('');
   };
@@ -327,7 +364,15 @@ const TlsCertificateList: React.FC = () => {
       applyAcmeState(res);
       const cnameOk = !!res?.cnameVerified;
       const nsOk = !!res?.nsVerified;
-      if (cnameOk && nsOk) {
+      const cloudflare = res?.dnsProvider === 'cloudflare';
+      if (cloudflare) {
+        // cloudflare 模式仅校验 CNAME（TXT 由系统自动写入 CF），nsVerified 忽略
+        if (cnameOk) {
+          message.success('CNAME 验证已通过');
+        } else {
+          message.error('CNAME 验证未通过，请确认 DNS 记录已添加并生效');
+        }
+      } else if (cnameOk && nsOk) {
         message.success('CNAME 与 NS 委托验证均已通过');
       } else {
         const pending = [!cnameOk && 'CNAME', !nsOk && 'NS 委托'].filter(Boolean).join('、');
@@ -385,9 +430,12 @@ const TlsCertificateList: React.FC = () => {
       : '');
   const acmeDisabled = acmeLoading || !!acmeAlertMessage || acmeAction !== '';
   const acmePreviewDomains = buildAcmeDomains(acmeDomainInput);
+  // 第二步 / 第三步以已保存状态的 dnsProvider 为准（后端未返回时回退表单选择）。
+  const acmeIsCloudflare = (acmeState?.dnsProvider || acmeDnsProvider) === 'cloudflare';
   const acmeCnameVerified = !!acmeState?.cnameVerified;
   const acmeNsVerified = !!acmeState?.nsVerified;
-  const acmeVerified = acmeCnameVerified && acmeNsVerified; // 双验证均通过才放行下一步
+  // cloudflare 仅 CNAME 验证通过即放行下一步；self 需 CNAME + NS 双验证。
+  const acmeVerified = acmeIsCloudflare ? acmeCnameVerified : (acmeCnameVerified && acmeNsVerified);
   const acmeIssuing = acmeAction === 'issue'; // POST 进行中或轮询活跃；停止/超时/出错即清除，避免 Spin 空转
   const acmeDnsRecords = acmeState?.dnsRecords || [];
   const acmeCertStatus = getValidityStatus(acmeState?.lastCert?.notAfter);
@@ -423,9 +471,12 @@ const TlsCertificateList: React.FC = () => {
     },
   ];
 
-  // 第二步 / 第三步状态区共用的 auto / autoListen 状态 Tag。
+  // 第二步 / 第三步状态区共用的 dnsProvider / auto / autoListen 状态 Tag。
   const acmeAutoStatusTags = (
     <>
+      <Tag color={acmeIsCloudflare ? 'blue' : undefined}>
+        {acmeIsCloudflare ? 'DNS 验证：Cloudflare 代签发' : 'DNS 验证：自建 DNS 服务'}
+      </Tag>
       {acmeState?.enabled ? <Tag color="green">自动续期：开</Tag> : <Tag>自动续期：关</Tag>}
       {acmeAutoListen ? <Tag color="green">自动监听域名：开</Tag> : <Tag>自动监听域名：关</Tag>}
     </>
@@ -520,7 +571,7 @@ const TlsCertificateList: React.FC = () => {
       </Form>
       <ChartCard
         title="ACME 自动签发（Let's Encrypt）"
-        description="三步完成证书自动签发：填写域名 → 解析 DNS（NS 委托 + glue A + CNAME 一次配置，续期复用）→ 签发并开启自动续期。"
+        description="三步完成证书自动签发：填写域名 → 解析 DNS（自建 DNS 服务 / Cloudflare 代签发，一次配置续期复用）→ 签发并开启自动续期。"
         style={{ marginBottom: 16 }}
         extra={
           <Button
@@ -568,29 +619,74 @@ const TlsCertificateList: React.FC = () => {
                   options={ACME_CA_OPTIONS}
                 />
               </div>
-              <div style={{ marginTop: 12 }}>
-                <div style={ACME_LABEL_STYLE}>委托子域（可选）</div>
-                <Input
-                  value={acmeDelegationZone}
-                  onChange={(e) => setAcmeDelegationZone(e.target.value)}
+              <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 13, color: '#1f2733' }}>DNS 验证方式</span>
+                <Select
+                  size="small"
+                  style={{ width: 220 }}
+                  value={acmeDnsProvider}
+                  onChange={(value: AcmeDnsProvider) => setAcmeDnsProvider(value)}
                   disabled={acmeDisabled}
-                  placeholder="acme.sunglowsec.com"
-                  style={{ maxWidth: 420 }}
-                />
-                <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
-                  ACME 校验专用子域：将 NS 委托到该子域，由网关自动应答 DNS-01 校验
-                </div>
-              </div>
-              <div style={{ marginTop: 12 }}>
-                <div style={ACME_LABEL_STYLE}>网关公网 IP（可选）</div>
-                <Input
-                  value={acmePublicIp}
-                  onChange={(e) => setAcmePublicIp(e.target.value)}
-                  disabled={acmeDisabled}
-                  placeholder="用于 glue A 记录，如 47.100.1.1"
-                  style={{ maxWidth: 420 }}
+                  options={ACME_DNS_PROVIDER_OPTIONS}
                 />
               </div>
+              {acmeDnsProvider === 'cloudflare' ? (
+                <>
+                  <div style={{ marginTop: 12 }}>
+                    <div style={ACME_LABEL_STYLE}>CF 托管域名</div>
+                    <Input
+                      value={acmeCfProxyDomain}
+                      onChange={(e) => setAcmeCfProxyDomain(e.target.value)}
+                      disabled={acmeDisabled}
+                      placeholder="example.com"
+                      style={{ maxWidth: 420 }}
+                    />
+                    <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
+                      已托管在 Cloudflare 的域名：DNS-01 挑战委托到该域名，TXT 记录由系统自动写入 CF
+                    </div>
+                  </div>
+                  <div style={{ marginTop: 12 }}>
+                    <div style={ACME_LABEL_STYLE}>CF API Token</div>
+                    <Input.Password
+                      value={acmeCfApiToken}
+                      onChange={(e) => setAcmeCfApiToken(e.target.value)}
+                      disabled={acmeDisabled}
+                      placeholder="需具备 Zone.DNS 编辑权限的 API Token"
+                      autoComplete="new-password"
+                      style={{ maxWidth: 420 }}
+                    />
+                    {acmeState?.cfTokenConfigured && (
+                      <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>已配置，留空保持不变</div>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div style={{ marginTop: 12 }}>
+                    <div style={ACME_LABEL_STYLE}>委托子域（可选）</div>
+                    <Input
+                      value={acmeDelegationZone}
+                      onChange={(e) => setAcmeDelegationZone(e.target.value)}
+                      disabled={acmeDisabled}
+                      placeholder="acme.sunglowsec.com"
+                      style={{ maxWidth: 420 }}
+                    />
+                    <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
+                      ACME 校验专用子域：将 NS 委托到该子域，由网关自动应答 DNS-01 校验
+                    </div>
+                  </div>
+                  <div style={{ marginTop: 12 }}>
+                    <div style={ACME_LABEL_STYLE}>网关公网 IP（可选）</div>
+                    <Input
+                      value={acmePublicIp}
+                      onChange={(e) => setAcmePublicIp(e.target.value)}
+                      disabled={acmeDisabled}
+                      placeholder="用于 glue A 记录，如 47.100.1.1"
+                      style={{ maxWidth: 420 }}
+                    />
+                  </div>
+                </>
+              )}
             </div>
           )}
           {acmeStep === 1 && (
@@ -599,7 +695,9 @@ const TlsCertificateList: React.FC = () => {
                 type="info"
                 showIcon
                 style={{ marginBottom: 12 }}
-                message="到域名 DNS 服务商（新网）添加以下三条记录：NS 委托+glue A+ CNAME；一次配置续期复用；完成后点击验证"
+                message={acmeIsCloudflare
+                  ? '只需在域名 DNS 服务商添加下列 CNAME，将 DNS-01 挑战委托到 Cloudflare 托管域名；TXT 由系统自动写入 CF，一次配置续期复用'
+                  : '到域名 DNS 服务商（新网）添加以下三条记录：NS 委托+glue A+ CNAME；一次配置续期复用；完成后点击验证'}
               />
               <Table
                 size="small"
@@ -612,7 +710,7 @@ const TlsCertificateList: React.FC = () => {
               <Space wrap size={[8, 4]}>
                 <span style={{ fontSize: 13, color: '#1f2733' }}>验证状态：</span>
                 {acmeCnameVerified ? <Tag color="green">CNAME：已验证</Tag> : <Tag color="orange">CNAME：待验证</Tag>}
-                {acmeNsVerified ? <Tag color="green">NS 委托：已验证</Tag> : <Tag color="orange">NS 委托：待验证</Tag>}
+                {!acmeIsCloudflare && (acmeNsVerified ? <Tag color="green">NS 委托：已验证</Tag> : <Tag color="orange">NS 委托：待验证</Tag>)}
                 {acmeAutoStatusTags}
               </Space>
             </div>

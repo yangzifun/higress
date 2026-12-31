@@ -48,10 +48,11 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * ACME auto-issuance APIs backed by the built-in native ACME engine (RFC 8555, Let's Encrypt) and the built-in
- * DNS-01 server: setup persists the configuration and registers the ACME account, verify checks the user's DNS
- * delegation through public resolvers, issue runs asynchronously and deploys into the target TLS Secret with
- * optional automatic HTTPS domain listeners (see {@link AcmeSyncService}).
+ * ACME auto-issuance APIs backed by the built-in native ACME engine (RFC 8555, Let's Encrypt): setup persists
+ * the configuration and registers the ACME account, verify checks the user's DNS records through public
+ * resolvers, issue runs asynchronously and deploys into the target TLS Secret with optional automatic HTTPS
+ * domain listeners (see {@link AcmeSyncService}). DNS-01 challenges are served either by the built-in DNS
+ * server (dnsProvider=self) or by a Cloudflare-hosted proxy zone via CNAME delegation (dnsProvider=cloudflare).
  *
  * <p>
  * Backend failures never surface as HTTP 500: responses carry {@code writable=false} plus a human-readable
@@ -104,14 +105,16 @@ public class AcmeController {
 
     @GetMapping
     @Operation(summary = "Get ACME status: configured/enabled/autoListen/domains/ca/delegationZone/publicIp/"
-        + "dnsRecords/cnameVerified/nsVerified/status/lastError/lastCert/targetSecret, plus writable/message")
+        + "dnsProvider/cfProxyDomain/cfTokenConfigured/dnsRecords/cnameVerified/nsVerified/status/lastError/"
+        + "lastCert/targetSecret, plus writable/message")
     public ResponseEntity<Response<Map<String, Object>>> status() {
         return ResponseEntity.ok(Response.success(buildState()));
     }
 
     @PostMapping("/setup")
-    @Operation(summary = "Set up native ACME issuance: save domains/CA/delegationZone/publicIp, detect the public "
-        + "IP when omitted, and ensure the Let's Encrypt account Secret. Returns the GET structure")
+    @Operation(summary = "Set up native ACME issuance: save domains/CA/delegationZone/publicIp and the optional "
+        + "dnsProvider/cfProxyDomain/cfApiToken (omitted fields keep their current values), detect the public IP "
+        + "when omitted in self mode, and ensure the Let's Encrypt account Secret. Returns the GET structure")
     public ResponseEntity<Response<Map<String, Object>>> setup(@RequestBody Map<String, Object> body) {
         if (body == null) {
             throw new ValidationException("Request body is required.");
@@ -120,11 +123,28 @@ public class AcmeController {
         String ca = parseCa(body.get("ca"));
         String delegationZone = parseDelegationZone(body.get("delegationZone"));
         String publicIp = parsePublicIp(body.get("publicIp"));
-        if (publicIp == null) {
+        String dnsProvider = parseDnsProvider(body.get("dnsProvider"));
+        String cfProxyDomain = parseCfProxyDomain(body.get("cfProxyDomain"));
+        String cfApiToken = parseCfApiToken(body.get("cfApiToken"));
+        Map<String, Object> saved = acmeStateService.readState();
+        String effectiveProvider = dnsProvider != null ? dnsProvider : AcmeStateService.dnsProvider(saved);
+        boolean cloudflare = AcmeStateService.DNS_PROVIDER_CLOUDFLARE.equals(effectiveProvider);
+        if (cloudflare) {
+            String effectiveDomain = cfProxyDomain != null ? cfProxyDomain : AcmeStateService.cfProxyDomain(saved);
+            String effectiveToken = cfApiToken != null ? cfApiToken : AcmeStateService.cfApiToken(saved);
+            if (StringUtils.isBlank(effectiveDomain)) {
+                throw new ValidationException("cfProxyDomain is required when dnsProvider is cloudflare.");
+            }
+            if (StringUtils.isBlank(effectiveToken)) {
+                throw new ValidationException("cfApiToken is required when dnsProvider is cloudflare.");
+            }
+        }
+        if (publicIp == null && !cloudflare) {
             publicIp = acmeStateService.detectPublicIp();
         }
         try {
             acmeStateService.saveConfig(domains, ca, delegationZone, publicIp != null ? publicIp : "");
+            acmeStateService.saveDnsProvider(dnsProvider, cfProxyDomain, cfApiToken);
             acmeStateService.setAccountSecret(acmeClientService.getAccountSecretName());
             acmeClientService.ensureAccount(ca);
             return ResponseEntity.ok(Response.success(buildState()));
@@ -138,8 +158,8 @@ public class AcmeController {
     }
 
     @PostMapping("/verify")
-    @Operation(summary = "Verify the user-configured DNS records through public resolvers (challenge CNAME and NS "
-        + "delegation); returns the GET structure with cnameVerified/nsVerified")
+    @Operation(summary = "Verify the user-configured DNS records through public resolvers (challenge CNAME, "
+        + "plus NS delegation in self mode); returns the GET structure with cnameVerified/nsVerified")
     public ResponseEntity<Response<Map<String, Object>>> verify() {
         Map<String, Object> state = buildState();
         if (!Boolean.TRUE.equals(state.get("configured"))) {
@@ -262,6 +282,7 @@ public class AcmeController {
             Map<String, Object> saved = acmeStateService.readState();
             List<String> domains = AcmeStateService.domains(saved);
             boolean configured = !domains.isEmpty();
+            boolean cloudflare = AcmeStateService.isCloudflare(saved);
             String status = AcmeStateService.status(saved);
             if (acmeSyncService.isIssuing()) {
                 status = AcmeStateService.STATUS_ISSUING;
@@ -273,6 +294,9 @@ public class AcmeController {
             state.put("ca", AcmeStateService.ca(saved));
             state.put("delegationZone", AcmeStateService.delegationZone(saved));
             state.put("publicIp", AcmeStateService.publicIp(saved));
+            state.put("dnsProvider", AcmeStateService.dnsProvider(saved));
+            state.put("cfProxyDomain", AcmeStateService.cfProxyDomain(saved));
+            state.put("cfTokenConfigured", StringUtils.isNotBlank(AcmeStateService.cfApiToken(saved)));
             state.put("cnameVerified", AcmeStateService.boolValue(saved, "cnameVerified"));
             state.put("nsVerified", AcmeStateService.boolValue(saved, "nsVerified"));
             state.put("status", status);
@@ -290,7 +314,7 @@ public class AcmeController {
                 state.put("dnsRecords", new ArrayList<>());
                 appendMessage(state, "Failed to build the DNS record list: " + e.getMessage());
             }
-            if (configured && StringUtils.isBlank(AcmeStateService.publicIp(saved))) {
+            if (configured && !cloudflare && StringUtils.isBlank(AcmeStateService.publicIp(saved))) {
                 appendMessage(state, "Public IP is unknown; fill publicIp in setup so the ns1 glue record can be "
                     + "created.");
             }
@@ -304,6 +328,9 @@ public class AcmeController {
             state.put("ca", AcmeStateService.DEFAULT_CA);
             state.put("delegationZone", AcmeStateService.DEFAULT_DELEGATION_ZONE);
             state.put("publicIp", "");
+            state.put("dnsProvider", AcmeStateService.DNS_PROVIDER_SELF);
+            state.put("cfProxyDomain", "");
+            state.put("cfTokenConfigured", false);
             state.put("dnsRecords", new ArrayList<>());
             state.put("cnameVerified", false);
             state.put("nsVerified", false);
@@ -387,6 +414,62 @@ public class AcmeController {
             throw new ValidationException("publicIp must be a valid IPv4 address.");
         }
         return ip;
+    }
+
+    /**
+     * Optional DNS provider mode; null (absent or blank) keeps the currently stored value.
+     */
+    private static String parseDnsProvider(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof String)) {
+            throw new ValidationException("dnsProvider must be a string.");
+        }
+        String provider = StringUtils.trimToNull(((String)value).toLowerCase());
+        if (provider == null) {
+            return null;
+        }
+        if (!AcmeStateService.DNS_PROVIDER_SELF.equals(provider)
+            && !AcmeStateService.DNS_PROVIDER_CLOUDFLARE.equals(provider)) {
+            throw new ValidationException("dnsProvider must be one of [self, cloudflare].");
+        }
+        return provider;
+    }
+
+    /**
+     * Optional Cloudflare proxy domain; null keeps the stored value, an explicit blank clears it.
+     */
+    private static String parseCfProxyDomain(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof String)) {
+            throw new ValidationException("cfProxyDomain must be a string.");
+        }
+        String domain = StringUtils.trimToNull(((String)value).toLowerCase());
+        if (domain == null) {
+            return "";
+        }
+        if (domain.startsWith("*.") || domain.length() > DOMAIN_MAX_LENGTH
+            || !DOMAIN_PATTERN.matcher(domain).matches()) {
+            throw new ValidationException("Invalid cfProxyDomain: " + value);
+        }
+        return domain;
+    }
+
+    /**
+     * Optional Cloudflare API token; null keeps the stored value, an explicit blank clears it. Never echoed
+     * back by the status API (only cfTokenConfigured).
+     */
+    private static String parseCfApiToken(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof String)) {
+            throw new ValidationException("cfApiToken must be a string.");
+        }
+        return ((String)value).trim();
     }
 
     private static Boolean parseOptionalBoolean(Object value, String field) {

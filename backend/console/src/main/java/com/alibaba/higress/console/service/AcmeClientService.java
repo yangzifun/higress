@@ -81,9 +81,11 @@ import lombok.extern.slf4j.Slf4j;
  *
  * <p>
  * Issuance: newOrder (wildcards included) -&gt; authorizations -&gt; dns-01 challenges whose TXT values are
- * published through {@link AcmeStateService} for the built-in DNS server -&gt; trigger challenges -&gt; poll
- * challenge/order until valid (180s timeout, 3s interval) -&gt; finalize with a BouncyCastle PKCS#10 CSR
- * (SAN = domains, SHA256withRSA) -&gt; poll order valid -&gt; download the certificate chain.
+ * published through {@link AcmeStateService} for the built-in DNS server (self mode) or through
+ * {@link CloudflareDnsService} for the Cloudflare-hosted proxy zone (cloudflare mode, CNAME delegation) -&gt;
+ * trigger challenges -&gt; poll challenge/order until valid (180s timeout, 3s interval) -&gt; finalize with a
+ * BouncyCastle PKCS#10 CSR (SAN = domains, SHA256withRSA) -&gt; poll order valid -&gt; download the certificate
+ * chain. Cloudflare TXT records are cleared again after every issuance attempt.
  * </p>
  */
 @Slf4j
@@ -115,6 +117,8 @@ public class AcmeClientService {
 
     private AcmeStateService acmeStateService;
 
+    private CloudflareDnsService cloudflareDnsService;
+
     private final Map<String, Map<String, String>> directoryCache = new ConcurrentHashMap<>();
 
     private volatile String cachedNonce;
@@ -127,6 +131,11 @@ public class AcmeClientService {
     @Resource
     public void setAcmeStateService(AcmeStateService acmeStateService) {
         this.acmeStateService = acmeStateService;
+    }
+
+    @Resource
+    public void setCloudflareDnsService(CloudflareDnsService cloudflareDnsService) {
+        this.cloudflareDnsService = cloudflareDnsService;
     }
 
     public String getAccountSecretName() {
@@ -142,13 +151,24 @@ public class AcmeClientService {
     }
 
     /**
-     * Run the full DNS-01 issuance flow and return {crt, key, notAfter, domains, issuer}.
+     * Run the full DNS-01 issuance flow and return {crt, key, notAfter, domains, issuer}. TXT values are
+     * published to the built-in DNS server (self mode) or to the Cloudflare-hosted proxy zone (cloudflare
+     * mode); the Cloudflare TXT records are cleared again in the finally block.
      */
     public Map<String, Object> issue(List<String> domains, String ca) {
         if (domains == null || domains.isEmpty()) {
             throw new AcmeException("No domains configured for ACME issuance.");
         }
-        log.info("ACME issue started: domains={}, ca={}.", domains, ca);
+        Map<String, Object> state = acmeStateService.readState();
+        boolean cloudflare = AcmeStateService.isCloudflare(state);
+        String cfProxyDomain = AcmeStateService.cfProxyDomain(state);
+        String cfApiToken = AcmeStateService.cfApiToken(state);
+        if (cloudflare && (StringUtils.isBlank(cfProxyDomain) || StringUtils.isBlank(cfApiToken))) {
+            throw new AcmeException("The cloudflare DNS provider requires cfProxyDomain and cfApiToken; "
+                + "update the ACME setup first.");
+        }
+        log.info("ACME issue started: domains={}, ca={}, dnsProvider={}.", domains, ca,
+            cloudflare ? AcmeStateService.DNS_PROVIDER_CLOUDFLARE : AcmeStateService.DNS_PROVIDER_SELF);
         Account account = loadOrCreateAccount(ca);
         Map<String, String> directory = getDirectory(ca);
 
@@ -181,52 +201,63 @@ public class AcmeClientService {
 
         String status = stringValue(order.get("status"));
         String certificateUrl = stringValue(order.get("certificate"));
-        if ("valid".equals(status) && certificateUrl == null) {
-            throw new AcmeException("ACME order is valid but carries no certificate URL.");
+        if ("valid".equals(status)) {
+            if (certificateUrl == null) {
+                throw new AcmeException("ACME order is valid but carries no certificate URL.");
+            }
+            // A previously valid order cannot be reused: its CSR private key was not retained.
+            throw new AcmeException("An already-valid ACME order exists for these domains but its private key is "
+                + "not retained; retry after the order expires.");
         }
-        if (!"valid".equals(status)) {
-            if ("invalid".equals(status)) {
-                throw new AcmeException("ACME order is invalid: " + errorDetail(order));
-            }
-            String finalizeUrl = stringValue(order.get("finalize"));
-            if (StringUtils.isBlank(finalizeUrl)) {
-                throw new AcmeException("ACME order carries no finalize URL.");
-            }
-            List<String> authorizationUrls = stringList(order.get("authorizations"));
-            if (authorizationUrls.isEmpty()) {
-                throw new AcmeException("ACME order carries no authorizations.");
-            }
-            List<Challenge> challenges = new ArrayList<>();
-            for (String authorizationUrl : authorizationUrls) {
-                Map<String, Object> authorization = getJson(directory, authorizationUrl, account);
-                String identifier = identifierValue(authorization);
-                for (Map<String, Object> challenge : mapList(authorization.get("challenges"))) {
-                    if (!"dns-01".equals(stringValue(challenge.get("type")))) {
-                        continue;
-                    }
-                    String token = stringValue(challenge.get("token"));
-                    String challengeUrl = stringValue(challenge.get("url"));
-                    if (token == null || challengeUrl == null) {
-                        continue;
-                    }
-                    String keyAuthorization = token + "." + account.thumbprint;
-                    String txt = CertificateUtil
-                        .base64UrlEncode(CertificateUtil.sha256(keyAuthorization.getBytes(StandardCharsets.UTF_8)));
-                    challenges.add(new Challenge(challengeUrl, txt, stringValue(challenge.get("status"))));
-                    log.info("ACME dns-01 challenge for {}: TXT value {}.", identifier, txt);
+        if ("invalid".equals(status)) {
+            throw new AcmeException("ACME order is invalid: " + errorDetail(order));
+        }
+        String finalizeUrl = stringValue(order.get("finalize"));
+        if (StringUtils.isBlank(finalizeUrl)) {
+            throw new AcmeException("ACME order carries no finalize URL.");
+        }
+        List<String> authorizationUrls = stringList(order.get("authorizations"));
+        if (authorizationUrls.isEmpty()) {
+            throw new AcmeException("ACME order carries no authorizations.");
+        }
+        List<Challenge> challenges = new ArrayList<>();
+        for (String authorizationUrl : authorizationUrls) {
+            Map<String, Object> authorization = getJson(directory, authorizationUrl, account);
+            String identifier = identifierValue(authorization);
+            for (Map<String, Object> challenge : mapList(authorization.get("challenges"))) {
+                if (!"dns-01".equals(stringValue(challenge.get("type")))) {
+                    continue;
                 }
-            }
-            if (challenges.isEmpty()) {
-                throw new AcmeException("ACME authorizations carry no dns-01 challenge.");
-            }
-            List<String> txtValues = new ArrayList<>();
-            for (Challenge challenge : challenges) {
-                if (!txtValues.contains(challenge.txt)) {
-                    txtValues.add(challenge.txt);
+                String token = stringValue(challenge.get("token"));
+                String challengeUrl = stringValue(challenge.get("url"));
+                if (token == null || challengeUrl == null) {
+                    continue;
                 }
+                String keyAuthorization = token + "." + account.thumbprint;
+                String txt = CertificateUtil
+                    .base64UrlEncode(CertificateUtil.sha256(keyAuthorization.getBytes(StandardCharsets.UTF_8)));
+                challenges.add(new Challenge(challengeUrl, txt, stringValue(challenge.get("status"))));
+                log.info("ACME dns-01 challenge for {}: TXT value {}.", identifier, txt);
             }
-            acmeStateService.setCurrentTxtValues(txtValues);
-            log.info("ACME: published {} DNS-01 TXT value(s) to the built-in DNS server.", txtValues.size());
+        }
+        if (challenges.isEmpty()) {
+            throw new AcmeException("ACME authorizations carry no dns-01 challenge.");
+        }
+        List<String> txtValues = new ArrayList<>();
+        for (Challenge challenge : challenges) {
+            if (!txtValues.contains(challenge.txt)) {
+                txtValues.add(challenge.txt);
+            }
+        }
+        try {
+            if (cloudflare) {
+                cloudflareDnsService.publishTxt(cfApiToken, cfProxyDomain, txtValues);
+                log.info("ACME: published {} DNS-01 TXT value(s) to Cloudflare zone {} (proxy issuance).",
+                    txtValues.size(), cfProxyDomain);
+            } else {
+                acmeStateService.setCurrentTxtValues(txtValues);
+                log.info("ACME: published {} DNS-01 TXT value(s) to the built-in DNS server.", txtValues.size());
+            }
             for (Challenge challenge : challenges) {
                 if ("valid".equals(challenge.status)) {
                     continue;
@@ -246,38 +277,45 @@ public class AcmeClientService {
             log.info("ACME order finalized; waiting for the certificate.");
             order = pollOrder(directory, orderUrl, account);
             certificateUrl = stringValue(order.get("certificate"));
-        } else {
-            // A previously valid order cannot be reused: its CSR private key was not retained.
-            throw new AcmeException("An already-valid ACME order exists for these domains but its private key is "
-                + "not retained; retry after the order expires.");
+            if (StringUtils.isBlank(certificateUrl)) {
+                throw new AcmeException("ACME order became valid but carries no certificate URL.");
+            }
+            String crt = postJws(directory, certificateUrl, null, account).body;
+            if (StringUtils.isBlank(crt) || !crt.contains("BEGIN CERTIFICATE")) {
+                throw new AcmeException("ACME certificate download returned no PEM certificate.");
+            }
+            X509Certificate leaf = CertificateUtil.parsePem(crt);
+            if (leaf == null) {
+                throw new AcmeException("Failed to parse the downloaded ACME certificate.");
+            }
+            String keyPem;
+            try {
+                keyPem = CertificateUtil.toPem(CertificateUtil.PRIVATE_KEY_PEM_TYPE,
+                    certKeyPair.getPrivate().getEncoded());
+            } catch (IOException e) {
+                throw new AcmeException("Failed to encode the certificate private key: " + e.getMessage(), e);
+            }
+            List<String> certDomains = CertificateUtil.extractDomains(leaf);
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("crt", crt);
+            result.put("key", keyPem);
+            result.put("notAfter", CertificateUtil.formatNotAfter(leaf.getNotAfter()));
+            result.put("domains", certDomains.isEmpty() ? domains : certDomains);
+            result.put("issuer", leaf.getIssuerX500Principal().getName());
+            log.info("ACME issue finished: domains={}, notAfter={}, issuer={}.", result.get("domains"),
+                result.get("notAfter"), result.get("issuer"));
+            return result;
+        } finally {
+            if (cloudflare) {
+                try {
+                    cloudflareDnsService.clearTxt(cfApiToken, cfProxyDomain);
+                    log.info("ACME: cleared the DNS-01 TXT records from Cloudflare zone {}.", cfProxyDomain);
+                } catch (Exception e) {
+                    log.warn("ACME: failed to clear the Cloudflare DNS-01 TXT records for {}: {}", cfProxyDomain,
+                        e.getMessage());
+                }
+            }
         }
-        if (StringUtils.isBlank(certificateUrl)) {
-            throw new AcmeException("ACME order became valid but carries no certificate URL.");
-        }
-        String crt = postJws(directory, certificateUrl, null, account).body;
-        if (StringUtils.isBlank(crt) || !crt.contains("BEGIN CERTIFICATE")) {
-            throw new AcmeException("ACME certificate download returned no PEM certificate.");
-        }
-        X509Certificate leaf = CertificateUtil.parsePem(crt);
-        if (leaf == null) {
-            throw new AcmeException("Failed to parse the downloaded ACME certificate.");
-        }
-        String keyPem;
-        try {
-            keyPem = CertificateUtil.toPem(CertificateUtil.PRIVATE_KEY_PEM_TYPE, certKeyPair.getPrivate().getEncoded());
-        } catch (IOException e) {
-            throw new AcmeException("Failed to encode the certificate private key: " + e.getMessage(), e);
-        }
-        List<String> certDomains = CertificateUtil.extractDomains(leaf);
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("crt", crt);
-        result.put("key", keyPem);
-        result.put("notAfter", CertificateUtil.formatNotAfter(leaf.getNotAfter()));
-        result.put("domains", certDomains.isEmpty() ? domains : certDomains);
-        result.put("issuer", leaf.getIssuerX500Principal().getName());
-        log.info("ACME issue finished: domains={}, notAfter={}, issuer={}.", result.get("domains"),
-            result.get("notAfter"), result.get("issuer"));
-        return result;
     }
 
     // ---------------------------------------------------------------------

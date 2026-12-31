@@ -1,7 +1,8 @@
 import request from './request';
 
 // ACME 自动签发（Let's Encrypt）服务：后端契约 base /v1/tls-certificates/acme（原生 ACME 实现，零第三方依赖，DNS-01）。
-// DNS 侧一次配置三条记录（续期复用）：NS 委托 + glue A + CNAME，见 AcmeState.dnsRecords；
+// DNS 验证方式 dnsProvider：self 自建 DNS 服务（NS 委托 + glue A + CNAME 三条记录）/ cloudflare Cloudflare 代签发（仅 CNAME 一条，TXT 由后端自动写入 CF）；
+// 记录见 AcmeState.dnsRecords，一次配置续期复用；
 // GET "" / POST "/setup" / POST "/verify" / POST "/issue" / PUT "/auto" 均返回同一状态结构 AcmeState；
 // POST "/issue" 为异步：立即返回 status='issuing'，前端需轮询 GET（每 3s，至 status=ok/error，超时 180s）；
 // writable=false 或请求失败表示 ACME 服务未配置 / 不可达，前端应禁用面板操作并以 Alert 展示 message。
@@ -13,7 +14,10 @@ export type AcmeCa = 'letsencrypt' | 'letsencrypt_staging';
 // 签发状态：idle 未签发 / issuing 异步签发中（需轮询）/ ok 签发成功 / error 签发失败（见 lastError）。
 export type AcmeStatus = 'idle' | 'issuing' | 'ok' | 'error';
 
-// 需在域名 DNS 服务商添加的记录（共三条：NS 委托 / glue A / CNAME）。
+// DNS 验证方式：self 自建 DNS 服务（NS 委托 + glue A + CNAME）/ cloudflare Cloudflare 代签发（仅 CNAME 委托）。
+export type AcmeDnsProvider = 'self' | 'cloudflare';
+
+// 需在域名 DNS 服务商添加的记录（self：NS 委托 / glue A / CNAME 三条；cloudflare：仅 CNAME 一条）。
 export interface AcmeDnsRecord {
   host: string; // 主机记录
   type: string; // 记录类型：NS / A / CNAME
@@ -37,9 +41,12 @@ export interface AcmeState {
   ca: AcmeCa;
   delegationZone?: string; // 委托子域（NS 委托目标，默认 acme.sunglowsec.com）
   publicIp?: string; // 网关公网 IP（用于 glue A 记录）
-  dnsRecords?: AcmeDnsRecord[]; // 三条 DNS 记录：NS 委托 / glue A / CNAME
+  dnsProvider?: AcmeDnsProvider; // DNS 验证方式；缺省视为 self
+  cfProxyDomain?: string; // Cloudflare 托管域名（cloudflare 模式，如 example.com）
+  cfTokenConfigured?: boolean; // CF API Token 是否已配置（true 时 setup 的 cfApiToken 留空保持不变）
+  dnsRecords?: AcmeDnsRecord[]; // DNS 记录：self 三条（NS 委托 / glue A / CNAME）；cloudflare 仅 CNAME
   cnameVerified?: boolean; // CNAME 记录是否验证通过
-  nsVerified?: boolean; // NS 委托是否验证通过
+  nsVerified?: boolean; // NS 委托是否验证通过（仅 self 模式需要；cloudflare 模式忽略）
   status?: AcmeStatus; // 签发状态；issuing 表示异步签发进行中，需轮询 GET
   lastError?: string; // status=error 时的错误原因
   lastCert?: AcmeLastCert | null;
@@ -47,12 +54,16 @@ export interface AcmeState {
   message?: string; // writable=false 时的不可用原因
 }
 
-// POST /setup 请求体：delegationZone / publicIp 可选，缺省由后端取默认值。
+// POST /setup 请求体：delegationZone / publicIp 可选（self 模式），缺省由后端取默认值；
+// dnsProvider / cfProxyDomain / cfApiToken 可选：cloudflare 模式需 cfProxyDomain，cfApiToken 需 Zone.DNS 编辑权限（已配置时留空保持不变）。
 export interface AcmeSetupPayload {
   domains: string[];
   ca: AcmeCa;
   delegationZone?: string; // 委托子域
   publicIp?: string; // 网关公网 IP（用于 glue A 记录）
+  dnsProvider?: AcmeDnsProvider; // DNS 验证方式，缺省 self
+  cfProxyDomain?: string; // Cloudflare 托管域名（cloudflare 模式必填）
+  cfApiToken?: string; // CF API Token（Zone.DNS 编辑权限；已配置时留空保持不变）
 }
 
 // PUT /auto 请求体：enabled 自动续期；autoListen 签发后自动监听域名。
@@ -76,12 +87,12 @@ export const getAcmeState = (): Promise<AcmeState> => {
   return request.get<any, AcmeState>(ACME_BASE);
 };
 
-// 初始化 / 保存 ACME 配置（域名 + CA + 可选委托子域 / 网关公网 IP），返回最新状态。
+// 初始化 / 保存 ACME 配置（域名 + CA + DNS 验证方式；self 可选委托子域 / 公网 IP，cloudflare 需 CF 托管域名 / API Token），返回最新状态。
 export const setupAcme = (payload: AcmeSetupPayload): Promise<AcmeState> => {
   return request.post<any, AcmeState>(`${ACME_BASE}/setup`, payload);
 };
 
-// 验证 DNS 记录（CNAME + NS 委托），返回最新状态（见 cnameVerified / nsVerified）。
+// 验证 DNS 记录（self：CNAME + NS 委托；cloudflare：仅 CNAME），返回最新状态（见 cnameVerified / nsVerified）。
 export const verifyAcmeDns = (): Promise<AcmeState> => {
   return request.post<any, AcmeState>(`${ACME_BASE}/verify`);
 };

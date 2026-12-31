@@ -45,9 +45,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Persists the native ACME engine state (domains, CA, delegation zone, public IP, autoListen, enabled, account
- * Secret reference, current DNS-01 TXT values, issuance status and last certificate) as JSON under the
- * {@code acme.native} key of the console ConfigMap via {@link ConfigService}.
+ * Persists the native ACME engine state (domains, CA, delegation zone, public IP, DNS provider mode with the
+ * Cloudflare proxy settings, autoListen, enabled, account Secret reference, current DNS-01 TXT values, issuance
+ * status and last certificate) as JSON under the {@code acme.native} key of the console ConfigMap via
+ * {@link ConfigService}.
  *
  * <p>
  * The built-in DNS server ({@link AcmeDnsServer}) reads the delegation zone, public IP and TXT values from
@@ -62,6 +63,8 @@ public class AcmeStateService {
     public static final String DEFAULT_CA = "letsencrypt";
     public static final String STAGING_CA = "letsencrypt_staging";
     public static final String DEFAULT_DELEGATION_ZONE = "acme.sunglowsec.com";
+    public static final String DNS_PROVIDER_SELF = "self";
+    public static final String DNS_PROVIDER_CLOUDFLARE = "cloudflare";
     public static final int DEFAULT_RENEW_DAYS = 30;
     public static final String STATUS_IDLE = "idle";
     public static final String STATUS_ISSUING = "issuing";
@@ -155,6 +158,27 @@ public class AcmeStateService {
             if (!(state.get("status") instanceof String)) {
                 state.put("status", STATUS_IDLE);
             }
+            if (!(state.get("dnsProvider") instanceof String)) {
+                state.put("dnsProvider", DNS_PROVIDER_SELF);
+            }
+        });
+    }
+
+    /**
+     * Persist the DNS-01 provider mode (self or cloudflare) and the Cloudflare proxy settings. Null arguments
+     * keep the currently stored values; an empty cfProxyDomain/cfApiToken clears the stored value.
+     */
+    public synchronized void saveDnsProvider(String dnsProvider, String cfProxyDomain, String cfApiToken) {
+        mutate(state -> {
+            if (StringUtils.isNotBlank(dnsProvider)) {
+                state.put("dnsProvider", dnsProvider);
+            }
+            if (cfProxyDomain != null) {
+                state.put("cfProxyDomain", cfProxyDomain);
+            }
+            if (cfApiToken != null) {
+                state.put("cfApiToken", cfApiToken);
+            }
         });
     }
 
@@ -225,15 +249,29 @@ public class AcmeStateService {
     }
 
     /**
-     * Build the DNS records the user must create at their DNS provider: NS delegation of the challenge zone,
-     * the ns1 glue A record, and one CNAME per distinct primary domain aliasing its DNS-01 challenge name to
-     * the delegated zone.
+     * Build the DNS records the user must create at their DNS provider. In self mode: NS delegation of the
+     * challenge zone, the ns1 glue A record, and one CNAME per distinct primary domain aliasing its DNS-01
+     * challenge name to the delegated zone. In cloudflare mode: only one CNAME per distinct primary domain
+     * aliasing its challenge name to the Cloudflare-hosted proxy zone (no NS/glue records).
      */
     public List<Map<String, Object>> dnsRecords() {
         Map<String, Object> state = readState();
+        List<Map<String, Object>> records = new ArrayList<>();
+        if (isCloudflare(state)) {
+            String proxyDomain = cfProxyDomain(state);
+            if (StringUtils.isBlank(proxyDomain)) {
+                throw new BusinessException("cfProxyDomain must be configured for the cloudflare DNS provider.");
+            }
+            for (String primary : distinctPrimaryDomains(domains(state))) {
+                records.add(dnsRecord(CHALLENGE_PREFIX + primary, "CNAME", CHALLENGE_PREFIX + proxyDomain,
+                    "CNAME alias: delegate the DNS-01 challenge of " + primary
+                        + " to the Cloudflare-hosted zone " + proxyDomain
+                        + "; TXT values are published there via the Cloudflare API (proxy issuance)."));
+            }
+            return records;
+        }
         String zone = delegationZone(state);
         String ip = publicIp(state);
-        List<Map<String, Object>> records = new ArrayList<>();
         records.add(dnsRecord(zone, "NS", "ns1." + zone,
             "NS delegation: delegate the ACME challenge zone to the console's built-in DNS server."));
         records.add(dnsRecord("ns1." + zone, "A", ip,
@@ -255,19 +293,23 @@ public class AcmeStateService {
     }
 
     /**
-     * Verify the user-configured DNS records through public resolvers (223.5.5.5 or 8.8.8.8): the challenge
-     * CNAME must point at the delegated zone and the zone must be delegated to ns1. Results are persisted.
+     * Verify the user-configured DNS records through public resolvers (223.5.5.5 or 8.8.8.8). In self mode the
+     * challenge CNAME must point at the delegated zone and the zone must be delegated to ns1. In cloudflare
+     * mode the challenge CNAME must point at the Cloudflare proxy zone; NS delegation is not required because
+     * Cloudflare hosts the challenge zone itself. Results are persisted.
      */
     public Map<String, Object> verify() {
         Map<String, Object> state = readState();
-        String zone = delegationZone(state);
+        boolean cloudflare = isCloudflare(state);
+        String zone = cloudflare ? cfProxyDomain(state) : delegationZone(state);
         boolean cnameVerified = false;
         for (String primary : distinctPrimaryDomains(domains(state))) {
             if (queryResolvers(CHALLENGE_PREFIX + primary, AcmeDnsServer.TYPE_CNAME, CHALLENGE_PREFIX + zone)) {
                 cnameVerified = true;
             }
         }
-        boolean nsVerified = queryResolvers(zone, AcmeDnsServer.TYPE_NS, "ns1." + zone);
+        // Cloudflare hosts the challenge zone itself, so NS delegation only applies to the self mode.
+        boolean nsVerified = cloudflare || queryResolvers(zone, AcmeDnsServer.TYPE_NS, "ns1." + zone);
         setVerification(cnameVerified, nsVerified);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("cnameVerified", cnameVerified);
@@ -440,6 +482,33 @@ public class AcmeStateService {
             return StringUtils.trimToEmpty((String)state.get("publicIp"));
         }
         return "";
+    }
+
+    /**
+     * dnsProvider defaults to self; only the cloudflare value enables Cloudflare proxy issuance.
+     */
+    public static String dnsProvider(Map<String, Object> state) {
+        if (state != null && state.get("dnsProvider") instanceof String
+            && DNS_PROVIDER_CLOUDFLARE.equalsIgnoreCase(StringUtils.trim((String)state.get("dnsProvider")))) {
+            return DNS_PROVIDER_CLOUDFLARE;
+        }
+        return DNS_PROVIDER_SELF;
+    }
+
+    public static boolean isCloudflare(Map<String, Object> state) {
+        return DNS_PROVIDER_CLOUDFLARE.equals(dnsProvider(state));
+    }
+
+    public static String cfProxyDomain(Map<String, Object> state) {
+        if (state != null && state.get("cfProxyDomain") instanceof String) {
+            return StringUtils.lowerCase(StringUtils.trimToEmpty((String)state.get("cfProxyDomain")));
+        }
+        return "";
+    }
+
+    public static String cfApiToken(Map<String, Object> state) {
+        return state != null && state.get("cfApiToken") instanceof String
+            ? StringUtils.trimToEmpty((String)state.get("cfApiToken")) : "";
     }
 
     /**
