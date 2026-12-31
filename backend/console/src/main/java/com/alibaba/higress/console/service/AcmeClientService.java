@@ -379,8 +379,8 @@ public class AcmeClientService {
             if (CertificateUtil.RSA_PRIVATE_KEY_PEM_TYPE.equals(object.getType())) {
                 RSAPrivateKey rsa = RSAPrivateKey.getInstance(object.getContent());
                 RSAPrivateCrtKeySpec spec = new RSAPrivateCrtKeySpec(rsa.getModulus(), rsa.getPublicExponent(),
-                    rsa.getPrivateExponent(), rsa.getPrime1(), rsa.getPrime2(), rsa.getPrimeExponent1(),
-                    rsa.getPrimeExponent2(), rsa.getCrtCoefficient());
+                    rsa.getPrivateExponent(), rsa.getPrime1(), rsa.getPrime2(), rsa.getExponent1(),
+                    rsa.getExponent2(), rsa.getCoefficient());
                 return factory.generatePrivate(spec);
             }
             return factory.generatePrivate(new PKCS8EncodedKeySpec(object.getContent()));
