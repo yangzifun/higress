@@ -251,6 +251,13 @@ public class AcmeController {
         if (AcmeStateService.STATUS_ISSUING.equals(state.get("status")) || acmeSyncService.isIssuing()) {
             return ResponseEntity.ok(Response.success(withMessage(state, ISSUING_MESSAGE)));
         }
+        // Gate: only issue after the delegation DNS record has been verified correct.
+        Map<String, Object> verified = acmeStateService.verify();
+        if (!Boolean.TRUE.equals(verified.get("cnameVerified"))) {
+            return ResponseEntity.ok(Response.success(withMessage(buildState(),
+                "DNS resolution not verified: add the delegation CNAME record at your DNS provider and pass "
+                    + "verification before issuing.")));
+        }
         try {
             boolean started = acmeSyncService.issueAsync();
             Map<String, Object> result = buildState();
