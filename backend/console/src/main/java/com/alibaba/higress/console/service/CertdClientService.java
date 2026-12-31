@@ -89,7 +89,7 @@ public class CertdClientService {
     @Value("${higress.certd.username:admin}")
     private String username = "admin";
 
-    @Value("${higress.certd.password:}")
+    @Value("${higress.certd.password:${CERTD_PASSWORD:}}")
     private String password = "";
 
     @Value("${higress.certd.email:ops@sunglowsec.com}")

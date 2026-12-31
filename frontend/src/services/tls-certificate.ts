@@ -36,3 +36,10 @@ export const deleteTlsCertificate = (name: string): Promise<any> => {
 export const updateTlsCertificate = (payload: TlsCertificate): Promise<any> => {
   return request.put<any, any>(`/v1/tls-certificates/${payload.name}`, payload);
 };
+
+/**
+ * Suggest an auto-generated certificate name from certificate PEM (CN/SAN domains).
+ */
+export const suggestCertName = (cert: string): Promise<{ name: string; domains?: string[] }> => {
+  return request.post<any, { name: string; domains?: string[] }>('/v1/tls-certificates/suggest-name', { cert });
+};

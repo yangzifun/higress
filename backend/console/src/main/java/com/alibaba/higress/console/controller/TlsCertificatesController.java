@@ -15,6 +15,12 @@ package com.alibaba.higress.console.controller;
 import javax.annotation.Resource;
 import javax.validation.constraints.NotBlank;
 
+import java.security.cert.X509Certificate;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springdoc.api.annotations.ParameterObject;
@@ -32,6 +38,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.alibaba.higress.console.controller.dto.PaginatedResponse;
 import com.alibaba.higress.console.controller.dto.Response;
 import com.alibaba.higress.console.controller.util.ControllerUtil;
+import com.alibaba.higress.console.service.CertdClientService;
 import com.alibaba.higress.sdk.exception.ValidationException;
 import com.alibaba.higress.sdk.model.CommonPageQuery;
 import com.alibaba.higress.sdk.model.PaginatedResult;
@@ -54,6 +61,48 @@ public class TlsCertificatesController {
     @Resource
     public void setTlsCertificateService(TlsCertificateService tlsCertificateService) {
         this.tlsCertificateService = tlsCertificateService;
+    }
+
+    @PostMapping("/suggest-name")
+    @Operation(summary = "Suggest an auto-generated certificate name derived from the certificate domains (CN/SAN)")
+    public ResponseEntity<Response<Map<String, Object>>> suggestName(@RequestBody Map<String, String> body) {
+        String cert = body != null ? body.get("cert") : null;
+        if (StringUtils.isBlank(cert)) {
+            throw new ValidationException("cert is required.");
+        }
+        X509Certificate parsed = CertdClientService.parsePem(cert);
+        if (parsed == null) {
+            throw new ValidationException("Invalid certificate PEM.");
+        }
+        List<String> domains = CertdClientService.extractDomains(parsed);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("name", buildSuggestedName(domains));
+        data.put("domains", domains);
+        return ResponseEntity.ok(Response.success(data));
+    }
+
+    private static String buildSuggestedName(List<String> domains) {
+        boolean wildcard = false;
+        String main = null;
+        if (CollectionUtils.isNotEmpty(domains)) {
+            for (String d : domains) {
+                if (StringUtils.isBlank(d)) {
+                    continue;
+                }
+                if (d.startsWith("*.")) {
+                    wildcard = true;
+                }
+                if (main == null) {
+                    main = d.startsWith("*.") ? d.substring(2) : d;
+                }
+            }
+        }
+        if (StringUtils.isBlank(main)) {
+            return "cert-" + System.currentTimeMillis();
+        }
+        String sanitized = main.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9.-]", "-").replace('.', '-');
+        sanitized = sanitized.replaceAll("-{2,}", "-").replaceAll("^-|-$", "");
+        return (wildcard ? "wildcard-" : "cert-") + sanitized;
     }
 
     @GetMapping
