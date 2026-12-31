@@ -237,3 +237,51 @@ export const putConnectionSettings = (
     })
     .then((res: any) => (is404Response(res) ? null : (res as AlbConnectionSettings)));
 };
+
+// ---- 全局 XFF（X-Forwarded-For）处理 ----
+// 后端契约：GET/PUT /v1/listeners/xff
+// 响应体：{ enabled, mode, trustedHops, insertClientIp, insertTrueIp, writable, message, source }
+// - enabled：是否开启 XFF 处理；
+// - mode：append=追加建连IP（默认）/ preserve=保留原始XFF / rewrite=改写为真实客户端IP；
+// - trustedHops：WAF/CDN 等前置代理层数（0-10），用于从 XFF 推导真实客户端 IP；
+// - insertClientIp：插入 X-Client-IP（XFF 经信任跳数推导的真实 IP）；
+// - insertTrueIp：插入 X-True-IP（与网关建连的对端 IP）。
+// - writable=false：后端不可写，前端禁用保存并降级提示；
+// - 404：端点不存在（后端未就绪），同样降级。这里用 validateStatus 容忍 404 并返回 null，
+//   避免触发 request 拦截器的全局错误弹窗；其余状态码仍走统一错误处理。
+
+export type AlbXffMode = 'append' | 'preserve' | 'rewrite';
+
+export interface AlbListenerXff {
+  enabled: boolean;
+  mode: AlbXffMode;
+  trustedHops: number; // 0-10
+  insertClientIp: boolean;
+  insertTrueIp: boolean;
+  writable?: boolean;
+  message?: string | null;
+  source?: string | null; // 后端返回的配置来源，仅展示用
+}
+
+// PUT 请求体：仅配置字段，writable/message/source 由后端返回。
+export type AlbListenerXffPayload = Pick<AlbListenerXff, 'enabled' | 'mode' | 'trustedHops' | 'insertClientIp' | 'insertTrueIp'>;
+
+// 获取全局 XFF 配置；端点不存在（404）时返回 null，供前端降级提示。
+export const getListenerXff = (): Promise<AlbListenerXff | null> => {
+  return request
+    .get<any, any>('/v1/listeners/xff', {
+      validateStatus: (s: number) => (s >= 200 && s < 300) || s === 404,
+    })
+    .then((res: any) => (is404Response(res) ? null : (res as AlbListenerXff)));
+};
+
+// 保存全局 XFF 配置；端点不存在（404）时返回 null，供前端降级提示。
+export const putListenerXff = (
+  payload: AlbListenerXffPayload,
+): Promise<AlbListenerXff | null> => {
+  return request
+    .put<any, any>('/v1/listeners/xff', payload, {
+      validateStatus: (s: number) => (s >= 200 && s < 300) || s === 404,
+    })
+    .then((res: any) => (is404Response(res) ? null : (res as AlbListenerXff)));
+};

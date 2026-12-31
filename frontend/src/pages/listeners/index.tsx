@@ -3,7 +3,7 @@ import { EnableHttpsValue, Protocol } from '@/interfaces/domain';
 import { Route, upstreamServiceToString } from '@/interfaces/route';
 import { TlsCertificate } from '@/interfaces/tls-certificate';
 import { getGatewayDomains, getGatewayRoutes, getTlsCertificates } from '@/services';
-import { AlbConnectionSettings, AlbListenerTls, AlbListenerTlsPayload, getConnectionSettings, getListenerTls, putConnectionSettings, putListenerTls } from '@/services/alb';
+import { AlbConnectionSettings, AlbListenerTls, AlbListenerTlsPayload, AlbListenerXff, AlbListenerXffPayload, getConnectionSettings, getListenerTls, getListenerXff, putConnectionSettings, putListenerTls, putListenerXff } from '@/services/alb';
 import { DeleteOutlined, FieldTimeOutlined, PlusOutlined, RedoOutlined, SettingOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
@@ -145,6 +145,23 @@ const toApiPayload = (p: ListenerTlsPolicy): AlbListenerTlsPayload => ({
 const forListenerProtocol = (p: ListenerTlsPolicy, protocol: string): ListenerTlsPolicy =>
   protocol === Protocol.https ? p : { ...p, tlsMinVersion: DEFAULT_TLS_POLICY.tlsMinVersion, mtlsEnabled: false, caSecret: undefined };
 
+// ---- 全局 XFF（X-Forwarded-For）处理：GET/PUT /v1/listeners/xff（见 services/alb.ts） ----
+// API 不可用（writable=false / 404 / 请求失败）时禁用保存并以 Alert 降级提示；
+// 不做 localStorage 兜底，避免误以为配置已下发网关。
+const DEFAULT_XFF: AlbListenerXffPayload = {
+  enabled: false,
+  mode: 'append',
+  trustedHops: 1,
+  insertClientIp: false,
+  insertTrueIp: false,
+};
+
+const XFF_MODE_LABELS: Record<string, string> = {
+  append: '追加建连IP',
+  preserve: '保留原始XFF',
+  rewrite: '改写为真实客户端IP',
+};
+
 const ListenerList: React.FC = () => {
   const { t } = useTranslation();
   const [listeners, setListeners] = useState<ListenerSvc[]>(loadListeners);
@@ -170,8 +187,16 @@ const ListenerList: React.FC = () => {
   const [connMeta, setConnMeta] = useState<AlbConnectionSettings | null>(null);
   const [connForm] = Form.useForm();
 
+  // ---- 全局 XFF（X-Forwarded-For）处理 ----
+  const [xffOpen, setXffOpen] = useState(false);
+  const [xffLoading, setXffLoading] = useState(false);
+  const [xffSaving, setXffSaving] = useState(false);
+  const [xffMeta, setXffMeta] = useState<AlbListenerXff | null>(null);
+  const [xffForm] = Form.useForm();
+
   useEffect(() => {
     getConnectionSettings().then((r) => { if (r) setConnMeta(r); }).catch(() => {});
+    getListenerXff().then((r) => { if (r) setXffMeta(r); }).catch(() => {});
   }, []);
 
   const openConnModal = async () => {
@@ -214,6 +239,62 @@ const ListenerList: React.FC = () => {
       message.error('保存失败，请重试。');
     }
     setConnSaving(false);
+  };
+
+  const openXffModal = async () => {
+    setXffOpen(true);
+    xffForm.resetFields();
+    setXffLoading(true);
+    try {
+      const res = await getListenerXff();
+      if (res) {
+        setXffMeta(res);
+        xffForm.setFieldsValue({
+          enabled: !!res.enabled,
+          mode: res.mode === 'preserve' || res.mode === 'rewrite' ? res.mode : 'append',
+          trustedHops: typeof res.trustedHops === 'number' ? res.trustedHops : 1,
+          insertClientIp: !!res.insertClientIp,
+          insertTrueIp: !!res.insertTrueIp,
+        });
+      } else {
+        setXffMeta(null);
+        xffForm.setFieldsValue(DEFAULT_XFF);
+      }
+    } catch (e) {
+      setXffMeta(null);
+      xffForm.setFieldsValue(DEFAULT_XFF);
+    }
+    setXffLoading(false);
+  };
+
+  const saveXffSettings = async () => {
+    const v = await xffForm.validateFields();
+    if (!xffMeta) {
+      message.error('XFF 接口不可用，请先部署最新后端。');
+      return;
+    }
+    setXffSaving(true);
+    try {
+      const res = await putListenerXff({
+        enabled: !!v.enabled,
+        mode: v.mode === 'preserve' || v.mode === 'rewrite' ? v.mode : 'append',
+        trustedHops: typeof v.trustedHops === 'number' ? v.trustedHops : 1,
+        insertClientIp: !!v.insertClientIp,
+        insertTrueIp: !!v.insertTrueIp,
+      });
+      if (res && res.writable !== false) {
+        setXffMeta(res);
+        setXffOpen(false);
+        message.success('XFF 配置已保存，全局生效。');
+      } else {
+        // 404（res=null）或 writable=false：更新元信息以禁用保存并展示降级 Alert
+        setXffMeta(res);
+        message.warning(res?.message || (res ? '后端不可写，配置未生效。' : 'XFF 接口不可用（404），配置未生效。'));
+      }
+    } catch (e) {
+      message.error('保存失败，请重试。');
+    }
+    setXffSaving(false);
   };
 
   useEffect(() => { run(); runRoutes(); }, []);
@@ -445,6 +526,21 @@ const ListenerList: React.FC = () => {
                 <Tag color="cyan">WS 空闲 {connMeta.idleTimeout === 0 ? '不限' : `${connMeta.idleTimeout}s`}</Tag>
               </Form.Item>
             )}
+            <Form.Item>
+              <Button icon={<FieldTimeOutlined />} onClick={openXffModal}>XFF 配置</Button>
+            </Form.Item>
+            {xffMeta && (
+              <Form.Item>
+                <Space size={4} wrap>
+                  <Tag color={xffMeta.enabled ? 'green' : 'default'} title={xffMeta.source ? `配置来源：${xffMeta.source}` : undefined}>
+                    XFF {xffMeta.enabled ? '开启' : '关闭'}
+                  </Tag>
+                  {xffMeta.enabled && <Tag color="blue">{XFF_MODE_LABELS[xffMeta.mode] || xffMeta.mode}</Tag>}
+                  {xffMeta.enabled && xffMeta.insertClientIp && <Tag color="geekblue">X-Client-IP</Tag>}
+                  {xffMeta.enabled && xffMeta.insertTrueIp && <Tag color="purple">X-True-IP</Tag>}
+                </Space>
+              </Form.Item>
+            )}
           </Form>
         </ChartCard>
 
@@ -618,6 +714,65 @@ const ListenerList: React.FC = () => {
             rules={[{ required: true, type: 'number', min: 0, max: 86400, message: '请输入 0-86400 秒' }]}
           >
             <InputNumber min={0} max={86400} precision={0} style={{ width: 200 }} addonAfter="秒" />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title="XFF 配置（全局 · X-Forwarded-For）"
+        open={xffOpen}
+        onOk={saveXffSettings}
+        onCancel={() => setXffOpen(false)}
+        okText="保存"
+        cancelText="取消"
+        confirmLoading={xffSaving}
+        okButtonProps={{ disabled: xffLoading || !xffMeta || xffMeta.writable === false }}
+      >
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="XFF 处理对所有监听全局生效；通过 GET/PUT /v1/listeners/xff 读写。"
+          description="X-Client-IP 取自 XFF 经信任跳数推导的真实 IP；X-True-IP 为与网关建连的对端 IP；rewrite 模式会把 X-Forwarded-For 覆盖为真实 IP。"
+        />
+        {!xffLoading && !xffMeta && (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginBottom: 12 }}
+            message="XFF 接口不可用（404）：后端尚未提供 /v1/listeners/xff 端点，保存已禁用，请先部署最新后端。"
+          />
+        )}
+        {xffMeta?.writable === false && (
+          <Alert type="warning" showIcon style={{ marginBottom: 12 }} message={xffMeta.message || '后端不可写，保存已禁用。'} />
+        )}
+        <Form form={xffForm} layout="vertical">
+          <Form.Item name="enabled" label="开启 XFF 处理" valuePropName="checked" initialValue={false}>
+            <Switch />
+          </Form.Item>
+          <Form.Item name="mode" label="XFF 改写模式" initialValue="append" rules={[{ required: true }]}>
+            <Select
+              options={[
+                { value: 'append', label: '追加建连IP（默认）' },
+                { value: 'preserve', label: '保留原始XFF' },
+                { value: 'rewrite', label: '改写为真实客户端IP' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item
+            name="trustedHops"
+            label="信任代理跳数"
+            tooltip="WAF/CDN 等前置代理层数，用于从 XFF 推导真实 IP"
+            initialValue={1}
+            rules={[{ required: true, type: 'number', min: 0, max: 10, message: '请输入 0-10 的整数' }]}
+          >
+            <InputNumber min={0} max={10} precision={0} style={{ width: 200 }} addonAfter="跳" />
+          </Form.Item>
+          <Form.Item name="insertClientIp" label="插入 X-Client-IP（真实客户端 IP）" valuePropName="checked" initialValue={false}>
+            <Switch />
+          </Form.Item>
+          <Form.Item name="insertTrueIp" label="插入 X-True-IP（直连建连 IP）" valuePropName="checked" initialValue={false}>
+            <Switch />
           </Form.Item>
         </Form>
       </Modal>
