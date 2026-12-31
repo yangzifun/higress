@@ -42,7 +42,7 @@ const getValidityStatus = (value?: string) => {
   return { color: 'green', label: '正常' };
 };
 
-// ---- ACME 自动签发（Let's Encrypt）三步向导：常量与工具 ----
+// ---- ACME 自动签发（Let's Encrypt）四步向导：常量与工具 ----
 const DEFAULT_ACME_DOMAIN = '*.sunglowsec.com';
 
 // 异步签发轮询：每 3s 查询一次 GET，至 status=ok/error，超时 180s。
@@ -73,10 +73,21 @@ const ACME_CA_OPTIONS: AcmeCaOption[] = [
 ];
 
 const ACME_STEPS = [
-  { title: '域名与 CA' },
+  { title: 'CA 与类型' },
+  { title: '域名' },
   { title: '解析 DNS' },
   { title: '签发' },
 ];
+
+// 证书密钥类型选项：随 setup 提交 keyType；当前后端固定 RSA-2048 签发（AcmeClientService.KEY_SIZE=2048），其它类型待后端支持。
+const ACME_KEY_TYPE_OPTIONS = [
+  { value: 'RSA-2048', label: 'RSA-2048' },
+  { value: 'RSA-4096', label: 'RSA-4096' },
+  { value: 'ECC-P256', label: 'ECC-P256' },
+  { value: 'ECC-P384', label: 'ECC-P384' },
+];
+const DEFAULT_ACME_KEY_TYPE = 'RSA-2048';
+const ACME_BACKEND_KEY_TYPE = 'RSA-2048';
 
 const ACME_LABEL_STYLE = { fontSize: 13, color: '#1f2733', marginBottom: 6 };
 const ACME_SECTION_STYLE = { fontSize: 13, fontWeight: 600, color: '#1f2733', marginBottom: 8 };
@@ -100,16 +111,16 @@ const buildAcmeDomains = (text: string): string[] => {
   return result;
 };
 
-// 由后端状态推导当前步：未 setup→0；已 setup 但 CNAME 未验证→1；验证完成→2。
+// 由后端状态推导当前步：未 setup→0；已 setup 但 CNAME 未验证→2（解析 DNS）；验证完成→3（签发）。
 // 仅支持 Worker 代签（DCV）：只需 CNAME 验证（NS 委托不再需要）。
 const acmeStepFromState = (res: AcmeState | null): number => {
   if (!res || !res.configured) {
     return 0;
   }
   if (!res.cnameVerified) {
-    return 1;
+    return 2;
   }
-  return 2;
+  return 3;
 };
 
 // ACME 任务补行名称：优先签发成功生成的证书名；否则 acme-<主域名>（泛域名取主域名），无域名时回落任务 ID。
@@ -181,10 +192,11 @@ const TlsCertificateList: React.FC = () => {
     onError: () => { /* 错误已由 request 拦截器统一弹窗提示；出错停止轮询，点击刷新可重试 */ },
   });
 
-  // ---- ACME 自动签发（Let's Encrypt）三步向导：后端契约见 services/acme.ts（原生 ACME，零第三方） ----
+  // ---- ACME 自动签发（Let's Encrypt）四步向导：后端契约见 services/acme.ts（原生 ACME，零第三方） ----
   const [acmeStep, setAcmeStep] = useState(0);
   const [acmeDomainInput, setAcmeDomainInput] = useState(DEFAULT_ACME_DOMAIN);
   const [acmeCa, setAcmeCa] = useState('letsencrypt'); // 本次签发所选 CA 机构：回填已保存 CA，缺省 letsencrypt（每次签发仅单个机构）
+  const [acmeKeyType, setAcmeKeyType] = useState(DEFAULT_ACME_KEY_TYPE); // 证书密钥类型：随 setup 提交 keyType（后端当前固定 RSA-2048）
   const [acmeEabKid, setAcmeEabKid] = useState(''); // EAB Key ID（requiresEab=true 的机构；留空省略，后端保留已配置值）
   const [acmeEabHmac, setAcmeEabHmac] = useState(''); // EAB HMAC Key（同上；后端不回显）
   const [acmeAutoListen, setAcmeAutoListen] = useState(true); // 签发后自动监听域名，默认开
@@ -282,6 +294,9 @@ const TlsCertificateList: React.FC = () => {
           setAcmeDomainInput(res.domains.find((d) => d.startsWith('*.')) || res.domains[0]);
         }
         setAcmeCa(res?.ca || 'letsencrypt');
+        if (res?.keyType) {
+          setAcmeKeyType(res.keyType); // 后端返回 keyType 时回填（当前后端未实现，预留）
+        }
       }
       // 签发进行中（如签发途中刷新页面）：恢复轮询；否则清除超时提示
       if (res?.status === 'issuing') {
@@ -331,6 +346,7 @@ const TlsCertificateList: React.FC = () => {
       const res = await setupAcme({
         domains,
         ca,
+        keyType: acmeKeyType || DEFAULT_ACME_KEY_TYPE, // 密钥类型随 setup 提交；后端当前忽略（固定 RSA-2048），支持后自动生效
         dnsProvider: 'worker',
         ...(acmeSelectedRequiresEab
           ? {
@@ -342,7 +358,7 @@ const TlsCertificateList: React.FC = () => {
       applyAcmeState(res);
       setAcmeEabKid(''); // EAB 凭据不回显：保存成功后清空输入
       setAcmeEabHmac('');
-      setAcmeStep(1); // 保存成功进入第二步：解析 DNS（展示后端自动生成的代签记录）
+      setAcmeStep(2); // 保存成功进入第三步：解析 DNS（展示后端自动生成的代签记录）
       message.success('域名已保存，请按 CNAME 记录完成 DNS 解析');
     } catch (e) { /* 错误已由 request 拦截器统一弹窗提示 */ }
     setAcmeAction('');
@@ -462,7 +478,7 @@ const TlsCertificateList: React.FC = () => {
     />
   );
 
-  // 第二步 / 第三步状态区共用的 DNS 验证（固定 Worker 代签）/ auto / autoListen 状态 Tag。
+  // 第三步 / 第四步状态区共用的 DNS 验证（固定 Worker 代签）/ auto / autoListen 状态 Tag。
   const acmeAutoStatusTags = (
     <>
       <Tag color="purple">{ACME_DNS_TAG_LABEL}</Tag>
@@ -490,8 +506,9 @@ const TlsCertificateList: React.FC = () => {
     setDrawerTab(mode);
     if (mode === 'issue') {
       setAcmeStep(0);
-      // 每次签发重置：回填已保存 CA（缺省 letsencrypt），清空 EAB 输入
+      // 每次签发重置：回填已保存 CA（缺省 letsencrypt）与密钥类型，清空 EAB 输入
       setAcmeCa(acmeState?.ca || 'letsencrypt');
+      setAcmeKeyType(acmeState?.keyType || DEFAULT_ACME_KEY_TYPE);
       setAcmeEabKid('');
       setAcmeEabHmac('');
     }
@@ -620,22 +637,43 @@ const TlsCertificateList: React.FC = () => {
     return job ? getJobDnsRecords(job) : [];
   };
 
-  // 行状态 Tag：任务行 签发中/失败（失败 tooltip 显示原因）；证书行 已上传/已签发（+续期签发中）。名称列与详情弹窗共用。
-  const renderRowStatusTags = (record: any) => {
+  // 行状态：任务行 签发中/失败；证书行按有效期 有效/即将过期/已过期；ok 补行 已签发。状态列与详情弹窗共用。
+  const getRowStatus = (record: any): { color: string; label: string } => {
     if (record.kind === 'issuing' || record.kind === 'error') {
       const tag = ACME_JOB_STATUS_TAGS[record.kind] || { color: 'default', label: record.kind };
-      const node = <Tag color={tag.color}>{tag.label}</Tag>;
-      if (record.kind === 'error') {
-        return <Tooltip title={(record.job && record.job.error) || '签发失败，可打开签发向导查看详情'}>{node}</Tooltip>;
-      }
-      return node;
+      return { color: tag.color, label: tag.label };
     }
+    if (record.kind === 'acme-ok' && !record.cert) {
+      return { color: 'green', label: '已签发' };
+    }
+    const v = getValidityStatus(record.validityEnd);
+    if (!v || v.label === '正常') {
+      return { color: 'green', label: '有效' };
+    }
+    if (v.label === '临期') {
+      return { color: 'orange', label: '即将过期' };
+    }
+    return { color: 'red', label: '已过期' };
+  };
+
+  const renderRowStatusTags = (record: any) => {
+    const status = getRowStatus(record);
+    const node = <Tag color={status.color}>{status.label}</Tag>;
     return (
       <Space size={4} wrap>
-        {record.kind === 'acme-ok' ? <Tag color="green">已签发</Tag> : <Tag>已上传</Tag>}
+        {record.kind === 'error' ? (
+          <Tooltip title={(record.job && record.job.error) || '签发失败，可打开签发向导查看详情'}>{node}</Tooltip>
+        ) : node}
         {record.issuingJob && <Tag color="blue">签发中</Tag>}
       </Space>
     );
+  };
+
+  // 行证书类型：后端 job/state 返回 keyType 时优先；ACME 行回落后端当前固定 RSA-2048；上传证书接口不返回密钥信息，类型未知。
+  const getRowKeyType = (record: any): string => {
+    const job = record.job || record.issuingJob || record.okJob;
+    return (job && job.keyType) || (record.kind !== 'upload' && acmeState?.keyType)
+      || (record.kind === 'upload' ? '' : ACME_BACKEND_KEY_TYPE);
   };
 
   // 签发中行展开内容：代签 CNAME 解析引导（主机记录/记录值可复制），引导用户去 DNS 服务商添加。
@@ -667,20 +705,18 @@ const TlsCertificateList: React.FC = () => {
     );
   };
 
-  // 统一证书列表列：证书名称（含状态 Tag）/ 域名 / 有效时间（开始-截止）/ CA 机构 / DNS 值 / 操作（查看/编辑/删除）。
+  // 统一证书列表列：证书名称 / 关联域名 / 类型 / CA / 创建时间 / 有效期（开始上/截止下两行）/ 状态 / 操作（查看/编辑/删除，编辑仅上传）。
   const certColumns = [
     {
       title: t('tlsCertificate.columns.name'),
       dataIndex: 'name',
       key: 'name',
-      render: (value: string, record: any) => {
-        return (
-          <Space size={6}>
-            <Typography.Text ellipsis={{ tooltip: value }} style={{ maxWidth: 220 }}>{value || '-'}</Typography.Text>
-            {renderRowStatusTags(record)}
-          </Space>
-        );
-      },
+      ellipsis: { showTitle: false },
+      render: (value: string) => (value ? (
+        <Tooltip placement="topLeft" title={value}>
+          {value}
+        </Tooltip>
+      ) : '-'),
     },
     {
       title: t('tlsCertificate.columns.domains'),
@@ -694,26 +730,21 @@ const TlsCertificateList: React.FC = () => {
       ) : '-'),
     },
     {
-      title: '有效时间（开始-截止）',
-      key: 'validity',
-      width: 280,
+      title: '类型',
+      key: 'keyType',
+      width: 110,
       render: (_: any, record: any) => {
-        if (!record.validityStart && !record.validityEnd) {
-          return '-';
+        const kt = getRowKeyType(record);
+        if (!kt) {
+          return <Tooltip title="上传证书接口不返回密钥信息，类型未知">-</Tooltip>;
         }
-        const validity = getValidityStatus(record.validityEnd);
-        return (
-          <Space size={4} wrap>
-            <span>{formatDateTime(record.validityStart)} ~ {formatDateTime(record.validityEnd)}</span>
-            {validity && <Tag color={validity.color}>{validity.label}</Tag>}
-          </Space>
-        );
+        return <Tooltip title="当前后端固定 RSA-2048 签发；后端返回 keyType 时优先展示">{kt}</Tooltip>;
       },
     },
     {
-      title: 'CA 机构',
+      title: 'CA',
       key: 'ca',
-      width: 160,
+      width: 150,
       render: (_: any, record: any) => {
         const job = record.job || record.issuingJob || record.okJob;
         if (!job) {
@@ -724,24 +755,41 @@ const TlsCertificateList: React.FC = () => {
       },
     },
     {
-      title: 'DNS 值',
-      key: 'dnsValue',
-      width: 260,
+      title: '创建时间',
+      key: 'createdAt',
+      width: 150,
       render: (_: any, record: any) => {
-        const records = getRowDnsRecords(record);
-        if (records.length === 0) {
-          return '-';
+        if (record.job) {
+          return formatDateTime(record.job.createdAt);
         }
-        const first = records[0];
         return (
-          <Space size={4}>
-            <Typography.Text code copyable={first.value ? { text: first.value } : false} ellipsis={{ tooltip: first.value }} style={{ maxWidth: 190 }}>
-              {first.value || '-'}
-            </Typography.Text>
-            {records.length > 1 && <a onClick={() => onShowDetail(record)}>共 {records.length} 条</a>}
-          </Space>
+          <Tooltip title="接口未提供创建时间，以有效期开始时间近似">
+            <span>{formatDateTime(record.validityStart)}</span>
+          </Tooltip>
         );
       },
+    },
+    {
+      title: '有效期',
+      key: 'validity',
+      width: 160,
+      render: (_: any, record: any) => {
+        if (!record.validityStart && !record.validityEnd) {
+          return '-';
+        }
+        return (
+          <div style={{ lineHeight: '20px' }}>
+            <div>{formatDateTime(record.validityStart)}</div>
+            <div style={{ color: '#8a94a6' }}>{formatDateTime(record.validityEnd)}</div>
+          </div>
+        );
+      },
+    },
+    {
+      title: '状态',
+      key: 'status',
+      width: 130,
+      render: (_: any, record: any) => renderRowStatusTags(record),
     },
     {
       title: t('tlsCertificate.columns.action'),
@@ -751,7 +799,7 @@ const TlsCertificateList: React.FC = () => {
       render: (_: any, record: any) => (
         <Space size="small">
           <a onClick={() => onShowDetail(record)}>查看</a>
-          {record.cert && <a onClick={() => onEditDrawer(record.cert)}>{t('misc.edit')}</a>}
+          {record.cert && record.kind === 'upload' && <a onClick={() => onEditDrawer(record.cert)}>{t('misc.edit')}</a>}
           {record.cert && <a onClick={() => onShowModal(record.cert)}>{t('misc.delete')}</a>}
         </Space>
       ),
@@ -781,9 +829,9 @@ const TlsCertificateList: React.FC = () => {
   const detailDnsRecords = detailRecord ? getRowDnsRecords(detailRecord) : [];
   const detailCaOption = detailJob ? acmeCaOptions.find((o) => o.value === detailJob.ca) : null;
 
-  // 「签发」tab 内容：ACME 三步向导（填写域名 → 解析 DNS → 签发），复用页面级 ACME state/handlers。
-  // 第一步点击「生成代签记录」（footer）调 handleAcmeSetup，成功后自动进入第二步立即展示代签记录；
-  // 第一步同时提供「代签解析记录」面板（有记录即显示，默认展开可折叠），记录随时可见可复制。
+  // 「签发」tab 内容：ACME 四步向导（CA 与类型 → 域名 → 解析 DNS → 签发），复用页面级 ACME state/handlers。
+  // 第二步点击「生成代签记录」（footer）调 handleAcmeSetup，成功后自动进入第三步立即展示代签记录；
+  // 第二步同时提供「代签解析记录」面板（有记录即显示，默认展开可折叠），记录随时可见可复制。
   const acmeWizard = (
     <Spin spinning={acmeLoading}>
       {acmeAlertMessage && (
@@ -798,6 +846,62 @@ const TlsCertificateList: React.FC = () => {
       <Steps current={acmeStep} size="small" items={ACME_STEPS} style={{ marginBottom: 16 }} />
       {acmeStep === 0 && (
         <div>
+          <div style={ACME_LABEL_STYLE}>CA 机构</div>
+          <Select
+            value={acmeCa}
+            onChange={(value) => {
+              setAcmeCa(value);
+              // 切换机构时清空 EAB 输入，避免把上一机构的凭据提交给新机构
+              setAcmeEabKid('');
+              setAcmeEabHmac('');
+            }}
+            options={acmeCaOptions.map((opt) => ({ value: opt.value, label: opt.label }))}
+            disabled={acmeDisabled}
+            style={{ width: '100%', maxWidth: 420 }}
+          />
+          {acmeSelectedRequiresEab && (
+            <div style={{ marginTop: 12 }}>
+              <div style={ACME_LABEL_STYLE}>EAB Key ID</div>
+              <Input
+                value={acmeEabKid}
+                onChange={(e) => setAcmeEabKid(e.target.value)}
+                disabled={acmeDisabled}
+                placeholder="CA 机构提供的 EAB Key ID"
+                style={{ maxWidth: 420 }}
+              />
+              <div style={{ ...ACME_LABEL_STYLE, marginTop: 12 }}>EAB HMAC Key</div>
+              <Input.Password
+                value={acmeEabHmac}
+                onChange={(e) => setAcmeEabHmac(e.target.value)}
+                disabled={acmeDisabled}
+                placeholder="CA 机构提供的 EAB HMAC Key"
+                style={{ maxWidth: 420 }}
+                autoComplete="new-password"
+              />
+              {acmeState?.eabConfigured && (
+                <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
+                  EAB 凭据已配置，留空保持现有配置
+                </div>
+              )}
+            </div>
+          )}
+          <div style={{ marginTop: 12 }}>
+            <div style={ACME_LABEL_STYLE}>证书类型</div>
+            <Select
+              value={acmeKeyType}
+              onChange={(value) => setAcmeKeyType(value)}
+              options={ACME_KEY_TYPE_OPTIONS}
+              disabled={acmeDisabled}
+              style={{ width: '100%', maxWidth: 420 }}
+            />
+            <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
+              密钥类型随「生成代签记录」提交；当前后端固定 RSA-2048 签发，RSA-4096 / ECC 待后端支持
+            </div>
+          </div>
+        </div>
+      )}
+      {acmeStep === 1 && (
+        <div>
           <div style={ACME_LABEL_STYLE}>通配域名</div>
           <Input
             value={acmeDomainInput}
@@ -810,52 +914,11 @@ const TlsCertificateList: React.FC = () => {
             自动附带主域名，一张证书包含：{acmePreviewDomains.join('、') || '-'}
           </div>
           <div style={{ marginTop: 12 }}>
-            <div style={ACME_LABEL_STYLE}>CA 机构</div>
-            <Select
-              value={acmeCa}
-              onChange={(value) => {
-                setAcmeCa(value);
-                // 切换机构时清空 EAB 输入，避免把上一机构的凭据提交给新机构
-                setAcmeEabKid('');
-                setAcmeEabHmac('');
-              }}
-              options={acmeCaOptions.map((opt) => ({ value: opt.value, label: opt.label }))}
-              disabled={acmeDisabled}
-              style={{ width: '100%', maxWidth: 420 }}
-            />
-            {acmeSelectedRequiresEab && (
-              <div style={{ marginTop: 12 }}>
-                <div style={ACME_LABEL_STYLE}>EAB Key ID</div>
-                <Input
-                  value={acmeEabKid}
-                  onChange={(e) => setAcmeEabKid(e.target.value)}
-                  disabled={acmeDisabled}
-                  placeholder="CA 机构提供的 EAB Key ID"
-                  style={{ maxWidth: 420 }}
-                />
-                <div style={{ ...ACME_LABEL_STYLE, marginTop: 12 }}>EAB HMAC Key</div>
-                <Input.Password
-                  value={acmeEabHmac}
-                  onChange={(e) => setAcmeEabHmac(e.target.value)}
-                  disabled={acmeDisabled}
-                  placeholder="CA 机构提供的 EAB HMAC Key"
-                  style={{ maxWidth: 420 }}
-                  autoComplete="new-password"
-                />
-                {acmeState?.eabConfigured && (
-                  <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
-                    EAB 凭据已配置，留空保持现有配置
-                  </div>
-                )}
-              </div>
-            )}
-            <div style={{ marginTop: 12 }}>
-              <Space wrap size={[8, 4]}>
-                <Tag color="purple">{ACME_DNS_TAG_LABEL}</Tag>
-              </Space>
-              <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
-                CA 机构每次签发时选定；DNS 验证固定 Worker 代签（DCV），Worker URL 与共享密钥请在「系统设置 → 证书签发」中维护
-              </div>
+            <Space wrap size={[8, 4]}>
+              <Tag color="purple">{ACME_DNS_TAG_LABEL}</Tag>
+            </Space>
+            <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
+              DNS 验证固定 Worker 代签（DCV），Worker URL 与共享密钥请在「系统设置 → 证书签发」中维护
             </div>
           </div>
           {acmeDnsRecords.length > 0 && (
@@ -874,7 +937,7 @@ const TlsCertificateList: React.FC = () => {
                   children: (
                     <>
                       <div style={{ fontSize: 12, color: '#8a94a6', marginBottom: 8 }}>
-                        记录已生成，可随时复制主机记录与记录值到 DNS 服务商添加 CNAME；添加完成后进入第二步点击「验证解析」
+                        记录已生成，可随时复制主机记录与记录值到 DNS 服务商添加 CNAME；添加完成后进入第三步点击「验证解析」
                       </div>
                       {acmeDnsRecordsTable}
                     </>
@@ -885,7 +948,7 @@ const TlsCertificateList: React.FC = () => {
           )}
         </div>
       )}
-      {acmeStep === 1 && (
+      {acmeStep === 2 && (
         <div>
           <Alert
             type="info"
@@ -901,7 +964,7 @@ const TlsCertificateList: React.FC = () => {
           </Space>
         </div>
       )}
-      {acmeStep === 2 && (
+      {acmeStep === 3 && (
         <div>
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
             <div>
@@ -976,7 +1039,7 @@ const TlsCertificateList: React.FC = () => {
     </Spin>
   );
 
-  // Drawer footer：上传（含编辑）= 取消/确定；签发 = 随向导步骤变化（上一步/生成代签记录/验证解析/下一步/立即签发）。
+  // Drawer footer：上传（含编辑）= 取消/确定；签发 = 随向导步骤变化（上一步/下一步/生成代签记录/验证解析/立即签发）。
   const isIssueMode = !currentTlsCertificate && drawerTab === 'issue';
   const drawerFooter = (
     <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
@@ -988,21 +1051,26 @@ const TlsCertificateList: React.FC = () => {
               <Button disabled={acmeDisabled} onClick={() => setAcmeStep(acmeStep - 1)}>上一步</Button>
             )}
             {acmeStep === 0 && (
+              <Button type="primary" disabled={acmeDisabled} onClick={() => setAcmeStep(1)}>
+                下一步
+              </Button>
+            )}
+            {acmeStep === 1 && (
               <Button type="primary" loading={acmeAction === 'setup'} disabled={acmeDisabled} onClick={handleAcmeSetup}>
                 生成代签记录
               </Button>
             )}
-            {acmeStep === 1 && (
+            {acmeStep === 2 && (
               <>
                 <Button loading={acmeAction === 'verify'} disabled={acmeDisabled} onClick={handleAcmeVerify}>
                   验证解析
                 </Button>
-                <Button type="primary" disabled={acmeDisabled || !acmeVerified} onClick={() => setAcmeStep(2)}>
+                <Button type="primary" disabled={acmeDisabled || !acmeVerified} onClick={() => setAcmeStep(3)}>
                   下一步
                 </Button>
               </>
             )}
-            {acmeStep === 2 && (
+            {acmeStep === 3 && (
               <Button type="primary" loading={acmeAction === 'issue'} disabled={acmeDisabled} onClick={handleAcmeIssue}>
                 立即签发
               </Button>
@@ -1109,14 +1177,20 @@ const TlsCertificateList: React.FC = () => {
                 { key: 'domains', label: '域名', children: detailRecord.domains || '-' },
                 {
                   key: 'validity',
-                  label: '有效时间（开始-截止）',
+                  label: '有效期（开始/截止）',
                   children: (detailRecord.validityStart || detailRecord.validityEnd)
-                    ? `${formatDateTime(detailRecord.validityStart)} ~ ${formatDateTime(detailRecord.validityEnd)}`
+                    ? (
+                      <div style={{ lineHeight: '20px' }}>
+                        <div>{formatDateTime(detailRecord.validityStart)}</div>
+                        <div>{formatDateTime(detailRecord.validityEnd)}</div>
+                      </div>
+                    )
                     : '-',
                 },
                 { key: 'ca', label: 'CA 机构', children: detailJob ? (detailCaOption ? detailCaOption.label : (detailJob.ca || '-')) : '-' },
+                { key: 'keyType', label: '类型', children: getRowKeyType(detailRecord) || '-' },
                 { key: 'status', label: '状态', children: renderRowStatusTags(detailRecord) },
-                ...(detailJob && detailJob.createdAt ? [{ key: 'createdAt', label: '创建时间', children: formatDateTime(detailJob.createdAt) }] : []),
+                { key: 'createdAt', label: '创建时间', children: detailJob ? formatDateTime(detailJob.createdAt) : formatDateTime(detailRecord.validityStart) },
                 ...(detailJob && detailJob.updatedAt ? [{ key: 'updatedAt', label: '更新时间', children: formatDateTime(detailJob.updatedAt) }] : []),
               ]}
             />
@@ -1124,12 +1198,15 @@ const TlsCertificateList: React.FC = () => {
               <Alert type="error" showIcon style={{ marginTop: 12 }} message="签发失败" description={detailJob.error} />
             )}
             {detailRecord.kind === 'issuing' && (
-              <Alert
-                type="info"
-                showIcon
-                style={{ marginTop: 12 }}
-                message="该证书正在签发：请在 DNS 服务商添加下列 CNAME 代签记录（_acme-challenge.<域名> → DCV Worker 托管子域），TXT 由 Worker 自动应答，添加后签发自动继续"
-              />
+              <>
+                <Steps current={acmeStepFromState(acmeState)} size="small" items={ACME_STEPS} style={{ marginTop: 12, marginBottom: 12 }} />
+                <Alert
+                  type="info"
+                  showIcon
+                  style={{ marginBottom: 12 }}
+                  message="该证书正在签发：请在 DNS 服务商添加下列 CNAME 代签记录（_acme-challenge.<域名> → DCV Worker 托管子域），TXT 由 Worker 自动应答，添加后签发自动继续"
+                />
+              </>
             )}
             {detailDnsRecords.length > 0 && (
               <div style={{ marginTop: 12 }}>
@@ -1175,7 +1252,7 @@ const TlsCertificateList: React.FC = () => {
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12 }}>
                       <span style={{ fontSize: 12, color: '#8a94a6' }}>
-                        三步完成自动签发：填写域名 → 解析 DNS（自动生成代签记录）→ 签发并开启自动续期
+                        四步完成自动签发：选择 CA 与类型 → 填写域名 → 解析 DNS（自动生成代签记录）→ 签发并开启自动续期
                       </span>
                       <Button
                         shape="circle"

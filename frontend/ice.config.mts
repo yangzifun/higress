@@ -30,13 +30,6 @@ export default defineConfig(() => ({
   ],
   webpack: (config) => {
     config.plugins = config.plugins || [];
-    // The build image's @ice/bundles css-minimizer has broken cssnano/postcss resolution;
-    // disable CSS minification (JS minification stays on) to keep builds reproducible.
-    if (config.optimization && Array.isArray(config.optimization.minimizer)) {
-      config.optimization.minimizer = config.optimization.minimizer.filter(
-        (m) => !(m && m.constructor && m.constructor.name === 'CssMinimizerPlugin'),
-      );
-    }
     const __dirname = path.dirname(fileURLToPath(import.meta.url));
     config.plugins.push(
       new CopyPlugin({

@@ -1,6 +1,6 @@
 import CodeEditor, { CodeEditorRef } from '@/components/CodeEditor';
 import { Mode } from '@/interfaces/config';
-import { AcmeCa, AcmeCaOption, AcmeState, getAcmeState, setupAcme } from '@/services/acme';
+import { AcmeCaOption, AcmeState, getAcmeState, setupAcme } from '@/services/acme';
 import { getHigressConfig, updateHigressConfig } from '@/services/system';
 import store from '@/store';
 import { stripTrailingSpaces } from '@/utils';
@@ -8,14 +8,14 @@ import { getConfigDraftStorageKey } from '@/utils/configDraft';
 import { RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Alert, Button, Card, Col, Form, Input, InputNumber, message, Row, Segmented, Select, Space, Spin, Switch, Tabs, Tag } from 'antd';
+import { Alert, Button, Card, Col, Form, Input, InputNumber, message, Row, Segmented, Space, Spin, Switch, Tabs, Tag } from 'antd';
 import yaml from 'js-yaml';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 // ---- 证书签发（ACME）配置子页 ----
-// DNS 验证固定 Worker 代签（DCV）；CA 机构 / DCV Worker 配置 / EAB 统一在此维护；保存时仅提交配置字段（不传 domains），
-// 证书域名在「证书管理 → 创建证书 → 签发」向导中填写，后端保留已保存域名。
+// DNS 验证固定 Worker 代签（DCV）；DCV Worker 配置 / EAB 在此维护；CA 机构由「证书管理 → 创建证书 → 签发」向导每次签发选定，
+// 此处不再选择 CA（只读展示当前已保存 CA）；保存时仅提交配置字段（不传 domains/ca），后端保留已保存域名与 CA。
 
 // CA 机构回落选项：后端 GET 未返回 caOptions 时使用（兼容旧后端）；有返回时以 state.caOptions 为准。
 const ACME_CA_OPTIONS: AcmeCaOption[] = [
@@ -30,7 +30,6 @@ const ACME_ROW_STYLE: React.CSSProperties = { marginTop: 12, display: 'flex', al
 const AcmeSettingsPanel: React.FC = () => {
   const [acmeState, setAcmeState] = useState<AcmeState | null>(null);
   const [acmeError, setAcmeError] = useState('');
-  const [ca, setCa] = useState<AcmeCa>('letsencrypt'); // CA 机构（默认值，也可在签发向导中选定）
   const [dcvWorkerUrl, setDcvWorkerUrl] = useState(''); // DCV Worker URL（回填 state.dcvWorkerUrl）
   const [dcvWorkerKey, setDcvWorkerKey] = useState(''); // DCV 共享密钥（后端不回显，保存成功后清空）
   const [eabKid, setEabKid] = useState(''); // EAB Key ID（requiresEab=true 的机构需要；后端不回显）
@@ -42,7 +41,6 @@ const AcmeSettingsPanel: React.FC = () => {
     setAcmeState(res || null);
     setAcmeError('');
     if (res) {
-      setCa(res.ca || 'letsencrypt');
       setDcvWorkerUrl(res.dcvWorkerUrl || '');
     }
   };
@@ -62,15 +60,8 @@ const AcmeSettingsPanel: React.FC = () => {
       ? (acmeState.message || 'ACME 服务未配置或不可达（writable=false）')
       : '');
   const disabled = loading || !!alertMessage || saving;
-  // CA 机构选项：优先后端 caOptions（label 用后端返回值）；未返回时回落内置生产/测试两项。
-  const caOptions = (acmeState?.caOptions && acmeState.caOptions.length > 0)
-    ? acmeState.caOptions.map((opt) => ({ value: opt.value, label: opt.label }))
-    : ACME_CA_OPTIONS;
-  // 所选 CA 是否需 EAB：优先 caOptions 中所选项的 requiresEab；选项缺失时回落状态级 caRequiresEab（仅与已保存 CA 一致时）。
-  const selectedCaOption = (acmeState?.caOptions || []).find((opt) => opt.value === ca);
-  const requiresEab = selectedCaOption
-    ? !!selectedCaOption.requiresEab
-    : !!(acmeState?.caRequiresEab && acmeState?.ca === ca);
+  // EAB 以已保存 CA 为准（CA 改由签发向导选定）：状态级 caRequiresEab 即对应已保存 CA。
+  const requiresEab = !!acmeState?.caRequiresEab;
   // 已保存状态展示（Tag）：DNS 验证固定 Worker 代签（DCV）/ CA 机构 / 域名配置状态。
   const savedCaOption = (acmeState?.caOptions || []).find((opt) => opt.value === acmeState?.ca)
     || ACME_CA_OPTIONS.find((opt) => opt.value === acmeState?.ca);
@@ -93,7 +84,6 @@ const AcmeSettingsPanel: React.FC = () => {
     try {
       // 仅提交签发配置字段，不传 domains：后端保留已保存域名；DNS 验证固定 worker（DCV）
       const res = await setupAcme({
-        ca,
         dnsProvider: 'worker',
         ...(workerUrl ? { dcvWorkerUrl: workerUrl } : {}), // 留空使用后端默认 https://dcv.yangzifun.org
         ...(workerKey ? { dcvWorkerKey: workerKey } : {}), // 已配置时留空保持不变（留空字段省略不提交）
@@ -146,7 +136,7 @@ const AcmeSettingsPanel: React.FC = () => {
           {acmeState?.configured ? <Tag color="green">域名：已配置</Tag> : <Tag color="orange">域名：未配置</Tag>}
         </Space>
         <div style={ACME_HINT_STYLE}>
-          此处配置 CA 机构与 DCV Worker（DNS 验证固定 Worker 代签）；证书域名请在「证书管理 → 创建证书 → 签发」向导中填写。
+          此处配置 DCV Worker 与 EAB（DNS 验证固定 Worker 代签）；CA 机构与证书域名请在「证书管理 → 创建证书 → 签发」向导中选定。
         </div>
 
         <div style={ACME_ROW_STYLE}>
@@ -180,17 +170,6 @@ const AcmeSettingsPanel: React.FC = () => {
           {acmeState?.dcvWorkerConfigured && <div style={ACME_HINT_STYLE}>已配置，留空保持不变</div>}
         </div>
 
-        <div style={ACME_ROW_STYLE}>
-          <span style={{ fontSize: 13, color: '#1f2733' }}>CA 机构</span>
-          <Select
-            size="small"
-            style={{ width: 240 }}
-            value={ca}
-            onChange={(value) => setCa(value)}
-            disabled={disabled}
-            options={caOptions}
-          />
-        </div>
         {requiresEab && (
           <>
             <div style={{ marginTop: 12 }}>
