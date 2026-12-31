@@ -6,7 +6,7 @@ import { AcmeCaOption, AcmeJob, AcmeState, getAcmeJobs, getAcmeState, issueAcme,
 import { DownOutlined, ExclamationCircleOutlined, RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Alert, Button, Card, Collapse, ConfigProvider, Drawer, Dropdown, Form, Input, Modal, Select, Space, Spin, Steps, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
+import { Alert, Button, Card, Collapse, ConfigProvider, Descriptions, Drawer, Dropdown, Form, Input, Modal, Select, Space, Spin, Steps, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
 import dayjs from 'dayjs';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation, Trans } from 'react-i18next';
@@ -152,6 +152,8 @@ const TlsCertificateList: React.FC = () => {
   // 统一证书列表展开行：签发中行自动展开显示代签解析引导；手动展开/收起由用户控制。
   const [expandedRowKeys, setExpandedRowKeys] = useState<React.Key[]>([]);
   const knownIssuingKeys = useRef<string[]>([]); // 已自动展开过的签发中行 key，避免轮询刷新时重复强制展开
+  // 「查看」详情弹窗当前行（证书行或任务行）：展示元信息 + 代签解析记录（可复制）。
+  const [detailRecord, setDetailRecord] = useState<any>(null);
 
   const getTlsCertificateList = async (): Promise<TlsCertificateResponse> => (getTlsCertificates());
   const { loading, run, refresh } = useRequest(getTlsCertificateList, {
@@ -539,8 +541,11 @@ const TlsCertificateList: React.FC = () => {
     setCurrentTlsCertificate(null);
   };
 
+  // 「查看」：打开证书/任务详情弹窗（元信息 + 代签解析记录，可复制）。
+  const onShowDetail = (record: any) => setDetailRecord(record);
+
   // ---- 统一证书列表：上传证书 + ACME 签发任务合并为一张表（不再单独展示「签发任务」表） ----
-  // issuing/error 任务补行（名称 acme-<主域名>，状态 签发中/失败，CA 与时间见名称 tooltip）；
+  // issuing/error 任务补行（名称 acme-<主域名>，状态 签发中/失败；CA 机构列展示，创建/更新时间见「查看」详情）；
   // ok 任务按 certName 与证书列表去重（证书行标「已签发」），证书不在列表时才补行；同名任务仅保留最新一条。
   const mergedCertRows = (() => {
     const certNames = dataSource.map((c) => c.name);
@@ -551,19 +556,20 @@ const TlsCertificateList: React.FC = () => {
     const sortedJobs = [...acmeJobs].sort((a, b) => jobTime(b) - jobTime(a));
     const rows: any[] = [];
     dataSource.forEach((cert) => {
-      const issued = acmeJobs.some((j) => j.status === 'ok' && j.certName === cert.name);
+      const okJob = acmeJobs.find((j) => j.status === 'ok' && j.certName === cert.name);
       // 签发中任务关联到已有证书行（续期场景）：certName 一致或域名集合完全一致
       const issuingJob = acmeJobs.find((j) => j.status === 'issuing'
         && ((j.certName && j.certName === cert.name) || isSameDomainSet(j.domains, getCertDomainList(cert))));
       rows.push({
         key: `cert:${cert.name}`,
-        kind: issued ? 'acme-ok' : 'upload',
+        kind: okJob ? 'acme-ok' : 'upload',
         name: cert.name,
         domains: getCertDomainList(cert).join(', '),
         validityStart: cert.validityStart,
         validityEnd: cert.validityEnd,
         cert,
         issuingJob,
+        okJob,
       });
     });
     // 已关联到证书行的签发中任务（续期）不再补行，避免同一任务出现两行
@@ -608,6 +614,30 @@ const TlsCertificateList: React.FC = () => {
     return records.filter((r) => domains.some((d) => r.host === d || r.host.endsWith(`.${d}`)));
   };
 
+  // 行对应的代签解析记录：任务行用自身 job；证书行用关联的 ok/issuing 任务；上传证书无 DNS 记录。
+  const getRowDnsRecords = (record: any) => {
+    const job = record.job || record.issuingJob || record.okJob;
+    return job ? getJobDnsRecords(job) : [];
+  };
+
+  // 行状态 Tag：任务行 签发中/失败（失败 tooltip 显示原因）；证书行 已上传/已签发（+续期签发中）。名称列与详情弹窗共用。
+  const renderRowStatusTags = (record: any) => {
+    if (record.kind === 'issuing' || record.kind === 'error') {
+      const tag = ACME_JOB_STATUS_TAGS[record.kind] || { color: 'default', label: record.kind };
+      const node = <Tag color={tag.color}>{tag.label}</Tag>;
+      if (record.kind === 'error') {
+        return <Tooltip title={(record.job && record.job.error) || '签发失败，可打开签发向导查看详情'}>{node}</Tooltip>;
+      }
+      return node;
+    }
+    return (
+      <Space size={4} wrap>
+        {record.kind === 'acme-ok' ? <Tag color="green">已签发</Tag> : <Tag>已上传</Tag>}
+        {record.issuingJob && <Tag color="blue">签发中</Tag>}
+      </Space>
+    );
+  };
+
   // 签发中行展开内容：代签 CNAME 解析引导（主机记录/记录值可复制），引导用户去 DNS 服务商添加。
   const renderIssuingDnsGuide = (job?: AcmeJob) => {
     const records = getJobDnsRecords(job);
@@ -637,24 +667,18 @@ const TlsCertificateList: React.FC = () => {
     );
   };
 
-  // 统一证书列表列：证书名称 / 关联域名 / 有效期开始 / 有效期截止 / 状态 / 操作。
+  // 统一证书列表列：证书名称（含状态 Tag）/ 域名 / 有效时间（开始-截止）/ CA 机构 / DNS 值 / 操作（查看/编辑/删除）。
   const certColumns = [
     {
       title: t('tlsCertificate.columns.name'),
       dataIndex: 'name',
       key: 'name',
-      ellipsis: { showTitle: false },
       render: (value: string, record: any) => {
-        if (!record.job) {
-          return value || '-';
-        }
-        const job = record.job;
-        const caOption = acmeCaOptions.find((o) => o.value === job.ca);
-        const tip = `CA 机构：${caOption ? caOption.label : (job.ca || '-')}；创建：${formatDateTime(job.createdAt)}；更新：${formatDateTime(job.updatedAt)}`;
         return (
-          <Tooltip placement="topLeft" title={tip}>
-            <span>{value || '-'}</span>
-          </Tooltip>
+          <Space size={6}>
+            <Typography.Text ellipsis={{ tooltip: value }} style={{ maxWidth: 220 }}>{value || '-'}</Typography.Text>
+            {renderRowStatusTags(record)}
+          </Space>
         );
       },
     },
@@ -670,38 +694,51 @@ const TlsCertificateList: React.FC = () => {
       ) : '-'),
     },
     {
-      title: t('tlsCertificate.columns.validityStart'),
-      dataIndex: 'validityStart',
-      key: 'validityStart',
-      width: 150,
-      render: (value: string) => formatDateTime(value),
-    },
-    {
-      title: t('tlsCertificate.columns.validityEnd'),
-      dataIndex: 'validityEnd',
-      key: 'validityEnd',
-      width: 150,
-      render: (value: string) => formatDateTime(value),
-    },
-    {
-      title: '状态',
-      key: 'status',
-      width: 200,
+      title: '有效时间（开始-截止）',
+      key: 'validity',
+      width: 280,
       render: (_: any, record: any) => {
-        if (record.kind === 'issuing' || record.kind === 'error') {
-          const tag = ACME_JOB_STATUS_TAGS[record.kind] || { color: 'default', label: record.kind };
-          const node = <Tag color={tag.color}>{tag.label}</Tag>;
-          if (record.kind === 'error') {
-            return <Tooltip title={record.job?.error || '签发失败，可打开签发向导查看详情'}>{node}</Tooltip>;
-          }
-          return node;
+        if (!record.validityStart && !record.validityEnd) {
+          return '-';
         }
         const validity = getValidityStatus(record.validityEnd);
         return (
           <Space size={4} wrap>
-            {record.kind === 'acme-ok' ? <Tag color="green">已签发</Tag> : <Tag>已上传</Tag>}
-            {record.issuingJob && <Tag color="blue">签发中</Tag>}
+            <span>{formatDateTime(record.validityStart)} ~ {formatDateTime(record.validityEnd)}</span>
             {validity && <Tag color={validity.color}>{validity.label}</Tag>}
+          </Space>
+        );
+      },
+    },
+    {
+      title: 'CA 机构',
+      key: 'ca',
+      width: 160,
+      render: (_: any, record: any) => {
+        const job = record.job || record.issuingJob || record.okJob;
+        if (!job) {
+          return '-';
+        }
+        const opt = acmeCaOptions.find((o) => o.value === job.ca);
+        return opt ? opt.label : (job.ca || '-');
+      },
+    },
+    {
+      title: 'DNS 值',
+      key: 'dnsValue',
+      width: 260,
+      render: (_: any, record: any) => {
+        const records = getRowDnsRecords(record);
+        if (records.length === 0) {
+          return '-';
+        }
+        const first = records[0];
+        return (
+          <Space size={4}>
+            <Typography.Text code copyable={first.value ? { text: first.value } : false} ellipsis={{ tooltip: first.value }} style={{ maxWidth: 190 }}>
+              {first.value || '-'}
+            </Typography.Text>
+            {records.length > 1 && <a onClick={() => onShowDetail(record)}>共 {records.length} 条</a>}
           </Space>
         );
       },
@@ -709,14 +746,15 @@ const TlsCertificateList: React.FC = () => {
     {
       title: t('tlsCertificate.columns.action'),
       key: 'action',
-      width: 140,
+      width: 150,
       align: 'center',
-      render: (_: any, record: any) => (record.cert ? (
+      render: (_: any, record: any) => (
         <Space size="small">
-          <a onClick={() => onEditDrawer(record.cert)}>{t('misc.edit')}</a>
-          <a onClick={() => onShowModal(record.cert)}>{t('misc.delete')}</a>
+          <a onClick={() => onShowDetail(record)}>查看</a>
+          {record.cert && <a onClick={() => onEditDrawer(record.cert)}>{t('misc.edit')}</a>}
+          {record.cert && <a onClick={() => onShowModal(record.cert)}>{t('misc.delete')}</a>}
         </Space>
-      ) : '-'),
+      ),
     },
   ];
 
@@ -737,6 +775,11 @@ const TlsCertificateList: React.FC = () => {
       return next;
     });
   }, [issuingKeysSignature]);
+
+  // 「查看」详情弹窗派生数据：关联任务（job/续期 issuingJob/okJob）、代签解析记录、CA 展示名。
+  const detailJob = detailRecord ? (detailRecord.job || detailRecord.issuingJob || detailRecord.okJob) : null;
+  const detailDnsRecords = detailRecord ? getRowDnsRecords(detailRecord) : [];
+  const detailCaOption = detailJob ? acmeCaOptions.find((o) => o.value === detailJob.ca) : null;
 
   // 「签发」tab 内容：ACME 三步向导（填写域名 → 解析 DNS → 签发），复用页面级 ACME state/handlers。
   // 第一步点击「生成代签记录」（footer）调 handleAcmeSetup，成功后自动进入第二步立即展示代签记录；
@@ -1047,6 +1090,61 @@ const TlsCertificateList: React.FC = () => {
             确定删除 <span style={{ color: '#0070cc' }}>{{ currentTlsCertificateName: (currentTlsCertificate && currentTlsCertificate.name) || '' }}</span> 吗？
           </Trans>
         </p>
+      </Modal>
+      <Modal
+        title={`证书详情：${(detailRecord && detailRecord.name) || ''}`}
+        open={!!detailRecord}
+        onCancel={() => setDetailRecord(null)}
+        width={680}
+        footer={<Button onClick={() => setDetailRecord(null)}>关闭</Button>}
+      >
+        {detailRecord && (
+          <>
+            <Descriptions
+              size="small"
+              column={1}
+              bordered
+              items={[
+                { key: 'name', label: '证书名称', children: detailRecord.name || '-' },
+                { key: 'domains', label: '域名', children: detailRecord.domains || '-' },
+                {
+                  key: 'validity',
+                  label: '有效时间（开始-截止）',
+                  children: (detailRecord.validityStart || detailRecord.validityEnd)
+                    ? `${formatDateTime(detailRecord.validityStart)} ~ ${formatDateTime(detailRecord.validityEnd)}`
+                    : '-',
+                },
+                { key: 'ca', label: 'CA 机构', children: detailJob ? (detailCaOption ? detailCaOption.label : (detailJob.ca || '-')) : '-' },
+                { key: 'status', label: '状态', children: renderRowStatusTags(detailRecord) },
+                ...(detailJob && detailJob.createdAt ? [{ key: 'createdAt', label: '创建时间', children: formatDateTime(detailJob.createdAt) }] : []),
+                ...(detailJob && detailJob.updatedAt ? [{ key: 'updatedAt', label: '更新时间', children: formatDateTime(detailJob.updatedAt) }] : []),
+              ]}
+            />
+            {detailRecord.kind === 'error' && detailJob && detailJob.error && (
+              <Alert type="error" showIcon style={{ marginTop: 12 }} message="签发失败" description={detailJob.error} />
+            )}
+            {detailRecord.kind === 'issuing' && (
+              <Alert
+                type="info"
+                showIcon
+                style={{ marginTop: 12 }}
+                message="该证书正在签发：请在 DNS 服务商添加下列 CNAME 代签记录（_acme-challenge.<域名> → DCV Worker 托管子域），TXT 由 Worker 自动应答，添加后签发自动继续"
+              />
+            )}
+            {detailDnsRecords.length > 0 && (
+              <div style={{ marginTop: 12 }}>
+                <div style={ACME_SECTION_STYLE}>代签解析记录（可复制）</div>
+                <Table
+                  size="small"
+                  pagination={false}
+                  columns={acmeDnsColumns}
+                  dataSource={detailDnsRecords}
+                  rowKey={(record, index) => `${record.host}|${record.type}|${index}`}
+                />
+              </div>
+            )}
+          </>
+        )}
       </Modal>
       <Drawer
         title={currentTlsCertificate
