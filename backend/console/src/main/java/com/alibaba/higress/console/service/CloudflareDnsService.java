@@ -61,18 +61,27 @@ public class CloudflareDnsService {
      */
     public String zoneId(String token, String proxyDomain) {
         requireConfig(token, proxyDomain);
-        String url = API_BASE + "/zones?name=" + urlEncode(proxyDomain);
-        Map<String, Object> body = callAndParse("GET", url, token, null, "list zones for " + proxyDomain);
-        List<Map<String, Object>> zones = mapList(body.get("result"));
-        if (zones.isEmpty()) {
-            throw new BusinessException("Cloudflare returned no zone for " + proxyDomain
-                + "; check cfProxyDomain and the API token's zone access.");
+        // The proxy domain may be a subdomain of the Cloudflare zone (e.g. acme.example.com within zone
+        // example.com); walk up the labels until a zone matches.
+        String candidate = StringUtils.lowerCase(proxyDomain.trim());
+        while (true) {
+            String url = API_BASE + "/zones?name=" + urlEncode(candidate);
+            Map<String, Object> body = callAndParse("GET", url, token, null, "list zones for " + candidate);
+            List<Map<String, Object>> zones = mapList(body.get("result"));
+            if (!zones.isEmpty()) {
+                String zoneId = stringValue(zones.get(0).get("id"));
+                if (zoneId != null) {
+                    return zoneId;
+                }
+            }
+            int dot = candidate.indexOf('.');
+            if (dot < 0 || candidate.indexOf('.', dot + 1) < 0) {
+                break;
+            }
+            candidate = candidate.substring(dot + 1);
         }
-        String zoneId = stringValue(zones.get(0).get("id"));
-        if (zoneId == null) {
-            throw new BusinessException("Cloudflare zone listing for " + proxyDomain + " carries no zone id.");
-        }
-        return zoneId;
+        throw new BusinessException("Cloudflare returned no zone for " + proxyDomain
+            + "; check cfProxyDomain and the API token's zone access.");
     }
 
     /**
