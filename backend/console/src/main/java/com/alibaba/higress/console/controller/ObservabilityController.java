@@ -18,15 +18,18 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
+import java.io.UnsupportedEncodingException;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.net.URLDecoder;
 import java.net.UnknownHostException;
 import java.nio.channels.Channels;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -63,8 +66,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Observability APIs: access-log search over the gateway log, tracing switch/sampling management backed by the
- * higress-config ConfigMap, and the recent console write-operation audit trail.
+ * Observability APIs: access-log search and visitor geo aggregation over the gateway log, tracing switch/sampling
+ * management backed by the higress-config ConfigMap, and the recent console write-operation audit trail.
  */
 @Slf4j
 @RestController("ObservabilityController")
@@ -78,6 +81,11 @@ public class ObservabilityController {
     private static final int LOG_LIMIT_MAX = 500;
     private static final int AUDIT_LIMIT_DEFAULT = 100;
     private static final int AUDIT_LIMIT_MAX = 1000;
+    private static final int GEO_LIMIT_DEFAULT = 2000;
+    private static final int GEO_LIMIT_MAX = 20000;
+    private static final int GEO_CITY_TOP = 50;
+    // Country name for China, written as a unicode escape to keep this source file ASCII.
+    private static final String CHINA_COUNTRY_NAME = "\u4e2d\u56fd";
     private static final double DEFAULT_SAMPLING = 100.0;
     private static final String HIGRESS_CONFIG_KEY = "higress";
     private static final String MESH_CONFIG_KEY = "mesh";
@@ -144,6 +152,70 @@ public class ObservabilityController {
         return ResponseEntity.ok(Response.success(out));
     }
 
+    /**
+     * Aggregate visitor geography from the geo-ip fields (geo_country / geo_province / geo_city) that the geo-ip
+     * plugin adds to recent gateway access logs. Values are URL-decoded; provinces and cities are counted for China
+     * only, and cities are limited to the top 50. Returns empty lists with total=0 when no geo data is available.
+     */
+    @GetMapping("/geo")
+    @Operation(summary = "Aggregate visitor geography (countries, and provinces/cities for China) from the geo-ip "
+        + "fields of recent gateway access logs, newest lines first")
+    public ResponseEntity<Response<Map<String, Object>>> geo(
+        @RequestParam(value = "limit", required = false, defaultValue = "2000") int limit) {
+        int max = limit <= 0 ? GEO_LIMIT_DEFAULT : Math.min(limit, GEO_LIMIT_MAX);
+        List<String[]> geoLines = new ArrayList<>();
+        File logFile = new File(GATEWAY_LOG_PATH);
+        if (logFile.isFile()) {
+            try (RandomAccessFile raf = new RandomAccessFile(logFile, "r")) {
+                raf.seek(tailStart(raf, LOG_TAIL_LINES));
+                try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(Channels.newInputStream(raf.getChannel()), StandardCharsets.UTF_8))) {
+                    String line;
+                    int lines = 0;
+                    while (lines < LOG_TAIL_LINES && (line = reader.readLine()) != null) {
+                        lines++;
+                        if (parseLogLine(line) == null) {
+                            continue;
+                        }
+                        String[] geo = parseGeoLine(line);
+                        if (geo != null) {
+                            geoLines.add(geo);
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("Failed to read gateway access log: {}", e.getMessage());
+                geoLines.clear();
+            }
+        }
+        Map<String, Integer> countryCounts = new HashMap<>();
+        Map<String, Integer> provinceCounts = new HashMap<>();
+        Map<String, Integer> cityCounts = new HashMap<>();
+        int total = 0;
+        for (int i = geoLines.size() - 1; i >= 0 && total < max; i--) {
+            String[] geo = geoLines.get(i);
+            total++;
+            String country = geo[0];
+            if (country != null) {
+                countryCounts.merge(country, 1, Integer::sum);
+            }
+            if (isChina(country)) {
+                if (geo[1] != null) {
+                    provinceCounts.merge(geo[1], 1, Integer::sum);
+                }
+                if (geo[2] != null) {
+                    cityCounts.merge(geo[2], 1, Integer::sum);
+                }
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("total", total);
+        result.put("provinces", topGeoCounts(provinceCounts, Integer.MAX_VALUE));
+        result.put("countries", topGeoCounts(countryCounts, Integer.MAX_VALUE));
+        result.put("cities", topGeoCounts(cityCounts, GEO_CITY_TOP));
+        return ResponseEntity.ok(Response.success(result));
+    }
+
     @GetMapping("/tracing")
     @Operation(summary = "Get the tracing switch and sampling rate from higress-config")
     public ResponseEntity<Response<Map<String, Object>>> tracing() {
@@ -162,7 +234,8 @@ public class ObservabilityController {
         try {
             configMap = kubernetesClientService.readConfigMap(KubernetesConstants.HIGRESS_CONFIG);
         } catch (ApiException e) {
-            return ResponseEntity.ok(Response.success(readOnlyState("Failed to read higress-config: " + e.getMessage())));
+            return ResponseEntity.ok(
+                Response.success(readOnlyState("Failed to read higress-config: " + e.getMessage())));
         }
         if (configMap == null || MapUtils.isEmpty(configMap.getData())) {
             return ResponseEntity.ok(Response.success(
@@ -525,6 +598,73 @@ public class ObservabilityController {
             return code / 100 == statusFilter.charAt(0) - '0';
         }
         return true;
+    }
+
+    /**
+     * Extract the geo-ip fields from one raw JSON access-log line. Each value is URL-decoded (keeping the original
+     * value when decoding fails), trimmed, and normalized so that blank, "-" and "unknown" become null. Returns
+     * null when the line carries no usable geo field.
+     */
+    @SuppressWarnings("unchecked")
+    private static String[] parseGeoLine(String line) {
+        Map<String, Object> node;
+        try {
+            node = JSON_MAPPER.readValue(line, Map.class);
+        } catch (Exception e) {
+            return null;
+        }
+        String country = geoValue(node, "geo_country");
+        String province = geoValue(node, "geo_province");
+        String city = geoValue(node, "geo_city");
+        if (country == null && province == null && city == null) {
+            return null;
+        }
+        return new String[] {country, province, city};
+    }
+
+    private static String geoValue(Map<String, Object> node, String key) {
+        Object raw = node.get(key);
+        if (raw == null) {
+            return null;
+        }
+        String value = String.valueOf(raw);
+        String decoded;
+        try {
+            decoded = URLDecoder.decode(value, StandardCharsets.UTF_8.name());
+        } catch (IllegalArgumentException | UnsupportedEncodingException e) {
+            // Not valid URL-encoded text: keep the original value.
+            decoded = value;
+        }
+        decoded = decoded.trim();
+        if (decoded.isEmpty() || "-".equals(decoded) || "unknown".equalsIgnoreCase(decoded)) {
+            return null;
+        }
+        return decoded;
+    }
+
+    private static boolean isChina(String country) {
+        return CHINA_COUNTRY_NAME.equals(country) || "china".equalsIgnoreCase(country)
+            || "cn".equalsIgnoreCase(country);
+    }
+
+    /**
+     * Turn a name-to-count map into a list of {name, value} items sorted by count descending (name ascending on
+     * ties), keeping at most {@code top} items.
+     */
+    private static List<Map<String, Object>> topGeoCounts(Map<String, Integer> counts, int top) {
+        List<Map.Entry<String, Integer>> entries = new ArrayList<>(counts.entrySet());
+        entries.sort((a, b) -> {
+            int byValue = Integer.compare(b.getValue(), a.getValue());
+            return byValue != 0 ? byValue : a.getKey().compareTo(b.getKey());
+        });
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (int i = 0; i < entries.size() && i < top; i++) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("name", entries.get(i).getKey());
+            item.put("value", entries.get(i).getValue());
+            out.add(item);
+        }
+        return out;
     }
 
     private static String str(Object value) {

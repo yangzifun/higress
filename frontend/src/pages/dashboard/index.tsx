@@ -14,6 +14,7 @@ import { history } from 'ice';
 import ChartCard from '@/components/ChartCard';
 import SegmentedRange from '@/components/SegmentedRange';
 import StatCard from '@/components/StatCard';
+import TrafficMap from '@/components/TrafficMap';
 import { getMetricsHealth, instant, MetricsHealth, range, rangeParams, scalar, toSeries } from '@/services/metrics';
 
 const BIZ = 'http_conn_manager_prefix=~"outbound_0.0.0.0_8080|outbound_0.0.0.0_8443"';
@@ -336,8 +337,15 @@ const Dashboard: React.FC = () => {
           <Col span={8}>
             <ChartCard title="说明" style={{ height: '100%' }}>
               <Typography.Paragraph type="secondary">
-                数据源：Prometheus（经控制台后端同源代理）。本面板为控制台内置页面，使用 antd + Ant Design Charts 渲染，不依赖外部容器或 iframe。含流量/延迟/协议/上游后端/安全拦截/延迟分布/资源水位。
+                数据源：Prometheus（经控制台后端同源代理），流量地图为访问来源地理聚合。本面板为控制台内置页面，使用 antd + Ant Design Charts + ECharts 渲染，不依赖外部容器或 iframe。含流量/延迟/协议/上游后端/安全拦截/延迟分布/资源水位/流量地图。
               </Typography.Paragraph>
+            </ChartCard>
+          </Col>
+        </Row>
+        <Row gutter={[12, 12]} style={{ marginTop: 12 }}>
+          <Col span={24}>
+            <ChartCard title="流量地图" description="按请求来源聚合的省份 / 国家分布 · 60s 自动刷新">
+              <TrafficMap />
             </ChartCard>
           </Col>
         </Row>
