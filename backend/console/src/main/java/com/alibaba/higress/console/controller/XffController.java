@@ -25,6 +25,7 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.http.ResponseEntity;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -34,6 +35,10 @@ import org.springframework.web.bind.annotation.RestController;
 import com.alibaba.higress.console.controller.dto.Response;
 import com.alibaba.higress.sdk.exception.ValidationException;
 import com.alibaba.higress.sdk.http.HttpStatus;
+import com.alibaba.higress.sdk.model.PaginatedResult;
+import com.alibaba.higress.sdk.model.Route;
+import com.alibaba.higress.sdk.model.RoutePageQuery;
+import com.alibaba.higress.sdk.service.RouteService;
 import com.alibaba.higress.sdk.service.kubernetes.KubernetesClientService;
 import com.alibaba.higress.sdk.service.kubernetes.crd.istio.ApplyTo;
 import com.alibaba.higress.sdk.service.kubernetes.crd.istio.PatchContext;
@@ -45,6 +50,9 @@ import com.alibaba.higress.sdk.service.kubernetes.crd.istio.V1alpha3FilterChainM
 import com.alibaba.higress.sdk.service.kubernetes.crd.istio.V1alpha3FilterMatch;
 import com.alibaba.higress.sdk.service.kubernetes.crd.istio.V1alpha3ListenerMatch;
 import com.alibaba.higress.sdk.service.kubernetes.crd.istio.V1alpha3Patch;
+import com.alibaba.higress.sdk.service.kubernetes.crd.istio.V1alpha3RouteConfigurationMatch;
+import com.alibaba.higress.sdk.service.kubernetes.crd.istio.V1alpha3RouteMatch;
+import com.alibaba.higress.sdk.service.kubernetes.crd.istio.V1alpha3VirtualHostMatch;
 import com.alibaba.higress.sdk.service.kubernetes.crd.istio.V1alpha3WorkloadSelector;
 
 import io.kubernetes.client.openapi.ApiException;
@@ -89,6 +97,8 @@ public class XffController {
         V1alpha3EnvoyFilter.PLURAL + "." + V1alpha3EnvoyFilter.API_GROUP;
     private static final String GATEWAY_APP_LABEL_VALUE = "higress-gateway";
     private static final String HCM_FILTER_NAME = "envoy.filters.network.http_connection_manager";
+    private static final String HCM_TYPE_URL =
+        "type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager";
     private static final int[] LISTENER_PORTS = {8080, 8443};
     private static final String MODE_APPEND = "append";
     private static final String MODE_PRESERVE = "preserve";
@@ -107,13 +117,22 @@ public class XffController {
     private static final String X_TRUE_IP_HEADER = "X-True-IP";
     private static final String X_FORWARDED_FOR_HEADER = "X-Forwarded-For";
     private static final String EXTERNAL_ADDRESS_VALUE = "%REQ(X-Envoy-External-Address)%";
-    private static final String DOWNSTREAM_ADDRESS_VALUE = "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%";
+    // With use_remote_address=true, DOWNSTREAM_REMOTE_ADDRESS is the derived real client; the direct socket peer
+    // (connection IP) is DOWNSTREAM_DIRECT_REMOTE_ADDRESS.
+    private static final String DOWNSTREAM_ADDRESS_VALUE = "%DOWNSTREAM_DIRECT_REMOTE_ADDRESS_WITHOUT_PORT%";
 
     private KubernetesClientService kubernetesClientService;
+
+    private RouteService routeService;
 
     @Resource
     public void setKubernetesClientService(KubernetesClientService kubernetesClientService) {
         this.kubernetesClientService = kubernetesClientService;
+    }
+
+    @Resource
+    public void setRouteService(RouteService routeService) {
+        this.routeService = routeService;
     }
 
     @GetMapping
@@ -207,15 +226,48 @@ public class XffController {
         if (spec == null || CollectionUtils.isEmpty(spec.getConfigPatches())) {
             return;
         }
+        boolean seenHcm = false;
+        boolean skipXffAppend = false;
+        boolean rewriteXff = false;
+        boolean insertClientIp = false;
+        boolean insertTrueIp = false;
         for (V1alpha3EnvoyConfigObjectPatch configPatch : spec.getConfigPatches()) {
             if (configPatch.getPatch() == null || MapUtils.isEmpty(configPatch.getPatch().getValue())) {
                 continue;
             }
             Map<String, Object> value = configPatch.getPatch().getValue();
-            if (!value.containsKey(USE_REMOTE_ADDRESS_KEY) && !value.containsKey(XFF_NUM_TRUSTED_HOPS_KEY)
-                && !value.containsKey(SKIP_XFF_APPEND_KEY) && !value.containsKey(REQUEST_HEADERS_TO_ADD_KEY)) {
+            if (ApplyTo.HTTP_ROUTE.equals(configPatch.getApplyTo())) {
+                // Header injection / XFF rewrite lives in per-route HTTP_ROUTE patches.
+                for (Object entryObject : asList(value.get(REQUEST_HEADERS_TO_ADD_KEY))) {
+                    Map<String, Object> entry = asMap(entryObject);
+                    if (entry == null) {
+                        continue;
+                    }
+                    Map<String, Object> header = asMap(entry.get(HEADER_KEY));
+                    if (header == null) {
+                        header = entry;
+                    }
+                    String key = str(header.get("key"));
+                    if (X_CLIENT_IP_HEADER.equalsIgnoreCase(key)) {
+                        insertClientIp = true;
+                    } else if (X_TRUE_IP_HEADER.equalsIgnoreCase(key)) {
+                        insertTrueIp = true;
+                    } else if (X_FORWARDED_FOR_HEADER.equalsIgnoreCase(key)) {
+                        rewriteXff = true;
+                    }
+                }
                 continue;
             }
+            // NETWORK_FILTER MERGE value is the network filter object {name, typed_config:{...}}; unwrap it.
+            Map<String, Object> typedConfig = asMap(value.get("typed_config"));
+            if (typedConfig != null) {
+                value = typedConfig;
+            }
+            if (!value.containsKey(USE_REMOTE_ADDRESS_KEY) && !value.containsKey(XFF_NUM_TRUSTED_HOPS_KEY)
+                && !value.containsKey(SKIP_XFF_APPEND_KEY)) {
+                continue;
+            }
+            seenHcm = true;
             state.put("enabled", Boolean.TRUE.equals(value.get(USE_REMOTE_ADDRESS_KEY)));
             if (value.get(XFF_NUM_TRUSTED_HOPS_KEY) instanceof Number) {
                 int hops = ((Number)value.get(XFF_NUM_TRUSTED_HOPS_KEY)).intValue();
@@ -223,29 +275,9 @@ public class XffController {
                     state.put("trustedHops", hops);
                 }
             }
-            boolean skipXffAppend = Boolean.TRUE.equals(value.get(SKIP_XFF_APPEND_KEY));
-            boolean rewriteXff = false;
-            boolean insertClientIp = false;
-            boolean insertTrueIp = false;
-            for (Object entryObject : asList(value.get(REQUEST_HEADERS_TO_ADD_KEY))) {
-                Map<String, Object> entry = asMap(entryObject);
-                if (entry == null) {
-                    continue;
-                }
-                Map<String, Object> header = asMap(entry.get(HEADER_KEY));
-                if (header == null) {
-                    // Tolerate a flat {key, value} entry written by an external tool.
-                    header = entry;
-                }
-                String key = str(header.get("key"));
-                if (X_CLIENT_IP_HEADER.equalsIgnoreCase(key)) {
-                    insertClientIp = true;
-                } else if (X_TRUE_IP_HEADER.equalsIgnoreCase(key)) {
-                    insertTrueIp = true;
-                } else if (X_FORWARDED_FOR_HEADER.equalsIgnoreCase(key)) {
-                    rewriteXff = true;
-                }
-            }
+            skipXffAppend = Boolean.TRUE.equals(value.get(SKIP_XFF_APPEND_KEY));
+        }
+        if (seenHcm) {
             state.put("insertClientIp", insertClientIp);
             state.put("insertTrueIp", insertTrueIp);
             String mode = MODE_APPEND;
@@ -255,7 +287,6 @@ public class XffController {
                 mode = MODE_PRESERVE;
             }
             state.put("mode", mode);
-            return;
         }
     }
 
@@ -312,6 +343,9 @@ public class XffController {
                 filter.setSpec(spec);
                 kubernetesClientService.createEnvoyFilter(filter);
             } else {
+                if (spec.equals(existing.getSpec())) {
+                    return null;
+                }
                 existing.setSpec(spec);
                 kubernetesClientService.replaceEnvoyFilter(existing);
             }
@@ -329,7 +363,7 @@ public class XffController {
      * Build the EnvoyFilter spec: workloadSelector app=higress-gateway plus one NETWORK_FILTER MERGE configPatch per
      * gateway listener port (8080/8443), targeting the HttpConnectionManager network filter.
      */
-    private static V1alpha3EnvoyFilterSpec buildXffEnvoyFilterSpec(String mode, int trustedHops,
+    private V1alpha3EnvoyFilterSpec buildXffEnvoyFilterSpec(String mode, int trustedHops,
         boolean insertClientIp, boolean insertTrueIp) {
         V1alpha3EnvoyFilterSpec spec = new V1alpha3EnvoyFilterSpec();
         V1alpha3WorkloadSelector workloadSelector = new V1alpha3WorkloadSelector();
@@ -355,23 +389,93 @@ public class XffController {
             V1alpha3Patch patch = new V1alpha3Patch();
             // Fully qualified to avoid clashing with the Swagger @Operation annotation imported above.
             patch.setOperation(com.alibaba.higress.sdk.service.kubernetes.crd.istio.Operation.MERGE);
-            patch.setValue(buildHcmPatchValue(mode, trustedHops, insertClientIp, insertTrueIp));
+            patch.setValue(buildHcmPatchValue(mode, trustedHops));
             configPatch.setPatch(patch);
             configPatches.add(configPatch);
+        }
+        // Higress only merges scalar HCM fields from NETWORK_FILTER patches; repeated header options must go
+        // through per-route HTTP_ROUTE MERGE patches (the same path Higress annotations use).
+        List<Object> headersToAdd = buildHeadersToAdd(mode, insertClientIp, insertTrueIp);
+        if (!headersToAdd.isEmpty()) {
+            for (String routeName : listRouteNames()) {
+                V1alpha3EnvoyConfigObjectPatch routePatch = new V1alpha3EnvoyConfigObjectPatch();
+                routePatch.setApplyTo(ApplyTo.HTTP_ROUTE);
+                V1alpha3EnvoyConfigObjectMatch routeMatch = new V1alpha3EnvoyConfigObjectMatch();
+                routeMatch.setContext(PatchContext.GATEWAY);
+                V1alpha3RouteConfigurationMatch rcMatch = new V1alpha3RouteConfigurationMatch();
+                V1alpha3VirtualHostMatch vhostMatch = new V1alpha3VirtualHostMatch();
+                V1alpha3RouteMatch routeNameMatch = new V1alpha3RouteMatch();
+                routeNameMatch.setName(routeName);
+                vhostMatch.setRoute(routeNameMatch);
+                rcMatch.setVhost(vhostMatch);
+                routeMatch.setRouteConfiguration(rcMatch);
+                routePatch.setMatch(routeMatch);
+                V1alpha3Patch routePatchValue = new V1alpha3Patch();
+                routePatchValue.setOperation(com.alibaba.higress.sdk.service.kubernetes.crd.istio.Operation.MERGE);
+                Map<String, Object> value = new LinkedHashMap<>();
+                value.put(REQUEST_HEADERS_TO_ADD_KEY, headersToAdd);
+                routePatchValue.setValue(value);
+                routePatch.setPatch(routePatchValue);
+                configPatches.add(routePatch);
+            }
         }
         spec.setConfigPatches(configPatches);
         return spec;
     }
 
+    private List<String> listRouteNames() {
+        List<String> names = new ArrayList<>();
+        try {
+            RoutePageQuery query = new RoutePageQuery();
+            query.setPageNum(1);
+            query.setPageSize(1000);
+            PaginatedResult<Route> result = routeService.list(query);
+            if (result != null && CollectionUtils.isNotEmpty(result.getData())) {
+                for (Route route : result.getData()) {
+                    if (StringUtils.isNotBlank(route.getName())) {
+                        names.add(route.getName());
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Failed to list routes for XFF header patches.", e);
+        }
+        return names;
+    }
+
+    /**
+     * Keep the per-route header patches in sync with the console route list (routes added/removed outside PUT).
+     */
+    @Scheduled(fixedDelay = 60000)
+    public void refreshXffRoutePatches() {
+        try {
+            Map<String, Object> state = readXffState();
+            if (!Boolean.TRUE.equals(state.get("enabled")) || !Boolean.TRUE.equals(state.get("writable"))) {
+                return;
+            }
+            writeXff(null, null, null, null, null);
+        } catch (Exception e) {
+            log.warn("XFF route patch refresh failed.", e);
+        }
+    }
+
     /**
      * Build the HCM typed_config content merged into the matched network filter.
      */
-    private static Map<String, Object> buildHcmPatchValue(String mode, int trustedHops, boolean insertClientIp,
-        boolean insertTrueIp) {
+    private static Map<String, Object> buildHcmPatchValue(String mode, int trustedHops) {
+        Map<String, Object> hcm = new LinkedHashMap<>();
+        hcm.put("@type", HCM_TYPE_URL);
+        hcm.put(USE_REMOTE_ADDRESS_KEY, true);
+        hcm.put(XFF_NUM_TRUSTED_HOPS_KEY, trustedHops);
+        hcm.put(SKIP_XFF_APPEND_KEY, !MODE_APPEND.equals(mode));
+        // istio NETWORK_FILTER MERGE expects the whole network filter object, not the bare HCM fields.
         Map<String, Object> value = new LinkedHashMap<>();
-        value.put(USE_REMOTE_ADDRESS_KEY, true);
-        value.put(XFF_NUM_TRUSTED_HOPS_KEY, trustedHops);
-        value.put(SKIP_XFF_APPEND_KEY, !MODE_APPEND.equals(mode));
+        value.put("name", HCM_FILTER_NAME);
+        value.put("typed_config", hcm);
+        return value;
+    }
+
+    private static List<Object> buildHeadersToAdd(String mode, boolean insertClientIp, boolean insertTrueIp) {
         List<Object> headersToAdd = new ArrayList<>();
         if (insertClientIp) {
             headersToAdd.add(buildHeaderOption(X_CLIENT_IP_HEADER, EXTERNAL_ADDRESS_VALUE));
@@ -382,8 +486,7 @@ public class XffController {
         if (MODE_REWRITE.equals(mode)) {
             headersToAdd.add(buildHeaderOption(X_FORWARDED_FOR_HEADER, EXTERNAL_ADDRESS_VALUE));
         }
-        value.put(REQUEST_HEADERS_TO_ADD_KEY, headersToAdd);
-        return value;
+        return headersToAdd;
     }
 
     /**
