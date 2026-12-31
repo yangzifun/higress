@@ -33,6 +33,7 @@ import java.security.spec.RSAPrivateCrtKeySpec;
 import java.security.spec.RSAPublicKeySpec;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -41,6 +42,8 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import javax.annotation.Resource;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import javax.security.auth.x500.X500Principal;
 
 import org.apache.commons.lang3.StringUtils;
@@ -70,8 +73,10 @@ import io.kubernetes.client.openapi.models.V1Secret;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Native ACME (RFC 8555) client for Let's Encrypt production/staging, implemented directly on HttpURLConnection
- * and JCA/BouncyCastle without any third-party ACME service or software.
+ * Native ACME (RFC 8555) client for multiple certificate authorities (Let's Encrypt production/staging, Buypass,
+ * ZeroSSL, Google Trust Services, SSL.com, Actalis), implemented directly on HttpURLConnection and JCA/BouncyCastle
+ * without any third-party ACME service or software. CAs that require External Account Binding (EAB) are supported
+ * through the RFC 8555 section 7.3.4 externalAccountBinding JWS.
  *
  * <p>
  * Account: RSA 2048 key pair, JWS RS256; the PKCS#8 private key PEM and the account URI (kid) are stored in the
@@ -81,11 +86,12 @@ import lombok.extern.slf4j.Slf4j;
  *
  * <p>
  * Issuance: newOrder (wildcards included) -&gt; authorizations -&gt; dns-01 challenges whose TXT values are
- * published through {@link AcmeStateService} for the built-in DNS server (self mode) or through
- * {@link CloudflareDnsService} for the Cloudflare-hosted proxy zone (cloudflare mode, CNAME delegation) -&gt;
- * trigger challenges -&gt; poll challenge/order until valid (180s timeout, 3s interval) -&gt; finalize with a
- * BouncyCastle PKCS#10 CSR (SAN = domains, SHA256withRSA) -&gt; poll order valid -&gt; download the certificate
- * chain. Cloudflare TXT records are cleared again after every issuance attempt.
+ * published through {@link AcmeStateService} for the built-in DNS server (self mode), through
+ * {@link CloudflareDnsService} for the Cloudflare-hosted proxy zone (cloudflare mode, CNAME delegation) or
+ * through {@link DcvWorkerService} for the Worker-managed delegation names (worker mode, CNAME delegation)
+ * -&gt; trigger challenges -&gt; poll challenge/order until valid (180s timeout, 3s interval) -&gt; finalize
+ * with a BouncyCastle PKCS#10 CSR (SAN = domains, SHA256withRSA) -&gt; poll order valid -&gt; download the
+ * certificate chain. Cloudflare/Worker TXT records are cleared again after every issuance attempt.
  * </p>
  */
 @Slf4j
@@ -95,6 +101,29 @@ public class AcmeClientService {
     public static final String LETSENCRYPT_PRODUCTION_DIRECTORY = "https://acme-v02.api.letsencrypt.org/directory";
     public static final String LETSENCRYPT_STAGING_DIRECTORY =
         "https://acme-staging-v02.api.letsencrypt.org/directory";
+
+    /**
+     * Supported ACME certificate authorities keyed by the CA identifier stored in the ACME state. Insertion order
+     * is preserved so {@link #caOptions()} renders a stable dropdown.
+     */
+    private static final Map<String, CaInfo> CA_REGISTRY = new LinkedHashMap<>();
+
+    static {
+        CA_REGISTRY.put(AcmeStateService.DEFAULT_CA,
+            new CaInfo(LETSENCRYPT_PRODUCTION_DIRECTORY, false, "Let's Encrypt"));
+        CA_REGISTRY.put(AcmeStateService.STAGING_CA,
+            new CaInfo(LETSENCRYPT_STAGING_DIRECTORY, false, "Let's Encrypt (Staging)"));
+        CA_REGISTRY.put("buypass",
+            new CaInfo("https://api.buypass.com/acme/directory", false, "Buypass Go (180\u5929)"));
+        CA_REGISTRY.put("zerossl",
+            new CaInfo("https://acme.zerossl.com/v2/DV90", true, "ZeroSSL"));
+        CA_REGISTRY.put("google",
+            new CaInfo("https://dv.acme-v02.api.pki.goog/directory", true, "Google Trust Services"));
+        CA_REGISTRY.put("sslcom",
+            new CaInfo("https://acme.ssl.com/sslcom-dv-rsa", true, "SSL.com"));
+        CA_REGISTRY.put("actalis",
+            new CaInfo("https://acme-api.actalis.com/acme/directory", true, "Actalis"));
+    }
 
     private static final int KEY_SIZE = 2048;
     private static final int HTTP_TIMEOUT_MILLIS = 30000;
@@ -119,6 +148,8 @@ public class AcmeClientService {
 
     private CloudflareDnsService cloudflareDnsService;
 
+    private DcvWorkerService dcvWorkerService;
+
     private final Map<String, Map<String, String>> directoryCache = new ConcurrentHashMap<>();
 
     private volatile String cachedNonce;
@@ -138,8 +169,44 @@ public class AcmeClientService {
         this.cloudflareDnsService = cloudflareDnsService;
     }
 
+    @Resource
+    public void setDcvWorkerService(DcvWorkerService dcvWorkerService) {
+        this.dcvWorkerService = dcvWorkerService;
+    }
+
     public String getAccountSecretName() {
         return accountSecretName;
+    }
+
+    /**
+     * Whether the given CA requires External Account Binding (EAB). Unknown keys fall back to Let's Encrypt
+     * (no EAB), matching {@link #directoryUrl(String)}.
+     */
+    public static boolean caRequiresEab(String ca) {
+        CaInfo info = CA_REGISTRY.get(ca);
+        return info != null && info.requiresEab;
+    }
+
+    /**
+     * Whether the given CA identifier is present in the registry.
+     */
+    public static boolean isKnownCa(String ca) {
+        return CA_REGISTRY.containsKey(ca);
+    }
+
+    /**
+     * The supported CAs as {value, label, requiresEab} entries in registry order, for the frontend dropdown.
+     */
+    public static List<Map<String, Object>> caOptions() {
+        List<Map<String, Object>> options = new ArrayList<>();
+        for (Map.Entry<String, CaInfo> entry : CA_REGISTRY.entrySet()) {
+            Map<String, Object> option = new LinkedHashMap<>();
+            option.put("value", entry.getKey());
+            option.put("label", entry.getValue().label);
+            option.put("requiresEab", entry.getValue().requiresEab);
+            options.add(option);
+        }
+        return options;
     }
 
     /**
@@ -152,8 +219,9 @@ public class AcmeClientService {
 
     /**
      * Run the full DNS-01 issuance flow and return {crt, key, notAfter, domains, issuer}. TXT values are
-     * published to the built-in DNS server (self mode) or to the Cloudflare-hosted proxy zone (cloudflare
-     * mode); the Cloudflare TXT records are cleared again in the finally block.
+     * published to the built-in DNS server (self mode), to the Cloudflare-hosted proxy zone (cloudflare mode)
+     * or to the DCV Worker delegation names (worker mode); the Cloudflare/Worker TXT records are cleared again
+     * in the finally block.
      */
     public Map<String, Object> issue(List<String> domains, String ca) {
         if (domains == null || domains.isEmpty()) {
@@ -161,14 +229,32 @@ public class AcmeClientService {
         }
         Map<String, Object> state = acmeStateService.readState();
         boolean cloudflare = AcmeStateService.isCloudflare(state);
+        boolean worker = AcmeStateService.isWorker(state);
         String cfProxyDomain = AcmeStateService.cfProxyDomain(state);
         String cfApiToken = AcmeStateService.cfApiToken(state);
         if (cloudflare && (StringUtils.isBlank(cfProxyDomain) || StringUtils.isBlank(cfApiToken))) {
             throw new AcmeException("The cloudflare DNS provider requires cfProxyDomain and cfApiToken; "
                 + "update the ACME setup first.");
         }
+        if (worker && StringUtils.isBlank(AcmeStateService.dcvWorkerKey(state))) {
+            throw new AcmeException("The worker DNS provider requires dcvWorkerKey; update the ACME setup first.");
+        }
         log.info("ACME issue started: domains={}, ca={}, dnsProvider={}.", domains, ca,
-            cloudflare ? AcmeStateService.DNS_PROVIDER_CLOUDFLARE : AcmeStateService.DNS_PROVIDER_SELF);
+            AcmeStateService.dnsProvider(state));
+        // Worker mode: every primary domain needs a registered delegation subdomain before publishing TXT.
+        Map<String, String> workerSubdomains = new LinkedHashMap<>();
+        if (worker) {
+            Map<String, String> registered = AcmeStateService.dcvSubdomains(state);
+            for (String primary : AcmeStateService.distinctPrimaryDomains(domains)) {
+                String subdomain = registered.get(primary);
+                if (StringUtils.isBlank(subdomain)) {
+                    subdomain = dcvWorkerService.register(primary);
+                    acmeStateService.registerSubdomain(primary, subdomain);
+                    log.info("ACME worker mode: registered DCV subdomain {} for {}.", subdomain, primary);
+                }
+                workerSubdomains.put(primary, subdomain);
+            }
+        }
         Account account = loadOrCreateAccount(ca);
         Map<String, String> directory = getDirectory(ca);
 
@@ -236,7 +322,7 @@ public class AcmeClientService {
                 String keyAuthorization = token + "." + account.thumbprint;
                 String txt = CertificateUtil
                     .base64UrlEncode(CertificateUtil.sha256(keyAuthorization.getBytes(StandardCharsets.UTF_8)));
-                challenges.add(new Challenge(challengeUrl, txt, stringValue(challenge.get("status"))));
+                challenges.add(new Challenge(identifier, challengeUrl, txt, stringValue(challenge.get("status"))));
                 log.info("ACME dns-01 challenge for {}: TXT value {}.", identifier, txt);
             }
         }
@@ -249,8 +335,32 @@ public class AcmeClientService {
                 txtValues.add(challenge.txt);
             }
         }
+        // Worker mode: group the TXT values by delegation subdomain (the identifier's primary domain maps to
+        // its registered subdomain). /v1/txt replaces all TXT records of a name, so publish once per name with
+        // every value that name must carry (apex + wildcard of one primary share a subdomain).
+        Map<String, List<String>> workerTxtValues = new LinkedHashMap<>();
+        if (worker) {
+            for (Challenge challenge : challenges) {
+                String primary = AcmeStateService.primaryDomain(challenge.identifier);
+                String subdomain = primary != null ? workerSubdomains.get(primary) : null;
+                if (subdomain == null) {
+                    throw new AcmeException("No DCV worker subdomain registered for identifier "
+                        + challenge.identifier + ".");
+                }
+                List<String> values = workerTxtValues.computeIfAbsent(subdomain, key -> new ArrayList<>());
+                if (!values.contains(challenge.txt)) {
+                    values.add(challenge.txt);
+                }
+            }
+        }
         try {
-            if (cloudflare) {
+            if (worker) {
+                for (Map.Entry<String, List<String>> entry : workerTxtValues.entrySet()) {
+                    dcvWorkerService.publishTxt(entry.getKey(), entry.getValue());
+                    log.info("ACME worker mode: published {} DNS-01 TXT value(s) to DCV worker name {}.",
+                        entry.getValue().size(), entry.getKey());
+                }
+            } else if (cloudflare) {
                 cloudflareDnsService.publishTxt(cfApiToken, cfProxyDomain, txtValues);
                 log.info("ACME: published {} DNS-01 TXT value(s) to Cloudflare zone {} (proxy issuance).",
                     txtValues.size(), cfProxyDomain);
@@ -306,7 +416,18 @@ public class AcmeClientService {
                 result.get("notAfter"), result.get("issuer"));
             return result;
         } finally {
-            if (cloudflare) {
+            if (worker) {
+                for (String subdomain : workerSubdomains.values()) {
+                    try {
+                        dcvWorkerService.clearTxt(subdomain);
+                        log.info("ACME worker mode: cleared the DNS-01 TXT records from DCV worker name {}.",
+                            subdomain);
+                    } catch (Exception e) {
+                        log.warn("ACME worker mode: failed to clear the DNS-01 TXT records for {}: {}", subdomain,
+                            e.getMessage());
+                    }
+                }
+            } else if (cloudflare) {
                 try {
                     cloudflareDnsService.clearTxt(cfApiToken, cfProxyDomain);
                     log.info("ACME: cleared the DNS-01 TXT records from Cloudflare zone {}.", cfProxyDomain);
@@ -350,6 +471,10 @@ public class AcmeClientService {
         if (StringUtils.isNotBlank(email)) {
             payload.put("contact", Collections.singletonList("mailto:" + email.trim()));
         }
+        if (caRequiresEab(ca)) {
+            payload.put("externalAccountBinding",
+                externalAccountBinding(ca, account, directory.get("newAccount")));
+        }
         HttpResponse response = postJws(directory, directory.get("newAccount"), payload, account);
         String accountUri = response.location;
         if (StringUtils.isBlank(accountUri)) {
@@ -359,6 +484,46 @@ public class AcmeClientService {
         saveAccountSecret(existing, keyPair, accountUri, directoryUrl);
         log.info("ACME account registered: kid={}, ca={}.", accountUri, ca);
         return registered;
+    }
+
+    /**
+     * Build the RFC 8555 section 7.3.4 externalAccountBinding JWS for a CA that requires EAB. The inner JWS uses
+     * HS256 with the base64url-decoded eabHmac as the MAC key, the eabKid as kid, the newAccount URL as url, and
+     * the account public JWK as the payload. Throws when the CA requires EAB but the credentials are missing.
+     */
+    private Map<String, Object> externalAccountBinding(String ca, Account account, String newAccountUrl) {
+        Map<String, Object> state = acmeStateService.readState();
+        String eabKid = AcmeStateService.eabKid(state);
+        String eabHmac = AcmeStateService.eabHmac(state);
+        if (StringUtils.isBlank(eabKid) || StringUtils.isBlank(eabHmac)) {
+            throw new AcmeException("CA " + ca + " requires External Account Binding (EAB); configure eabKid and "
+                + "eabHmac in the ACME setup first.");
+        }
+        Map<String, Object> protectedHeader = new LinkedHashMap<>();
+        protectedHeader.put("alg", "HS256");
+        protectedHeader.put("kid", eabKid);
+        protectedHeader.put("url", newAccountUrl);
+        String protectedB64 = CertificateUtil.base64UrlEncode(toJsonBytes(protectedHeader));
+        String payloadB64 = CertificateUtil.base64UrlEncode(toJsonBytes(account.jwk()));
+        byte[] macKey;
+        try {
+            macKey = Base64.getUrlDecoder().decode(eabHmac);
+        } catch (IllegalArgumentException e) {
+            throw new AcmeException("eabHmac is not valid base64url: " + e.getMessage(), e);
+        }
+        byte[] signature;
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(macKey, "HmacSHA256"));
+            signature = mac.doFinal((protectedB64 + "." + payloadB64).getBytes(StandardCharsets.US_ASCII));
+        } catch (Exception e) {
+            throw new AcmeException("Failed to compute the EAB JWS signature: " + e.getMessage(), e);
+        }
+        Map<String, Object> binding = new LinkedHashMap<>();
+        binding.put("protected", protectedB64);
+        binding.put("payload", payloadB64);
+        binding.put("signature", CertificateUtil.base64UrlEncode(signature));
+        return binding;
     }
 
     private V1Secret readAccountSecret() {
@@ -434,8 +599,11 @@ public class AcmeClientService {
     // ---------------------------------------------------------------------
 
     private static String directoryUrl(String ca) {
-        return AcmeStateService.STAGING_CA.equals(ca) ? LETSENCRYPT_STAGING_DIRECTORY
-            : LETSENCRYPT_PRODUCTION_DIRECTORY;
+        CaInfo info = CA_REGISTRY.get(ca);
+        if (info == null) {
+            info = CA_REGISTRY.get(AcmeStateService.DEFAULT_CA);
+        }
+        return info.directoryUrl;
     }
 
     private Map<String, String> getDirectory(String ca) {
@@ -837,6 +1005,22 @@ public class AcmeClientService {
     // ---------------------------------------------------------------------
 
     /**
+     * A supported CA: its ACME directory URL, whether it requires External Account Binding, and a display label.
+     */
+    private static final class CaInfo {
+
+        private final String directoryUrl;
+        private final boolean requiresEab;
+        private final String label;
+
+        private CaInfo(String directoryUrl, boolean requiresEab, String label) {
+            this.directoryUrl = directoryUrl;
+            this.requiresEab = requiresEab;
+            this.label = label;
+        }
+    }
+
+    /**
      * An ACME account: RSA private key, account URI (kid) and the JWK thumbprint used by dns-01.
      */
     private static final class Account {
@@ -876,11 +1060,13 @@ public class AcmeClientService {
 
     private static final class Challenge {
 
+        private final String identifier;
         private final String url;
         private final String txt;
         private final String status;
 
-        private Challenge(String url, String txt, String status) {
+        private Challenge(String identifier, String url, String txt, String status) {
+            this.identifier = identifier;
             this.url = url;
             this.txt = txt;
             this.status = status;
@@ -903,8 +1089,8 @@ public class AcmeClientService {
     }
 
     /**
-     * Raised when the ACME server rejects a request or the flow cannot complete; carries the Let's Encrypt
-     * problem detail when available.
+     * Raised when the ACME server rejects a request or the flow cannot complete; carries the CA problem detail
+     * when available.
      */
     public static class AcmeException extends RuntimeException {
 

@@ -12,6 +12,8 @@
  */
 package com.alibaba.higress.console.controller;
 
+import java.net.MalformedURLException;
+import java.net.URL;
 import java.security.cert.X509Certificate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -38,6 +40,7 @@ import com.alibaba.higress.console.controller.dto.Response;
 import com.alibaba.higress.console.service.AcmeClientService;
 import com.alibaba.higress.console.service.AcmeStateService;
 import com.alibaba.higress.console.service.AcmeSyncService;
+import com.alibaba.higress.console.service.DcvWorkerService;
 import com.alibaba.higress.console.util.CertificateUtil;
 import com.alibaba.higress.sdk.exception.ValidationException;
 import com.alibaba.higress.sdk.model.TlsCertificate;
@@ -48,11 +51,12 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * ACME auto-issuance APIs backed by the built-in native ACME engine (RFC 8555, Let's Encrypt): setup persists
+ * ACME auto-issuance APIs backed by the built-in native ACME engine (RFC 8555, multiple CAs): setup persists
  * the configuration and registers the ACME account, verify checks the user's DNS records through public
  * resolvers, issue runs asynchronously and deploys into the target TLS Secret with optional automatic HTTPS
- * domain listeners (see {@link AcmeSyncService}). DNS-01 challenges are served either by the built-in DNS
- * server (dnsProvider=self) or by a Cloudflare-hosted proxy zone via CNAME delegation (dnsProvider=cloudflare).
+ * domain listeners (see {@link AcmeSyncService}). DNS-01 challenges are served by the built-in DNS server
+ * (dnsProvider=self), a Cloudflare-hosted proxy zone (dnsProvider=cloudflare) or a DCV Worker delegation name
+ * (dnsProvider=worker), all via CNAME delegation. Setup is a partial update: omitted fields keep their values.
  *
  * <p>
  * Backend failures never surface as HTTP 500: responses carry {@code writable=false} plus a human-readable
@@ -81,6 +85,8 @@ public class AcmeController {
 
     private AcmeSyncService acmeSyncService;
 
+    private DcvWorkerService dcvWorkerService;
+
     private TlsCertificateService tlsCertificateService;
 
     @Resource
@@ -99,22 +105,30 @@ public class AcmeController {
     }
 
     @Resource
+    public void setDcvWorkerService(DcvWorkerService dcvWorkerService) {
+        this.dcvWorkerService = dcvWorkerService;
+    }
+
+    @Resource
     public void setTlsCertificateService(TlsCertificateService tlsCertificateService) {
         this.tlsCertificateService = tlsCertificateService;
     }
 
     @GetMapping
-    @Operation(summary = "Get ACME status: configured/enabled/autoListen/domains/ca/delegationZone/publicIp/"
-        + "dnsProvider/cfProxyDomain/cfTokenConfigured/dnsRecords/cnameVerified/nsVerified/status/lastError/"
-        + "lastCert/targetSecret, plus writable/message")
+    @Operation(summary = "Get ACME status: configured/enabled/autoListen/domains/ca/caOptions/caRequiresEab/"
+        + "eabConfigured/delegationZone/publicIp/dnsProvider/cfProxyDomain/cfTokenConfigured/dnsRecords/"
+        + "dcvWorkerUrl/dcvWorkerConfigured/cnameVerified/nsVerified/status/lastError/lastCert/targetSecret, "
+        + "plus writable/message")
     public ResponseEntity<Response<Map<String, Object>>> status() {
         return ResponseEntity.ok(Response.success(buildState()));
     }
 
     @PostMapping("/setup")
-    @Operation(summary = "Set up native ACME issuance: save domains/CA/delegationZone/publicIp and the optional "
-        + "dnsProvider/cfProxyDomain/cfApiToken (omitted fields keep their current values), detect the public IP "
-        + "when omitted in self mode, and ensure the Let's Encrypt account Secret. Returns the GET structure")
+    @Operation(summary = "Set up native ACME issuance as a partial update: omitted/null fields (domains/CA/"
+        + "delegationZone/publicIp/dnsProvider/cfProxyDomain/cfApiToken/dcvWorkerUrl/dcvWorkerKey/eabKid/eabHmac) "
+        + "keep their current values; detect the public IP only when still unknown in self mode, register DCV "
+        + "Worker subdomains in worker mode, and ensure the ACME account Secret for the chosen CA. Returns the "
+        + "GET structure")
     public ResponseEntity<Response<Map<String, Object>>> setup(@RequestBody Map<String, Object> body) {
         if (body == null) {
             throw new ValidationException("Request body is required.");
@@ -127,9 +141,14 @@ public class AcmeController {
         String cfProxyDomain = parseCfProxyDomain(body.get("cfProxyDomain"));
         String cfApiToken = parseCfApiToken(body.get("cfApiToken"));
         String cfZone = parseCfProxyDomain(body.get("cfZone"));
+        String dcvWorkerUrl = parseDcvWorkerUrl(body.get("dcvWorkerUrl"));
+        String dcvWorkerKey = parseDcvWorkerKey(body.get("dcvWorkerKey"));
+        String eabKid = parseEabField(body.get("eabKid"), "eabKid");
+        String eabHmac = parseEabField(body.get("eabHmac"), "eabHmac");
         Map<String, Object> saved = acmeStateService.readState();
         String effectiveProvider = dnsProvider != null ? dnsProvider : AcmeStateService.dnsProvider(saved);
         boolean cloudflare = AcmeStateService.DNS_PROVIDER_CLOUDFLARE.equals(effectiveProvider);
+        boolean worker = AcmeStateService.DNS_PROVIDER_WORKER.equals(effectiveProvider);
         // A shared Cloudflare zone gets a random challenge subdomain per system to avoid collisions.
         if (cloudflare && StringUtils.isNotBlank(cfZone)) {
             cfProxyDomain = AcmeStateService.randomSubdomain(cfZone);
@@ -144,14 +163,30 @@ public class AcmeController {
                 throw new ValidationException("cfApiToken is required when dnsProvider is cloudflare.");
             }
         }
-        if (publicIp == null && !cloudflare) {
+        if (worker) {
+            String effectiveKey = dcvWorkerKey != null ? dcvWorkerKey : AcmeStateService.dcvWorkerKey(saved);
+            if (StringUtils.isBlank(effectiveKey)) {
+                throw new ValidationException("dcvWorkerKey is required when dnsProvider is worker.");
+            }
+        }
+        // Detect the public IP only for the self mode when it is still unknown; omitted fields keep their
+        // stored values (partial update).
+        if (publicIp == null && !cloudflare && !worker
+            && StringUtils.isBlank(AcmeStateService.publicIp(saved))) {
             publicIp = acmeStateService.detectPublicIp();
         }
+        List<String> effectiveDomains = domains != null ? domains : AcmeStateService.domains(saved);
+        String effectiveCa = ca != null ? ca : AcmeStateService.ca(saved);
         try {
-            acmeStateService.saveConfig(domains, ca, delegationZone, publicIp != null ? publicIp : "");
+            acmeStateService.saveConfig(domains, ca, delegationZone, publicIp);
             acmeStateService.saveDnsProvider(dnsProvider, cfProxyDomain, cfApiToken, cfZone);
+            acmeStateService.saveWorker(dcvWorkerUrl, dcvWorkerKey);
+            acmeStateService.saveEab(eabKid, eabHmac);
             acmeStateService.setAccountSecret(acmeClientService.getAccountSecretName());
-            acmeClientService.ensureAccount(ca);
+            if (worker) {
+                registerWorkerSubdomains(effectiveDomains);
+            }
+            acmeClientService.ensureAccount(effectiveCa);
             return ResponseEntity.ok(Response.success(buildState()));
         } catch (Exception e) {
             log.warn("ACME setup failed.", e);
@@ -159,6 +194,22 @@ public class AcmeController {
             state.put("writable", false);
             appendMessage(state, "Setup failed: " + e.getMessage());
             return ResponseEntity.ok(Response.success(state));
+        }
+    }
+
+    /**
+     * Worker mode setup: register a DCV delegation subdomain for every distinct primary domain that does not
+     * have one yet, so the wizard can render the CNAME records immediately.
+     */
+    private void registerWorkerSubdomains(List<String> domains) {
+        Map<String, String> subdomains = acmeStateService.getDcvSubdomains();
+        for (String primary : AcmeStateService.distinctPrimaryDomains(domains)) {
+            if (StringUtils.isNotBlank(subdomains.get(primary))) {
+                continue;
+            }
+            String subdomain = dcvWorkerService.register(primary);
+            acmeStateService.registerSubdomain(primary, subdomain);
+            log.info("ACME setup: registered DCV worker subdomain {} for {}.", subdomain, primary);
         }
     }
 
@@ -288,6 +339,7 @@ public class AcmeController {
             List<String> domains = AcmeStateService.domains(saved);
             boolean configured = !domains.isEmpty();
             boolean cloudflare = AcmeStateService.isCloudflare(saved);
+            boolean worker = AcmeStateService.isWorker(saved);
             String status = AcmeStateService.status(saved);
             if (acmeSyncService.isIssuing()) {
                 status = AcmeStateService.STATUS_ISSUING;
@@ -296,13 +348,19 @@ public class AcmeController {
             state.put("enabled", AcmeStateService.isEnabled(saved));
             state.put("autoListen", AcmeStateService.isAutoListen(saved));
             state.put("domains", domains);
-            state.put("ca", AcmeStateService.ca(saved));
+            String ca = AcmeStateService.ca(saved);
+            state.put("ca", ca);
+            state.put("caOptions", AcmeClientService.caOptions());
+            state.put("caRequiresEab", AcmeClientService.caRequiresEab(ca));
+            state.put("eabConfigured", AcmeStateService.isEabConfigured(saved));
             state.put("delegationZone", AcmeStateService.delegationZone(saved));
             state.put("publicIp", AcmeStateService.publicIp(saved));
             state.put("dnsProvider", AcmeStateService.dnsProvider(saved));
             state.put("cfProxyDomain", AcmeStateService.cfProxyDomain(saved));
             state.put("cfZone", AcmeStateService.cfZone(saved));
             state.put("cfTokenConfigured", StringUtils.isNotBlank(AcmeStateService.cfApiToken(saved)));
+            state.put("dcvWorkerUrl", AcmeStateService.dcvWorkerUrl(saved));
+            state.put("dcvWorkerConfigured", StringUtils.isNotBlank(AcmeStateService.dcvWorkerKey(saved)));
             state.put("cnameVerified", AcmeStateService.boolValue(saved, "cnameVerified"));
             state.put("nsVerified", AcmeStateService.boolValue(saved, "nsVerified"));
             state.put("status", status);
@@ -320,7 +378,7 @@ public class AcmeController {
                 state.put("dnsRecords", new ArrayList<>());
                 appendMessage(state, "Failed to build the DNS record list: " + e.getMessage());
             }
-            if (configured && !cloudflare && StringUtils.isBlank(AcmeStateService.publicIp(saved))) {
+            if (configured && !cloudflare && !worker && StringUtils.isBlank(AcmeStateService.publicIp(saved))) {
                 appendMessage(state, "Public IP is unknown; fill publicIp in setup so the ns1 glue record can be "
                     + "created.");
             }
@@ -332,11 +390,16 @@ public class AcmeController {
             state.put("autoListen", true);
             state.put("domains", Collections.emptyList());
             state.put("ca", AcmeStateService.DEFAULT_CA);
+            state.put("caOptions", AcmeClientService.caOptions());
+            state.put("caRequiresEab", false);
+            state.put("eabConfigured", false);
             state.put("delegationZone", AcmeStateService.DEFAULT_DELEGATION_ZONE);
             state.put("publicIp", "");
             state.put("dnsProvider", AcmeStateService.DNS_PROVIDER_SELF);
             state.put("cfProxyDomain", "");
             state.put("cfTokenConfigured", false);
+            state.put("dcvWorkerUrl", AcmeStateService.DEFAULT_DCV_WORKER_URL);
+            state.put("dcvWorkerConfigured", false);
             state.put("dnsRecords", new ArrayList<>());
             state.put("cnameVerified", false);
             state.put("nsVerified", false);
@@ -350,7 +413,14 @@ public class AcmeController {
         }
     }
 
+    /**
+     * Optional domain list; null (absent) keeps the currently stored domains. An explicitly provided value must
+     * be a non-empty array of valid domain names.
+     */
     private static List<String> parseDomains(Object value) {
+        if (value == null) {
+            return null;
+        }
         if (!(value instanceof List) || ((List<?>)value).isEmpty()) {
             throw new ValidationException("domains must be a non-empty array of domain names.");
         }
@@ -370,33 +440,50 @@ public class AcmeController {
         return domains;
     }
 
+    /**
+     * Optional CA; null (absent or blank) keeps the currently stored value.
+     */
     private static String parseCa(Object value) {
         if (value == null) {
-            return AcmeStateService.DEFAULT_CA;
+            return null;
         }
         if (!(value instanceof String)) {
             throw new ValidationException("ca must be a string.");
         }
         String ca = StringUtils.trimToNull((String)value);
         if (ca == null) {
-            return AcmeStateService.DEFAULT_CA;
+            return null;
         }
-        if (!AcmeStateService.DEFAULT_CA.equals(ca) && !AcmeStateService.STAGING_CA.equals(ca)) {
-            throw new ValidationException("ca must be one of [letsencrypt, letsencrypt_staging].");
+        if (!AcmeClientService.isKnownCa(ca)) {
+            throw new ValidationException("ca must be one of [" + supportedCaKeys() + "].");
         }
         return ca;
     }
 
+    private static String supportedCaKeys() {
+        StringBuilder keys = new StringBuilder();
+        for (Map<String, Object> option : AcmeClientService.caOptions()) {
+            if (keys.length() > 0) {
+                keys.append(", ");
+            }
+            keys.append(option.get("value"));
+        }
+        return keys.toString();
+    }
+
+    /**
+     * Optional delegation zone; null (absent or blank) keeps the currently stored value.
+     */
     private static String parseDelegationZone(Object value) {
         if (value == null) {
-            return AcmeStateService.DEFAULT_DELEGATION_ZONE;
+            return null;
         }
         if (!(value instanceof String)) {
             throw new ValidationException("delegationZone must be a string.");
         }
         String zone = StringUtils.trimToNull(((String)value).toLowerCase());
         if (zone == null) {
-            return AcmeStateService.DEFAULT_DELEGATION_ZONE;
+            return null;
         }
         if (zone.startsWith("*.") || zone.length() > DOMAIN_MAX_LENGTH
             || !DOMAIN_PATTERN.matcher(zone).matches()) {
@@ -437,10 +524,52 @@ public class AcmeController {
             return null;
         }
         if (!AcmeStateService.DNS_PROVIDER_SELF.equals(provider)
-            && !AcmeStateService.DNS_PROVIDER_CLOUDFLARE.equals(provider)) {
-            throw new ValidationException("dnsProvider must be one of [self, cloudflare].");
+            && !AcmeStateService.DNS_PROVIDER_CLOUDFLARE.equals(provider)
+            && !AcmeStateService.DNS_PROVIDER_WORKER.equals(provider)) {
+            throw new ValidationException("dnsProvider must be one of [self, cloudflare, worker].");
         }
         return provider;
+    }
+
+    /**
+     * Optional DCV Worker URL; null keeps the stored value, an explicit blank clears it (the status API then
+     * falls back to {@link AcmeStateService#DEFAULT_DCV_WORKER_URL}). Must be an http/https URL.
+     */
+    private static String parseDcvWorkerUrl(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof String)) {
+            throw new ValidationException("dcvWorkerUrl must be a string.");
+        }
+        String url = StringUtils.trimToNull((String)value);
+        if (url == null) {
+            return "";
+        }
+        url = StringUtils.stripEnd(url, "/");
+        try {
+            String protocol = new URL(url).getProtocol();
+            if (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol)) {
+                throw new ValidationException("dcvWorkerUrl must use the http or https protocol.");
+            }
+        } catch (MalformedURLException e) {
+            throw new ValidationException("Invalid dcvWorkerUrl: " + value);
+        }
+        return url;
+    }
+
+    /**
+     * Optional DCV Worker shared key; null keeps the stored value, an explicit blank clears it. Never echoed
+     * back by the status API (only dcvWorkerConfigured).
+     */
+    private static String parseDcvWorkerKey(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof String)) {
+            throw new ValidationException("dcvWorkerKey must be a string.");
+        }
+        return ((String)value).trim();
     }
 
     /**
@@ -474,6 +603,20 @@ public class AcmeController {
         }
         if (!(value instanceof String)) {
             throw new ValidationException("cfApiToken must be a string.");
+        }
+        return ((String)value).trim();
+    }
+
+    /**
+     * Optional EAB credential (kid or HMAC key); null keeps the stored value, an explicit blank clears it. Never
+     * echoed back by the status API (only eabConfigured).
+     */
+    private static String parseEabField(Object value, String field) {
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof String)) {
+            throw new ValidationException(field + " must be a string.");
         }
         return ((String)value).trim();
     }

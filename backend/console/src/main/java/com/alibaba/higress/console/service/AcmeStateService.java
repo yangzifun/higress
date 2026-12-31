@@ -46,9 +46,9 @@ import lombok.extern.slf4j.Slf4j;
 
 /**
  * Persists the native ACME engine state (domains, CA, delegation zone, public IP, DNS provider mode with the
- * Cloudflare proxy settings, autoListen, enabled, account Secret reference, current DNS-01 TXT values, issuance
- * status and last certificate) as JSON under the {@code acme.native} key of the console ConfigMap via
- * {@link ConfigService}.
+ * Cloudflare proxy settings or the DCV Worker delegation settings, autoListen, enabled, account Secret reference,
+ * EAB credentials, current DNS-01 TXT values, issuance status and last certificate) as JSON under the
+ * {@code acme.native} key of the console ConfigMap via {@link ConfigService}.
  *
  * <p>
  * The built-in DNS server ({@link AcmeDnsServer}) reads the delegation zone, public IP and TXT values from
@@ -65,6 +65,8 @@ public class AcmeStateService {
     public static final String DEFAULT_DELEGATION_ZONE = "acme.sunglowsec.com";
     public static final String DNS_PROVIDER_SELF = "self";
     public static final String DNS_PROVIDER_CLOUDFLARE = "cloudflare";
+    public static final String DNS_PROVIDER_WORKER = "worker";
+    public static final String DEFAULT_DCV_WORKER_URL = "https://dcv.yangzifun.org";
     public static final int DEFAULT_RENEW_DAYS = 30;
     public static final String STATUS_IDLE = "idle";
     public static final String STATUS_ISSUING = "issuing";
@@ -141,14 +143,24 @@ public class AcmeStateService {
     }
 
     /**
-     * Persist the setup configuration, keeping existing flags/status/TXT values untouched.
+     * Persist the setup configuration, keeping existing flags/status/TXT values untouched. Null arguments keep
+     * the currently stored values (partial update), so the system settings and the issuance wizard can update
+     * their own fields without overwriting each other.
      */
     public synchronized void saveConfig(List<String> domains, String ca, String zone, String ip) {
         mutate(state -> {
-            state.put("domains", domains);
-            state.put("ca", ca);
-            state.put("delegationZone", zone);
-            state.put("publicIp", ip != null ? ip : "");
+            if (domains != null) {
+                state.put("domains", domains);
+            }
+            if (ca != null) {
+                state.put("ca", ca);
+            }
+            if (zone != null) {
+                state.put("delegationZone", zone);
+            }
+            if (ip != null) {
+                state.put("publicIp", ip);
+            }
             if (!(state.get("autoListen") instanceof Boolean)) {
                 state.put("autoListen", true);
             }
@@ -191,6 +203,89 @@ public class AcmeStateService {
             }
             if (cfApiToken != null) {
                 state.put("cfApiToken", cfApiToken);
+            }
+        });
+    }
+
+    /**
+     * Persist the DCV Worker settings for the worker DNS provider. Null arguments keep the currently stored
+     * values; an empty dcvWorkerUrl/dcvWorkerKey clears the stored value (the URL then falls back to
+     * {@link #DEFAULT_DCV_WORKER_URL}). The key is never echoed back by the status API (only dcvWorkerConfigured).
+     */
+    public synchronized void saveWorker(String dcvWorkerUrl, String dcvWorkerKey) {
+        mutate(state -> {
+            if (dcvWorkerUrl != null) {
+                state.put("dcvWorkerUrl", dcvWorkerUrl);
+            }
+            if (dcvWorkerKey != null) {
+                state.put("dcvWorkerKey", dcvWorkerKey);
+            }
+        });
+    }
+
+    /**
+     * The registered DCV Worker delegation subdomains keyed by primary domain ({@code dcvSubdomains}), e.g.
+     * {@code sunglowsec.com -> sunglowsec.com.a1b2c3d4.dcv.yangzifun.org}. Blank entries are ignored.
+     */
+    public static Map<String, String> dcvSubdomains(Map<String, Object> state) {
+        Map<String, String> subdomains = new LinkedHashMap<>();
+        if (state != null && state.get("dcvSubdomains") instanceof Map) {
+            for (Map.Entry<?, ?> entry : ((Map<?, ?>)state.get("dcvSubdomains")).entrySet()) {
+                if (entry.getKey() instanceof String && entry.getValue() instanceof String
+                    && StringUtils.isNotBlank((String)entry.getValue())) {
+                    subdomains.put((String)entry.getKey(), StringUtils.trim((String)entry.getValue()));
+                }
+            }
+        }
+        return subdomains;
+    }
+
+    public Map<String, String> getDcvSubdomains() {
+        return dcvSubdomains(readState());
+    }
+
+    /**
+     * Replace the whole primary-domain to DCV Worker subdomain map; null/blank entries are dropped.
+     */
+    public synchronized void setDcvSubdomains(Map<String, String> subdomains) {
+        Map<String, String> copy = new LinkedHashMap<>();
+        if (subdomains != null) {
+            for (Map.Entry<String, String> entry : subdomains.entrySet()) {
+                if (StringUtils.isNotBlank(entry.getKey()) && StringUtils.isNotBlank(entry.getValue())) {
+                    copy.put(entry.getKey().trim(), entry.getValue().trim());
+                }
+            }
+        }
+        mutate(state -> state.put("dcvSubdomains", copy));
+    }
+
+    /**
+     * Persist the DCV Worker delegation subdomain returned by /v1/register for one primary domain, keeping the
+     * other registered subdomains untouched.
+     */
+    public synchronized void registerSubdomain(String primary, String subdomain) {
+        if (StringUtils.isBlank(primary) || StringUtils.isBlank(subdomain)) {
+            throw new BusinessException("A primary domain and a subdomain are required to register a DCV name.");
+        }
+        mutate(state -> {
+            Map<String, String> subdomains = dcvSubdomains(state);
+            subdomains.put(primary.trim(), subdomain.trim());
+            state.put("dcvSubdomains", subdomains);
+        });
+    }
+
+    /**
+     * Persist the External Account Binding (EAB) credentials for CAs that require them. Null arguments keep the
+     * currently stored values; an empty string clears the stored value. The HMAC key is never echoed back by the
+     * status API (only eabConfigured).
+     */
+    public synchronized void saveEab(String eabKid, String eabHmac) {
+        mutate(state -> {
+            if (eabKid != null) {
+                state.put("eabKid", eabKid);
+            }
+            if (eabHmac != null) {
+                state.put("eabHmac", eabHmac);
             }
         });
     }
@@ -284,7 +379,9 @@ public class AcmeStateService {
      * Build the DNS records the user must create at their DNS provider. In self mode: NS delegation of the
      * challenge zone, the ns1 glue A record, and one CNAME per distinct primary domain aliasing its DNS-01
      * challenge name to the delegated zone. In cloudflare mode: only one CNAME per distinct primary domain
-     * aliasing its challenge name to the Cloudflare-hosted proxy zone (no NS/glue records).
+     * aliasing its challenge name to the Cloudflare-hosted proxy zone (no NS/glue records). In worker mode: only
+     * one CNAME per distinct primary domain aliasing its challenge name to the registered DCV Worker subdomain
+     * (no NS/glue records; the Worker publishes the TXT values there).
      */
     public List<Map<String, Object>> dnsRecords() {
         Map<String, Object> state = readState();
@@ -299,6 +396,21 @@ public class AcmeStateService {
                     "CNAME alias: delegate the DNS-01 challenge of " + primary
                         + " to the Cloudflare-hosted zone " + proxyDomain
                         + "; TXT values are published there via the Cloudflare API (proxy issuance)."));
+            }
+            return records;
+        }
+        if (isWorker(state)) {
+            Map<String, String> subdomains = dcvSubdomains(state);
+            for (String primary : distinctPrimaryDomains(domains(state))) {
+                String subdomain = subdomains.get(primary);
+                if (StringUtils.isBlank(subdomain)) {
+                    throw new BusinessException("No DCV worker subdomain registered for " + primary
+                        + "; run the ACME setup with dnsProvider=worker first.");
+                }
+                records.add(dnsRecord(CHALLENGE_PREFIX + primary, "CNAME", subdomain,
+                    "CNAME alias: delegate the DNS-01 challenge of " + primary
+                        + " to the Worker-managed name " + subdomain
+                        + "; TXT values are published there via the DCV Worker (worker-delegated issuance)."));
             }
             return records;
         }
@@ -327,21 +439,37 @@ public class AcmeStateService {
     /**
      * Verify the user-configured DNS records through public resolvers (223.5.5.5 or 8.8.8.8). In self mode the
      * challenge CNAME must point at the delegated zone and the zone must be delegated to ns1. In cloudflare
-     * mode the challenge CNAME must point at the Cloudflare proxy zone; NS delegation is not required because
-     * Cloudflare hosts the challenge zone itself. Results are persisted.
+     * mode the challenge CNAME must point at the Cloudflare proxy zone. In worker mode the challenge CNAME must
+     * point at the registered DCV Worker subdomain. NS delegation is not required in cloudflare/worker mode
+     * because the challenge zone is hosted externally. Results are persisted.
      */
     public Map<String, Object> verify() {
         Map<String, Object> state = readState();
         boolean cloudflare = isCloudflare(state);
-        String zone = cloudflare ? cfProxyDomain(state) : delegationZone(state);
+        boolean worker = isWorker(state);
         boolean cnameVerified = false;
-        for (String primary : distinctPrimaryDomains(domains(state))) {
-            if (queryResolvers(CHALLENGE_PREFIX + primary, AcmeDnsServer.TYPE_CNAME, CHALLENGE_PREFIX + zone)) {
-                cnameVerified = true;
+        if (worker) {
+            Map<String, String> subdomains = dcvSubdomains(state);
+            for (String primary : distinctPrimaryDomains(domains(state))) {
+                String subdomain = subdomains.get(primary);
+                if (StringUtils.isNotBlank(subdomain)
+                    && queryResolvers(CHALLENGE_PREFIX + primary, AcmeDnsServer.TYPE_CNAME, subdomain)) {
+                    cnameVerified = true;
+                }
+            }
+        } else {
+            String proxyZone = cloudflare ? cfProxyDomain(state) : delegationZone(state);
+            for (String primary : distinctPrimaryDomains(domains(state))) {
+                if (queryResolvers(CHALLENGE_PREFIX + primary, AcmeDnsServer.TYPE_CNAME,
+                    CHALLENGE_PREFIX + proxyZone)) {
+                    cnameVerified = true;
+                }
             }
         }
-        // Cloudflare hosts the challenge zone itself, so NS delegation only applies to the self mode.
-        boolean nsVerified = cloudflare || queryResolvers(zone, AcmeDnsServer.TYPE_NS, "ns1." + zone);
+        // Cloudflare and the DCV Worker host the challenge zone themselves, so NS delegation only applies to
+        // the self mode.
+        String zone = delegationZone(state);
+        boolean nsVerified = cloudflare || worker || queryResolvers(zone, AcmeDnsServer.TYPE_NS, "ns1." + zone);
         setVerification(cnameVerified, nsVerified);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("cnameVerified", cnameVerified);
@@ -517,18 +645,28 @@ public class AcmeStateService {
     }
 
     /**
-     * dnsProvider defaults to self; only the cloudflare value enables Cloudflare proxy issuance.
+     * dnsProvider defaults to self; cloudflare enables Cloudflare proxy issuance and worker enables DCV Worker
+     * delegated issuance.
      */
     public static String dnsProvider(Map<String, Object> state) {
-        if (state != null && state.get("dnsProvider") instanceof String
-            && DNS_PROVIDER_CLOUDFLARE.equalsIgnoreCase(StringUtils.trim((String)state.get("dnsProvider")))) {
-            return DNS_PROVIDER_CLOUDFLARE;
+        if (state != null && state.get("dnsProvider") instanceof String) {
+            String provider = StringUtils.trim((String)state.get("dnsProvider"));
+            if (DNS_PROVIDER_CLOUDFLARE.equalsIgnoreCase(provider)) {
+                return DNS_PROVIDER_CLOUDFLARE;
+            }
+            if (DNS_PROVIDER_WORKER.equalsIgnoreCase(provider)) {
+                return DNS_PROVIDER_WORKER;
+            }
         }
         return DNS_PROVIDER_SELF;
     }
 
     public static boolean isCloudflare(Map<String, Object> state) {
         return DNS_PROVIDER_CLOUDFLARE.equals(dnsProvider(state));
+    }
+
+    public static boolean isWorker(Map<String, Object> state) {
+        return DNS_PROVIDER_WORKER.equals(dnsProvider(state));
     }
 
     public static String cfProxyDomain(Map<String, Object> state) {
@@ -541,6 +679,50 @@ public class AcmeStateService {
     public static String cfApiToken(Map<String, Object> state) {
         return state != null && state.get("cfApiToken") instanceof String
             ? StringUtils.trimToEmpty((String)state.get("cfApiToken")) : "";
+    }
+
+    /**
+     * The DCV Worker base URL; falls back to {@link #DEFAULT_DCV_WORKER_URL} when unset or blank.
+     */
+    public static String dcvWorkerUrl(Map<String, Object> state) {
+        if (state != null && state.get("dcvWorkerUrl") instanceof String
+            && StringUtils.isNotBlank((String)state.get("dcvWorkerUrl"))) {
+            return StringUtils.trim((String)state.get("dcvWorkerUrl"));
+        }
+        return DEFAULT_DCV_WORKER_URL;
+    }
+
+    public static String dcvWorkerKey(Map<String, Object> state) {
+        return state != null && state.get("dcvWorkerKey") instanceof String
+            ? StringUtils.trimToEmpty((String)state.get("dcvWorkerKey")) : "";
+    }
+
+    public static String eabKid(Map<String, Object> state) {
+        return state != null && state.get("eabKid") instanceof String
+            ? StringUtils.trimToEmpty((String)state.get("eabKid")) : "";
+    }
+
+    public static String eabHmac(Map<String, Object> state) {
+        return state != null && state.get("eabHmac") instanceof String
+            ? StringUtils.trimToEmpty((String)state.get("eabHmac")) : "";
+    }
+
+    /**
+     * Whether both EAB credentials are present (non-blank).
+     */
+    public static boolean isEabConfigured(Map<String, Object> state) {
+        return StringUtils.isNotBlank(eabKid(state)) && StringUtils.isNotBlank(eabHmac(state));
+    }
+
+    /**
+     * The explicitly configured serving target Secret, or null when unset (the caller falls back to its default).
+     */
+    public static String targetSecret(Map<String, Object> state) {
+        if (state != null && state.get("targetSecret") instanceof String
+            && StringUtils.isNotBlank((String)state.get("targetSecret"))) {
+            return StringUtils.trim((String)state.get("targetSecret"));
+        }
+        return null;
     }
 
     /**

@@ -44,8 +44,9 @@ import lombok.extern.slf4j.Slf4j;
  *
  * <ul>
  * <li>{@link #issueAsync()} runs {@link AcmeClientService#issue} on a background thread, deploys the result into
- * the target TLS Secret via {@link TlsCertificateService}, ensures HTTPS domain listeners when autoListen is on,
- * and records status ok/error plus lastCert in {@link AcmeStateService}. Shared by POST /issue and the scheduler.</li>
+ * the serving target TLS Secret via {@link TlsCertificateService}, also creates/updates a list-visible
+ * {@code acme-<primary-domain>} certificate Secret, ensures HTTPS domain listeners when autoListen is on, and
+ * records status ok/error plus lastCert in {@link AcmeStateService}. Shared by POST /issue and the scheduler.</li>
  * <li>Every 10 minutes: when enabled and the target Secret's certificate is missing or expires within
  * renewDays (30), trigger the same asynchronous issuance path.</li>
  * <li>Cleanup: delete only already-expired ACME-managed console certificates (Secrets whose name carries the
@@ -59,6 +60,7 @@ public class AcmeSyncService {
     private static final long SYNC_INTERVAL_MILLIS = 600000L;
     private static final long MILLIS_PER_DAY = 24L * 60 * 60 * 1000;
     private static final String ACME_NAME_MARKER = "acme";
+    private static final String ACME_NAME_PREFIX = "acme-";
 
     @Value("${higress.acme.sync-enabled:true}")
     private boolean syncEnabled = true;
@@ -150,9 +152,11 @@ public class AcmeSyncService {
     private void doIssue(List<String> domains, String ca, boolean autoListen) {
         try {
             Map<String, Object> result = acmeClientService.issue(domains, ca);
-            deployCertificate(result);
+            String servingSecret = resolveTargetSecret();
+            deployCertificate(result, servingSecret);
+            publishAcmeListCertificate(result, domains);
             if (autoListen) {
-                List<String> listenerErrors = ensureDomainListeners(domains);
+                List<String> listenerErrors = ensureDomainListeners(domains, servingSecret);
                 if (!listenerErrors.isEmpty()) {
                     log.warn("ACME issuance succeeded but some domain listeners failed: {}",
                         String.join(" ", listenerErrors));
@@ -164,7 +168,7 @@ public class AcmeSyncService {
             lastCert.put("issuer", result.get("issuer"));
             acmeStateService.setLastCert(lastCert);
             acmeStateService.setStatus(AcmeStateService.STATUS_OK, null);
-            log.info("ACME issuance completed and deployed to secret {} (notAfter={}).", targetSecret,
+            log.info("ACME issuance completed and deployed to secret {} (notAfter={}).", servingSecret,
                 result.get("notAfter"));
         } catch (Exception e) {
             log.error("ACME issuance failed for domains {}.", domains, e);
@@ -177,27 +181,70 @@ public class AcmeSyncService {
     }
 
     /**
-     * Deploy the issued certificate into the target TLS Secret (update, or add when the Secret is missing).
+     * Resolve the serving target Secret: an explicitly configured state.targetSecret wins, otherwise the
+     * configured default ({@code higress.acme.target-secret}).
      */
-    private void deployCertificate(Map<String, Object> result) {
+    private String resolveTargetSecret() {
+        String configured = AcmeStateService.targetSecret(acmeStateService.readState());
+        return StringUtils.isNotBlank(configured) ? configured : targetSecret;
+    }
+
+    /**
+     * Deploy the issued certificate into the serving target TLS Secret (update, or add when the Secret is missing).
+     */
+    private void deployCertificate(Map<String, Object> result, String secretName) {
+        upsertCertificate(secretName, result);
+    }
+
+    /**
+     * Create/update the list-visible {@code acme-<primary-domain>} certificate Secret so the issued certificate
+     * appears as its own entry in /v1/tls-certificates; renewals update the same entry. Best-effort: a failure
+     * here never aborts an otherwise successful serving deployment.
+     */
+    private void publishAcmeListCertificate(Map<String, Object> result, List<String> domains) {
+        String name = acmeCertificateName(domains);
+        try {
+            upsertCertificate(name, result);
+        } catch (Exception e) {
+            log.warn("ACME: failed to publish the list-visible certificate secret {}.", name, e);
+        }
+    }
+
+    /**
+     * The fixed list-entry name {@code acme-<primary-domain>} with dots replaced by dashes, e.g.
+     * acme-sunglowsec-com. Renewals for the same primary domain reuse the name.
+     */
+    private static String acmeCertificateName(List<String> domains) {
+        String primary = AcmeStateService.primaryDomain(domains.get(0));
+        if (StringUtils.isBlank(primary)) {
+            primary = domains.get(0);
+        }
+        String name = ACME_NAME_PREFIX + StringUtils.lowerCase(primary).replace('.', '-');
+        return name.length() > 253 ? name.substring(0, 253) : name;
+    }
+
+    /**
+     * Write crt/key into the named TLS Secret via add (missing) or update (present).
+     */
+    private void upsertCertificate(String secretName, Map<String, Object> result) {
         String crt = result.get("crt") instanceof String ? (String)result.get("crt") : null;
         String key = result.get("key") instanceof String ? (String)result.get("key") : null;
         if (StringUtils.isBlank(crt) || StringUtils.isBlank(key)) {
             throw new IllegalStateException("ACME issuance returned no certificate/key.");
         }
-        TlsCertificate current = tlsCertificateService.query(targetSecret);
+        TlsCertificate current = tlsCertificateService.query(secretName);
         TlsCertificate update = new TlsCertificate();
-        update.setName(targetSecret);
+        update.setName(secretName);
         update.setCert(crt);
         update.setKey(key);
         if (current == null) {
             tlsCertificateService.add(update);
-            log.info("ACME: created TLS secret {} with the issued certificate (notAfter={}).", targetSecret,
+            log.info("ACME: created TLS secret {} with the issued certificate (notAfter={}).", secretName,
                 result.get("notAfter"));
         } else {
             update.setVersion(current.getVersion());
             tlsCertificateService.update(update);
-            log.info("ACME: updated TLS secret {} with the issued certificate (notAfter={}).", targetSecret,
+            log.info("ACME: updated TLS secret {} with the issued certificate (notAfter={}).", secretName,
                 result.get("notAfter"));
         }
     }
@@ -238,14 +285,15 @@ public class AcmeSyncService {
      * renewDays (30 days).
      */
     private void renewIfNeeded() {
-        TlsCertificate current = tlsCertificateService.query(targetSecret);
+        String servingSecret = resolveTargetSecret();
+        TlsCertificate current = tlsCertificateService.query(servingSecret);
         Date currentNotAfter = current != null && current.getValidityEnd() != null
             ? Date.from(current.getValidityEnd().atZone(ZoneId.systemDefault()).toInstant()) : null;
         boolean missing = current == null || currentNotAfter == null;
         boolean expiringSoon = currentNotAfter != null && currentNotAfter.getTime() - System.currentTimeMillis()
             < AcmeStateService.DEFAULT_RENEW_DAYS * MILLIS_PER_DAY;
         if (!missing && !expiringSoon) {
-            log.debug("ACME sync: secret {} certificate (notAfter={}) is up to date; nothing to do.", targetSecret,
+            log.debug("ACME sync: secret {} certificate (notAfter={}) is up to date; nothing to do.", servingSecret,
                 currentNotAfter);
             return;
         }
@@ -256,16 +304,16 @@ public class AcmeSyncService {
         boolean started = issueAsync();
         if (started) {
             log.info("ACME sync: secret {} certificate is missing or expires within {} days; started automatic "
-                + "issuance.", targetSecret, AcmeStateService.DEFAULT_RENEW_DAYS);
+                + "issuance.", servingSecret, AcmeStateService.DEFAULT_RENEW_DAYS);
         }
     }
 
     /**
-     * Ensure every domain exists as a console Domain with HTTPS enabled and bound to the target Secret.
+     * Ensure every domain exists as a console Domain with HTTPS enabled and bound to the given Secret.
      * Wildcard and apex domains are both handled. Returns per-domain error messages (empty on full success);
      * failures never abort the remaining domains.
      */
-    public List<String> ensureDomainListeners(List<String> domains) {
+    public List<String> ensureDomainListeners(List<String> domains, String secretName) {
         List<String> errors = new ArrayList<>();
         for (String domain : domains) {
             try {
@@ -273,15 +321,15 @@ public class AcmeSyncService {
                 if (existing == null) {
                     Domain created = new Domain();
                     created.setName(domain);
-                    created.setCertIdentifier(targetSecret);
+                    created.setCertIdentifier(secretName);
                     created.setEnableHttps(Domain.EnableHttps.ON);
                     domainService.add(created);
-                    log.info("ACME: created domain {} with HTTPS bound to secret {}.", domain, targetSecret);
+                    log.info("ACME: created domain {} with HTTPS bound to secret {}.", domain, secretName);
                     continue;
                 }
                 boolean changed = false;
-                if (!StringUtils.equals(targetSecret, existing.getCertIdentifier())) {
-                    existing.setCertIdentifier(targetSecret);
+                if (!StringUtils.equals(secretName, existing.getCertIdentifier())) {
+                    existing.setCertIdentifier(secretName);
                     changed = true;
                 }
                 if (StringUtils.isBlank(existing.getEnableHttps())
@@ -291,7 +339,7 @@ public class AcmeSyncService {
                 }
                 if (changed) {
                     domainService.put(existing);
-                    log.info("ACME: updated domain {} to HTTPS with secret {}.", domain, targetSecret);
+                    log.info("ACME: updated domain {} to HTTPS with secret {}.", domain, secretName);
                 }
             } catch (Exception e) {
                 log.warn("ACME: failed to ensure HTTPS listener for domain {}.", domain, e);
@@ -308,6 +356,7 @@ public class AcmeSyncService {
      */
     private void cleanupExpiredCertificates() {
         Date now = new Date();
+        String servingSecret = resolveTargetSecret();
         try {
             PaginatedResult<TlsCertificate> certificates = tlsCertificateService.list(new CommonPageQuery());
             List<TlsCertificate> data = certificates != null ? certificates.getData() : null;
@@ -317,7 +366,7 @@ public class AcmeSyncService {
             for (TlsCertificate certificate : data) {
                 String name = certificate.getName();
                 boolean acmeManaged = StringUtils.containsIgnoreCase(name, ACME_NAME_MARKER)
-                    || StringUtils.equals(name, targetSecret);
+                    || StringUtils.equals(name, servingSecret);
                 if (!acmeManaged || certificate.getValidityEnd() == null) {
                     continue;
                 }
