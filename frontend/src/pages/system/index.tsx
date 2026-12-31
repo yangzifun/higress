@@ -1,6 +1,6 @@
 import CodeEditor, { CodeEditorRef } from '@/components/CodeEditor';
 import { Mode } from '@/interfaces/config';
-import { AcmeCa, AcmeCaOption, AcmeDnsProvider, AcmeState, getAcmeState, setupAcme } from '@/services/acme';
+import { AcmeCa, AcmeCaOption, AcmeState, getAcmeState, setupAcme } from '@/services/acme';
 import { getHigressConfig, updateHigressConfig } from '@/services/system';
 import store from '@/store';
 import { stripTrailingSpaces } from '@/utils';
@@ -13,20 +13,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 // ---- 证书签发（ACME）配置子页 ----
-// CA 机构 / DNS 验证方式 / Cloudflare 密钥 / EAB 统一在此维护；保存时仅提交配置字段（不传 domains），
+// DNS 验证固定 Worker 代签（DCV）；CA 机构 / DCV Worker 配置 / EAB 统一在此维护；保存时仅提交配置字段（不传 domains），
 // 证书域名在「证书管理 → 创建证书 → 签发」向导中填写，后端保留已保存域名。
 
 // CA 机构回落选项：后端 GET 未返回 caOptions 时使用（兼容旧后端）；有返回时以 state.caOptions 为准。
 const ACME_CA_OPTIONS: AcmeCaOption[] = [
   { value: 'letsencrypt', label: "生产（Let's Encrypt）" },
   { value: 'letsencrypt_staging', label: '测试（Staging）' },
-];
-
-// DNS 验证方式选项：self 自建 DNS 服务 / cloudflare Cloudflare 代签发 / worker Worker 代签（DCV）。
-const ACME_DNS_PROVIDER_OPTIONS = [
-  { value: 'self', label: '自建 DNS 服务' },
-  { value: 'cloudflare', label: 'Cloudflare 代签发' },
-  { value: 'worker', label: 'Worker 代签（DCV）' },
 ];
 
 const ACME_LABEL_STYLE: React.CSSProperties = { fontSize: 13, color: '#1f2733', marginBottom: 6 };
@@ -36,11 +29,8 @@ const ACME_ROW_STYLE: React.CSSProperties = { marginTop: 12, display: 'flex', al
 const AcmeSettingsPanel: React.FC = () => {
   const [acmeState, setAcmeState] = useState<AcmeState | null>(null);
   const [acmeError, setAcmeError] = useState('');
-  const [dnsProvider, setDnsProvider] = useState<AcmeDnsProvider>('self'); // DNS 验证方式，默认自建 DNS 服务
-  const [ca, setCa] = useState<AcmeCa>('letsencrypt'); // CA 机构
-  const [cfZone, setCfZone] = useState(''); // CF 托管域名 zone（cloudflare 模式）
-  const [cfApiToken, setCfApiToken] = useState(''); // CF API Token（后端不回显，保存成功后清空）
-  const [dcvWorkerUrl, setDcvWorkerUrl] = useState(''); // DCV Worker URL（worker 模式，回填 state.dcvWorkerUrl）
+  const [ca, setCa] = useState<AcmeCa>('letsencrypt'); // CA 机构（默认值，也可在签发向导中选定）
+  const [dcvWorkerUrl, setDcvWorkerUrl] = useState(''); // DCV Worker URL（回填 state.dcvWorkerUrl）
   const [dcvWorkerKey, setDcvWorkerKey] = useState(''); // DCV 共享密钥（后端不回显，保存成功后清空）
   const [eabKid, setEabKid] = useState(''); // EAB Key ID（requiresEab=true 的机构需要；后端不回显）
   const [eabHmac, setEabHmac] = useState(''); // EAB HMAC Key（同上）
@@ -51,9 +41,7 @@ const AcmeSettingsPanel: React.FC = () => {
     setAcmeState(res || null);
     setAcmeError('');
     if (res) {
-      setDnsProvider(res.dnsProvider || 'self');
       setCa(res.ca || 'letsencrypt');
-      setCfZone(res.cfZone || res.cfProxyDomain || '');
       setDcvWorkerUrl(res.dcvWorkerUrl || '');
     }
   };
@@ -82,29 +70,18 @@ const AcmeSettingsPanel: React.FC = () => {
   const requiresEab = selectedCaOption
     ? !!selectedCaOption.requiresEab
     : !!(acmeState?.caRequiresEab && acmeState?.ca === ca);
-  const cloudflare = dnsProvider === 'cloudflare';
-  const worker = dnsProvider === 'worker';
-
-  // 已保存状态展示（Tag）：DNS 验证方式 / CA 机构 / 域名配置状态 / 当前挑战子域。
-  const savedCloudflare = acmeState?.dnsProvider === 'cloudflare';
-  const savedWorker = acmeState?.dnsProvider === 'worker';
+  // 已保存状态展示（Tag）：DNS 验证固定 Worker 代签（DCV）/ CA 机构 / 域名配置状态。
   const savedCaOption = (acmeState?.caOptions || []).find((opt) => opt.value === acmeState?.ca)
     || ACME_CA_OPTIONS.find((opt) => opt.value === acmeState?.ca);
   const savedCaLabel = acmeState?.ca ? (savedCaOption ? savedCaOption.label : acmeState.ca) : '-';
 
   const handleSave = async () => {
-    const zone = cfZone.trim();
-    const token = cfApiToken.trim();
     const workerUrl = dcvWorkerUrl.trim();
     const workerKey = dcvWorkerKey.trim();
     const kid = eabKid.trim();
     const hmac = eabHmac.trim();
-    if (cloudflare && !zone) {
-      message.error('请输入 CF 托管域名 zone（如 sunglowsec.cn）');
-      return;
-    }
-    if (cloudflare && !token && !acmeState?.cfTokenConfigured) {
-      message.error('请输入 CF API Token（需 Zone.DNS 编辑权限）');
+    if (!workerKey && acmeState?.dcvWorkerConfigured === false) {
+      message.error('请输入 DCV 共享密钥（Worker 代签必填）');
       return;
     }
     if (requiresEab && !acmeState?.eabConfigured && (!kid || !hmac)) {
@@ -113,22 +90,12 @@ const AcmeSettingsPanel: React.FC = () => {
     }
     setSaving(true);
     try {
-      // 仅提交签发配置字段，不传 domains：后端保留已保存域名
+      // 仅提交签发配置字段，不传 domains：后端保留已保存域名；DNS 验证固定 worker（DCV）
       const res = await setupAcme({
         ca,
-        dnsProvider,
-        ...(cloudflare
-          ? {
-            cfZone: zone,
-            ...(token ? { cfApiToken: token } : {}), // 已配置 Token 时留空保持不变
-          }
-          : {}),
-        ...(worker
-          ? {
-            ...(workerUrl ? { dcvWorkerUrl: workerUrl } : {}), // 留空使用后端默认 https://dcv.yangzifun.org
-            ...(workerKey ? { dcvWorkerKey: workerKey } : {}), // 已配置时留空保持不变（留空字段省略不提交）
-          }
-          : {}),
+        dnsProvider: 'worker',
+        ...(workerUrl ? { dcvWorkerUrl: workerUrl } : {}), // 留空使用后端默认 https://dcv.yangzifun.org
+        ...(workerKey ? { dcvWorkerKey: workerKey } : {}), // 已配置时留空保持不变（留空字段省略不提交）
         ...(requiresEab
           ? {
             ...(kid ? { eabKid: kid } : {}), // 已配置时留空保持不变（留空字段省略不提交）
@@ -137,7 +104,6 @@ const AcmeSettingsPanel: React.FC = () => {
           : {}),
       });
       applyAcmeState(res);
-      setCfApiToken(''); // Token 不回显：保存成功后清空输入
       setDcvWorkerKey(''); // DCV 共享密钥不回显：保存成功后清空输入
       setEabKid(''); // EAB 凭据不回显：保存成功后清空输入
       setEabHmac('');
@@ -174,94 +140,44 @@ const AcmeSettingsPanel: React.FC = () => {
           />
         )}
         <Space wrap size={[8, 4]}>
-          <Tag color={savedWorker ? 'purple' : savedCloudflare ? 'blue' : undefined}>
-            {savedWorker
-              ? 'DNS 验证：Worker 代签（DCV）'
-              : savedCloudflare ? 'DNS 验证：Cloudflare 代签发' : 'DNS 验证：自建 DNS 服务'}
-          </Tag>
+          <Tag color="purple">DNS 验证：Worker 代签（DCV）</Tag>
           <Tag>CA 机构：{savedCaLabel}</Tag>
           {acmeState?.configured ? <Tag color="green">域名：已配置</Tag> : <Tag color="orange">域名：未配置</Tag>}
-          {acmeState?.cfProxyDomain && <Tag color="cyan">当前挑战子域：{acmeState.cfProxyDomain}</Tag>}
         </Space>
         <div style={ACME_HINT_STYLE}>
-          此处配置 CA 机构与 DNS 验证方式（含 Cloudflare / DCV 密钥）；证书域名请在「证书管理 → 创建证书 → 签发」向导中填写。
+          此处配置 CA 机构与 DCV Worker（DNS 验证固定 Worker 代签）；证书域名请在「证书管理 → 创建证书 → 签发」向导中填写。
         </div>
 
         <div style={ACME_ROW_STYLE}>
           <span style={{ fontSize: 13, color: '#1f2733' }}>DNS 验证方式</span>
-          <Select
-            size="small"
-            style={{ width: 220 }}
-            value={dnsProvider}
-            onChange={(value) => setDnsProvider(value as AcmeDnsProvider)}
-            disabled={disabled}
-            options={ACME_DNS_PROVIDER_OPTIONS}
-          />
+          <Tag color="purple">Worker 代签（DCV）</Tag>
         </div>
         <div style={ACME_HINT_STYLE}>
-          {worker
-            ? 'Worker 代签（DCV）：仅需一条 CNAME 记录（_acme-challenge 指向随机子域），TXT 由 DCV Worker 自动应答'
-            : cloudflare
-              ? 'Cloudflare 代签发：仅需一条 CNAME 记录，TXT 由系统自动写入 CF'
-              : '自建 DNS 服务：需 NS 委托 + glue A + CNAME 三条记录，由网关自动应答 DNS-01 校验'}
+          仅支持 Worker 代签（DCV）：只需一条 CNAME 记录（_acme-challenge 指向 Worker 托管子域），TXT 由 DCV Worker 自动应答
         </div>
-        {cloudflare && (
-          <>
-            <div style={{ marginTop: 12 }}>
-              <div style={ACME_LABEL_STYLE}>CF 托管域名（zone）</div>
-              <Input
-                value={cfZone}
-                onChange={(e) => setCfZone(e.target.value)}
-                disabled={disabled}
-                placeholder="sunglowsec.cn"
-                style={{ maxWidth: 420 }}
-              />
-              <div style={ACME_HINT_STYLE}>
-                托管在 Cloudflare 的 zone；系统自动生成随机挑战子域名，隔离共用该 zone 的多系统，TXT 自动写入 CF
-                {acmeState?.cfProxyDomain ? `；当前挑战子域：${acmeState.cfProxyDomain}` : ''}
-              </div>
-            </div>
-            <div style={{ marginTop: 12 }}>
-              <div style={ACME_LABEL_STYLE}>CF API Token</div>
-              <Input.Password
-                value={cfApiToken}
-                onChange={(e) => setCfApiToken(e.target.value)}
-                disabled={disabled}
-                placeholder="需具备 Zone.DNS 编辑权限的 API Token"
-                autoComplete="new-password"
-                style={{ maxWidth: 420 }}
-              />
-              {acmeState?.cfTokenConfigured && <div style={ACME_HINT_STYLE}>已配置，留空保持不变</div>}
-            </div>
-          </>
-        )}
-        {worker && (
-          <>
-            <div style={{ marginTop: 12 }}>
-              <div style={ACME_LABEL_STYLE}>Worker URL</div>
-              <Input
-                value={dcvWorkerUrl}
-                onChange={(e) => setDcvWorkerUrl(e.target.value)}
-                disabled={disabled}
-                placeholder="https://dcv.yangzifun.org"
-                style={{ maxWidth: 420 }}
-              />
-              <div style={ACME_HINT_STYLE}>DCV Worker 服务地址；留空使用默认 https://dcv.yangzifun.org</div>
-            </div>
-            <div style={{ marginTop: 12 }}>
-              <div style={ACME_LABEL_STYLE}>DCV 共享密钥</div>
-              <Input.Password
-                value={dcvWorkerKey}
-                onChange={(e) => setDcvWorkerKey(e.target.value)}
-                disabled={disabled}
-                placeholder="与 DCV Worker 约定的共享密钥"
-                autoComplete="new-password"
-                style={{ maxWidth: 420 }}
-              />
-              {acmeState?.dcvWorkerConfigured && <div style={ACME_HINT_STYLE}>已配置，留空保持不变</div>}
-            </div>
-          </>
-        )}
+        <div style={{ marginTop: 12 }}>
+          <div style={ACME_LABEL_STYLE}>Worker URL</div>
+          <Input
+            value={dcvWorkerUrl}
+            onChange={(e) => setDcvWorkerUrl(e.target.value)}
+            disabled={disabled}
+            placeholder="https://dcv.yangzifun.org"
+            style={{ maxWidth: 420 }}
+          />
+          <div style={ACME_HINT_STYLE}>DCV Worker 服务地址；留空使用默认 https://dcv.yangzifun.org</div>
+        </div>
+        <div style={{ marginTop: 12 }}>
+          <div style={ACME_LABEL_STYLE}>DCV 共享密钥</div>
+          <Input.Password
+            value={dcvWorkerKey}
+            onChange={(e) => setDcvWorkerKey(e.target.value)}
+            disabled={disabled}
+            placeholder="与 DCV Worker 约定的共享密钥"
+            autoComplete="new-password"
+            style={{ maxWidth: 420 }}
+          />
+          {acmeState?.dcvWorkerConfigured && <div style={ACME_HINT_STYLE}>已配置，留空保持不变</div>}
+        </div>
 
         <div style={ACME_ROW_STYLE}>
           <span style={{ fontSize: 13, color: '#1f2733' }}>CA 机构</span>

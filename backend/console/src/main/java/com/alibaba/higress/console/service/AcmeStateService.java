@@ -47,8 +47,10 @@ import lombok.extern.slf4j.Slf4j;
 /**
  * Persists the native ACME engine state (domains, CA, delegation zone, public IP, DNS provider mode with the
  * Cloudflare proxy settings or the DCV Worker delegation settings, autoListen, enabled, account Secret reference,
- * EAB credentials, current DNS-01 TXT values, issuance status and last certificate) as JSON under the
- * {@code acme.native} key of the console ConfigMap via {@link ConfigService}.
+ * EAB credentials, current DNS-01 TXT values, issuance status, last certificate and the issuance job history)
+ * as JSON under the {@code acme.native} key of the console ConfigMap via {@link ConfigService}. Only the DCV
+ * Worker delegation mode (dnsProvider=worker) is exposed by the APIs; the self/cloudflare settings are kept
+ * for compatibility.
  *
  * <p>
  * The built-in DNS server ({@link AcmeDnsServer}) reads the delegation zone, public IP and TXT values from
@@ -73,6 +75,7 @@ public class AcmeStateService {
     public static final String STATUS_OK = "ok";
     public static final String STATUS_ERROR = "error";
 
+    private static final int MAX_JOBS = 50;
     private static final String[] PUBLIC_RESOLVERS = {"223.5.5.5", "8.8.8.8"};
     private static final int DNS_TIMEOUT_MILLIS = 5000;
     private static final int HTTP_TIMEOUT_MILLIS = 5000;
@@ -171,7 +174,7 @@ public class AcmeStateService {
                 state.put("status", STATUS_IDLE);
             }
             if (!(state.get("dnsProvider") instanceof String)) {
-                state.put("dnsProvider", DNS_PROVIDER_SELF);
+                state.put("dnsProvider", DNS_PROVIDER_WORKER);
             }
         });
     }
@@ -304,6 +307,19 @@ public class AcmeStateService {
         return hex + "." + StringUtils.lowerCase(zone.trim());
     }
 
+    /**
+     * Generate a random issuance job id: 8 lowercase hex chars.
+     */
+    private static String randomJobId() {
+        byte[] bytes = new byte[4];
+        RANDOM.nextBytes(bytes);
+        StringBuilder hex = new StringBuilder();
+        for (byte b : bytes) {
+            hex.append(String.format("%02x", b));
+        }
+        return hex.toString();
+    }
+
     public static String cfZone(Map<String, Object> state) {
         return state != null && state.get("cfZone") instanceof String
             ? StringUtils.lowerCase(StringUtils.trimToEmpty((String)state.get("cfZone"))) : "";
@@ -331,6 +347,74 @@ public class AcmeStateService {
 
     public synchronized void setLastCert(Map<String, Object> lastCert) {
         mutate(state -> state.put("lastCert", lastCert));
+    }
+
+    /**
+     * Record a new issuance job at the head of the persisted job list ({@code state.jobs}, newest first, at
+     * most 50 entries). The job carries id (8 random hex chars), domains, ca, status (idle/issuing/ok/error),
+     * createdAt/updatedAt (epoch millis), error and certName. Returns the generated job id.
+     */
+    public synchronized String addJob(List<String> domains, String ca, String status) {
+        String id = randomJobId();
+        long now = System.currentTimeMillis();
+        Map<String, Object> job = new LinkedHashMap<>();
+        job.put("id", id);
+        job.put("domains", domains != null ? new ArrayList<>(domains) : Collections.<String>emptyList());
+        job.put("ca", ca);
+        job.put("status", StringUtils.isNotBlank(status) ? status : STATUS_ISSUING);
+        job.put("createdAt", now);
+        job.put("updatedAt", now);
+        job.put("error", null);
+        job.put("certName", null);
+        mutate(state -> {
+            List<Map<String, Object>> jobs = jobs(state);
+            jobs.add(0, job);
+            while (jobs.size() > MAX_JOBS) {
+                jobs.remove(jobs.size() - 1);
+            }
+            state.put("jobs", jobs);
+        });
+        return id;
+    }
+
+    /**
+     * Update the job with the given id: a non-blank status replaces the status, non-null error/certName replace
+     * the stored values (null keeps them), and updatedAt is refreshed. Unknown ids are ignored.
+     */
+    public synchronized void updateJob(String id, String status, String error, String certName) {
+        if (StringUtils.isBlank(id)) {
+            return;
+        }
+        mutate(state -> {
+            List<Map<String, Object>> jobs = jobs(state);
+            boolean found = false;
+            for (Map<String, Object> job : jobs) {
+                if (id.equals(job.get("id"))) {
+                    if (StringUtils.isNotBlank(status)) {
+                        job.put("status", status);
+                    }
+                    if (error != null) {
+                        job.put("error", error);
+                    }
+                    if (certName != null) {
+                        job.put("certName", certName);
+                    }
+                    job.put("updatedAt", System.currentTimeMillis());
+                    found = true;
+                    break;
+                }
+            }
+            if (found) {
+                state.put("jobs", jobs);
+            }
+        });
+    }
+
+    /**
+     * The persisted issuance jobs, newest first (at most 50 entries).
+     */
+    public List<Map<String, Object>> getJobs() {
+        return jobs(readState());
     }
 
     public synchronized void setVerification(boolean cnameVerified, boolean nsVerified) {
@@ -645,20 +729,12 @@ public class AcmeStateService {
     }
 
     /**
-     * dnsProvider defaults to self; cloudflare enables Cloudflare proxy issuance and worker enables DCV Worker
-     * delegated issuance.
+     * Only the DCV Worker delegation mode (worker) is supported, so this accessor always returns worker and
+     * the legacy self/cloudflare code paths stay unreachable. The stored value and the mode constants are kept
+     * for compatibility.
      */
     public static String dnsProvider(Map<String, Object> state) {
-        if (state != null && state.get("dnsProvider") instanceof String) {
-            String provider = StringUtils.trim((String)state.get("dnsProvider"));
-            if (DNS_PROVIDER_CLOUDFLARE.equalsIgnoreCase(provider)) {
-                return DNS_PROVIDER_CLOUDFLARE;
-            }
-            if (DNS_PROVIDER_WORKER.equalsIgnoreCase(provider)) {
-                return DNS_PROVIDER_WORKER;
-            }
-        }
-        return DNS_PROVIDER_SELF;
+        return DNS_PROVIDER_WORKER;
     }
 
     public static boolean isCloudflare(Map<String, Object> state) {
@@ -756,6 +832,26 @@ public class AcmeStateService {
     public static Map<String, Object> lastCert(Map<String, Object> state) {
         return state != null && state.get("lastCert") instanceof Map ? (Map<String, Object>)state.get("lastCert")
             : null;
+    }
+
+    /**
+     * The persisted issuance jobs ({@code state.jobs}), newest first. Entries without a string id are skipped
+     * and at most 50 entries are returned. Each entry is returned as a mutable copy.
+     */
+    @SuppressWarnings("unchecked")
+    public static List<Map<String, Object>> jobs(Map<String, Object> state) {
+        List<Map<String, Object>> jobs = new ArrayList<>();
+        if (state != null && state.get("jobs") instanceof List) {
+            for (Object item : (List<?>)state.get("jobs")) {
+                if (jobs.size() >= MAX_JOBS) {
+                    break;
+                }
+                if (item instanceof Map && ((Map<?, ?>)item).get("id") instanceof String) {
+                    jobs.add(new LinkedHashMap<>((Map<String, Object>)item));
+                }
+            }
+        }
+        return jobs;
     }
 
     public static boolean boolValue(Map<String, Object> state, String key) {

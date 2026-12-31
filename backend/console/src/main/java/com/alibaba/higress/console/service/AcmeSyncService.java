@@ -46,7 +46,8 @@ import lombok.extern.slf4j.Slf4j;
  * <li>{@link #issueAsync()} runs {@link AcmeClientService#issue} on a background thread, deploys the result into
  * the serving target TLS Secret via {@link TlsCertificateService}, also creates/updates a list-visible
  * {@code acme-<primary-domain>} certificate Secret, ensures HTTPS domain listeners when autoListen is on, and
- * records status ok/error plus lastCert in {@link AcmeStateService}. Shared by POST /issue and the scheduler.</li>
+ * records status ok/error plus lastCert in {@link AcmeStateService}. Every run is also tracked as an issuance
+ * job (state.jobs, listed by GET /v1/tls-certificates/acme/jobs). Shared by POST /issue and the scheduler.</li>
  * <li>Every 10 minutes: when enabled and the target Secret's certificate is missing or expires within
  * renewDays (30), trigger the same asynchronous issuance path.</li>
  * <li>Cleanup: delete only already-expired ACME-managed console certificates (Secrets whose name carries the
@@ -115,7 +116,8 @@ public class AcmeSyncService {
 
     /**
      * Start an asynchronous issuance using the persisted configuration. Returns false when ACME is not set up
-     * or another issuance is already running; the caller surfaces that through the status message.
+     * or another issuance is already running; the caller surfaces that through the status message. Each
+     * started run is recorded as an issuance job (status issuing) in {@link AcmeStateService}.
      */
     public boolean issueAsync() {
         Map<String, Object> saved = acmeStateService.readState();
@@ -129,15 +131,19 @@ public class AcmeSyncService {
         }
         String ca = AcmeStateService.ca(saved);
         boolean autoListen = AcmeStateService.isAutoListen(saved);
+        String jobId = null;
         try {
+            jobId = acmeStateService.addJob(domains, ca, AcmeStateService.STATUS_ISSUING);
             acmeStateService.setStatus(AcmeStateService.STATUS_ISSUING, null);
         } catch (Exception e) {
             issuing.set(false);
+            updateJobQuietly(jobId, AcmeStateService.STATUS_ERROR, e.getMessage(), null);
             throw e;
         }
+        final String trackedJobId = jobId;
         issueExecutor.submit(() -> {
             try {
-                doIssue(domains, ca, autoListen);
+                doIssue(domains, ca, autoListen, trackedJobId);
             } finally {
                 issuing.set(false);
             }
@@ -149,12 +155,12 @@ public class AcmeSyncService {
         return issuing.get();
     }
 
-    private void doIssue(List<String> domains, String ca, boolean autoListen) {
+    private void doIssue(List<String> domains, String ca, boolean autoListen, String jobId) {
         try {
             Map<String, Object> result = acmeClientService.issue(domains, ca);
             String servingSecret = resolveTargetSecret();
             deployCertificate(result, servingSecret);
-            publishAcmeListCertificate(result, domains);
+            String certName = publishAcmeListCertificate(result, domains);
             if (autoListen) {
                 List<String> listenerErrors = ensureDomainListeners(domains, servingSecret);
                 if (!listenerErrors.isEmpty()) {
@@ -168,6 +174,7 @@ public class AcmeSyncService {
             lastCert.put("issuer", result.get("issuer"));
             acmeStateService.setLastCert(lastCert);
             acmeStateService.setStatus(AcmeStateService.STATUS_OK, null);
+            updateJobQuietly(jobId, AcmeStateService.STATUS_OK, null, certName);
             log.info("ACME issuance completed and deployed to secret {} (notAfter={}).", servingSecret,
                 result.get("notAfter"));
         } catch (Exception e) {
@@ -177,6 +184,21 @@ public class AcmeSyncService {
             } catch (Exception stateError) {
                 log.warn("Failed to persist the ACME error status: {}", stateError.getMessage());
             }
+            updateJobQuietly(jobId, AcmeStateService.STATUS_ERROR, e.getMessage(), null);
+        }
+    }
+
+    /**
+     * Best-effort issuance job update: a failure to persist the job never masks the issuance result.
+     */
+    private void updateJobQuietly(String jobId, String status, String error, String certName) {
+        if (StringUtils.isBlank(jobId)) {
+            return;
+        }
+        try {
+            acmeStateService.updateJob(jobId, status, error, certName);
+        } catch (Exception e) {
+            log.warn("Failed to update ACME issuance job {}: {}", jobId, e.getMessage());
         }
     }
 
@@ -199,15 +221,17 @@ public class AcmeSyncService {
     /**
      * Create/update the list-visible {@code acme-<primary-domain>} certificate Secret so the issued certificate
      * appears as its own entry in /v1/tls-certificates; renewals update the same entry. Best-effort: a failure
-     * here never aborts an otherwise successful serving deployment.
+     * here never aborts an otherwise successful serving deployment. Returns the list-entry name (also recorded
+     * as the job certName) even when publishing fails.
      */
-    private void publishAcmeListCertificate(Map<String, Object> result, List<String> domains) {
+    private String publishAcmeListCertificate(Map<String, Object> result, List<String> domains) {
         String name = acmeCertificateName(domains);
         try {
             upsertCertificate(name, result);
         } catch (Exception e) {
             log.warn("ACME: failed to publish the list-visible certificate secret {}.", name, e);
         }
+        return name;
     }
 
     /**

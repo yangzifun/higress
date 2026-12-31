@@ -55,8 +55,10 @@ import lombok.extern.slf4j.Slf4j;
  * the configuration and registers the ACME account, verify checks the user's DNS records through public
  * resolvers, issue runs asynchronously and deploys into the target TLS Secret with optional automatic HTTPS
  * domain listeners (see {@link AcmeSyncService}). DNS-01 challenges are served by the built-in DNS server
- * (dnsProvider=self), a Cloudflare-hosted proxy zone (dnsProvider=cloudflare) or a DCV Worker delegation name
- * (dnsProvider=worker), all via CNAME delegation. Setup is a partial update: omitted fields keep their values.
+ * Only DCV Worker delegated issuance (dnsProvider=worker) is supported: DNS-01 challenges are CNAME-delegated
+ * to per-domain Worker names. The legacy self/cloudflare code paths are retained but unreachable. Every
+ * issuance (manual or automatic renewal) is tracked as a job listed by GET /jobs. Setup is a partial update:
+ * omitted fields keep their values.
  *
  * <p>
  * Backend failures never surface as HTTP 500: responses carry {@code writable=false} plus a human-readable
@@ -117,8 +119,8 @@ public class AcmeController {
     @GetMapping
     @Operation(summary = "Get ACME status: configured/enabled/autoListen/domains/ca/caOptions/caRequiresEab/"
         + "eabConfigured/delegationZone/publicIp/dnsProvider/cfProxyDomain/cfTokenConfigured/dnsRecords/"
-        + "dcvWorkerUrl/dcvWorkerConfigured/cnameVerified/nsVerified/status/lastError/lastCert/targetSecret, "
-        + "plus writable/message")
+        + "dcvWorkerUrl/dcvWorkerConfigured/cnameVerified/nsVerified/status/lastError/lastCert/lastJob/"
+        + "targetSecret, plus writable/message")
     public ResponseEntity<Response<Map<String, Object>>> status() {
         return ResponseEntity.ok(Response.success(buildState()));
     }
@@ -126,9 +128,8 @@ public class AcmeController {
     @PostMapping("/setup")
     @Operation(summary = "Set up native ACME issuance as a partial update: omitted/null fields (domains/CA/"
         + "delegationZone/publicIp/dnsProvider/cfProxyDomain/cfApiToken/dcvWorkerUrl/dcvWorkerKey/eabKid/eabHmac) "
-        + "keep their current values; detect the public IP only when still unknown in self mode, register DCV "
-        + "Worker subdomains in worker mode, and ensure the ACME account Secret for the chosen CA. Returns the "
-        + "GET structure")
+        + "keep their current values; dnsProvider only accepts worker (the default), registers DCV Worker "
+        + "subdomains and ensures the ACME account Secret for the chosen CA. Returns the GET structure")
     public ResponseEntity<Response<Map<String, Object>>> setup(@RequestBody Map<String, Object> body) {
         if (body == null) {
             throw new ValidationException("Request body is required.");
@@ -240,7 +241,8 @@ public class AcmeController {
 
     @PostMapping("/issue")
     @Operation(summary = "Issue/renew the certificate asynchronously via the native ACME engine; on success deploy "
-        + "it into the target TLS Secret and ensure HTTPS domain listeners when autoListen is on. Returns immediately")
+        + "it into the target TLS Secret and ensure HTTPS domain listeners when autoListen is on. The task is "
+        + "tracked as a job (GET /jobs). Returns immediately")
     public ResponseEntity<Response<Map<String, Object>>> issue() {
         Map<String, Object> state = buildState();
         if (!Boolean.TRUE.equals(state.get("configured"))) {
@@ -262,6 +264,13 @@ public class AcmeController {
             appendMessage(state, "Failed to start issuance: " + e.getMessage());
             return ResponseEntity.ok(Response.success(state));
         }
+    }
+
+    @GetMapping("/jobs")
+    @Operation(summary = "List the ACME issuance jobs, newest first (at most 50): id/domains/ca/status"
+        + "(idle/issuing/ok/error)/createdAt/updatedAt/error/certName; timestamps are epoch millis")
+    public ResponseEntity<Response<List<Map<String, Object>>>> jobs() {
+        return ResponseEntity.ok(Response.success(acmeStateService.getJobs()));
     }
 
     @PutMapping("/auto")
@@ -366,6 +375,8 @@ public class AcmeController {
             state.put("status", status);
             state.put("lastError", AcmeStateService.lastError(saved));
             state.put("lastCert", AcmeStateService.lastCert(saved));
+            List<Map<String, Object>> jobs = AcmeStateService.jobs(saved);
+            state.put("lastJob", jobs.isEmpty() ? null : jobs.get(0));
             state.put("targetSecret", targetSecret);
             boolean writable = acmeStateService.isConfigAccessible();
             state.put("writable", writable);
@@ -395,7 +406,7 @@ public class AcmeController {
             state.put("eabConfigured", false);
             state.put("delegationZone", AcmeStateService.DEFAULT_DELEGATION_ZONE);
             state.put("publicIp", "");
-            state.put("dnsProvider", AcmeStateService.DNS_PROVIDER_SELF);
+            state.put("dnsProvider", AcmeStateService.DNS_PROVIDER_WORKER);
             state.put("cfProxyDomain", "");
             state.put("cfTokenConfigured", false);
             state.put("dcvWorkerUrl", AcmeStateService.DEFAULT_DCV_WORKER_URL);
@@ -406,6 +417,7 @@ public class AcmeController {
             state.put("status", AcmeStateService.STATUS_IDLE);
             state.put("lastError", null);
             state.put("lastCert", null);
+            state.put("lastJob", null);
             state.put("targetSecret", targetSecret);
             state.put("writable", false);
             appendMessage(state, "Failed to read ACME state: " + e.getMessage());
@@ -510,23 +522,24 @@ public class AcmeController {
     }
 
     /**
-     * Optional DNS provider mode; null (absent or blank) keeps the currently stored value.
+     * DNS provider mode; only the DCV Worker delegation mode (worker) is supported. Absent/blank values
+     * default to worker; any other explicit value is rejected. The self/cloudflare branches are retained in
+     * the services for compatibility but unreachable through the API.
      */
     private static String parseDnsProvider(Object value) {
         if (value == null) {
-            return null;
+            return AcmeStateService.DNS_PROVIDER_WORKER;
         }
         if (!(value instanceof String)) {
             throw new ValidationException("dnsProvider must be a string.");
         }
         String provider = StringUtils.trimToNull(((String)value).toLowerCase());
         if (provider == null) {
-            return null;
+            return AcmeStateService.DNS_PROVIDER_WORKER;
         }
-        if (!AcmeStateService.DNS_PROVIDER_SELF.equals(provider)
-            && !AcmeStateService.DNS_PROVIDER_CLOUDFLARE.equals(provider)
-            && !AcmeStateService.DNS_PROVIDER_WORKER.equals(provider)) {
-            throw new ValidationException("dnsProvider must be one of [self, cloudflare, worker].");
+        if (!AcmeStateService.DNS_PROVIDER_WORKER.equals(provider)) {
+            throw new ValidationException("dnsProvider must be worker; only DCV worker-delegated issuance is "
+                + "supported.");
         }
         return provider;
     }

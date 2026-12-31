@@ -2,11 +2,11 @@
 // @ts-nocheck
 import { TlsCertificate, TlsCertificateResponse } from '@/interfaces/tls-certificate';
 import { addTlsCertificate, deleteTlsCertificate, getTlsCertificates, updateTlsCertificate } from '@/services';
-import { AcmeCaOption, AcmeState, getAcmeState, issueAcme, setAcmeAuto, setupAcme, verifyAcmeDns } from '@/services/acme';
+import { AcmeCaOption, AcmeJob, AcmeState, getAcmeJobs, getAcmeState, issueAcme, setAcmeAuto, setupAcme, verifyAcmeDns } from '@/services/acme';
 import { DownOutlined, ExclamationCircleOutlined, RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Alert, Button, Card, ConfigProvider, Drawer, Dropdown, Form, Input, Modal, Space, Spin, Steps, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
+import { Alert, Button, Card, ConfigProvider, Drawer, Dropdown, Form, Input, Modal, Select, Space, Spin, Steps, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
 import dayjs from 'dayjs';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation, Trans } from 'react-i18next';
@@ -16,7 +16,7 @@ const CARD_SHADOW = '0 1px 2px rgba(0,0,0,.04), 0 4px 12px rgba(0,0,0,.06)';
 
 const DATE_TIME_FORMAT = 'YYYY-MM-DD HH:mm';
 
-const formatDateTime = (value?: string) => {
+const formatDateTime = (value?: string | number) => {
   if (!value) {
     return '-';
   }
@@ -49,17 +49,31 @@ const DEFAULT_ACME_DOMAIN = '*.sunglowsec.com';
 const ACME_POLL_INTERVAL_MS = 3000;
 const ACME_POLL_TIMEOUT_MS = 180000;
 
+// 签发任务列表轮询：每 60s 查询一次 GET /jobs；签发后 / 手动刷新时立即刷新。
+const ACME_JOBS_POLL_INTERVAL_MS = 60000;
+
+// 签发任务状态 Tag：issuing 蓝 / ok 绿 / error 红。
+const ACME_JOB_STATUS_TAGS: Record<string, { color: string; label: string }> = {
+  idle: { color: 'default', label: '未签发' },
+  issuing: { color: 'blue', label: '签发中' },
+  ok: { color: 'green', label: '成功' },
+  error: { color: 'red', label: '失败' },
+};
+
+// DNS 验证固定 Worker 代签（DCV），只读展示（self / cloudflare 已移除）。
+const ACME_DNS_TAG_LABEL = 'DNS 验证：Worker 代签（DCV）';
+
 // DNS 记录类型 Tag 颜色：NS 委托 / glue A / CNAME。
 const ACME_DNS_TYPE_COLORS: Record<string, string> = { NS: 'purple', A: 'geekblue', CNAME: 'cyan' };
 
-// CA 机构回落 label：后端 GET 未返回 caOptions 时用于只读展示（兼容旧后端）；有返回时以 state.caOptions 为准。
+// CA 机构回落选项：后端 GET 未返回 caOptions 时使用（兼容旧后端）；有返回时以 state.caOptions 为准。
 const ACME_CA_OPTIONS: AcmeCaOption[] = [
   { value: 'letsencrypt', label: "生产（Let's Encrypt）" },
   { value: 'letsencrypt_staging', label: '测试（Staging）' },
 ];
 
 const ACME_STEPS = [
-  { title: '填写域名' },
+  { title: '域名与 CA' },
   { title: '解析 DNS' },
   { title: '签发' },
 ];
@@ -86,15 +100,13 @@ const buildAcmeDomains = (text: string): string[] => {
   return result;
 };
 
-// 由后端状态推导当前步：未 setup→0；已 setup 但验证未完成→1；验证完成→2。
-// self 需 CNAME + NS 双验证；cloudflare 仅 CNAME（nsVerified 忽略）。
+// 由后端状态推导当前步：未 setup→0；已 setup 但 CNAME 未验证→1；验证完成→2。
+// 仅支持 Worker 代签（DCV）：只需 CNAME 验证（NS 委托不再需要）。
 const acmeStepFromState = (res: AcmeState | null): number => {
   if (!res || !res.configured) {
     return 0;
   }
-  const cloudflare = res.dnsProvider === 'cloudflare';
-  const cnameOnly = cloudflare || res.dnsProvider === 'worker';
-  if (!res.cnameVerified || (!cnameOnly && !res.nsVerified)) {
+  if (!res.cnameVerified) {
     return 1;
   }
   return 2;
@@ -178,9 +190,27 @@ const TlsCertificateList: React.FC = () => {
     },
   });
 
+  // ---- 签发任务列表：GET /jobs 每 60s 轮询；出错即停（pollingErrorRetryCount=0），避免拦截器每 60s 重复弹窗，手动刷新可恢复 ----
+  const [acmeJobs, setAcmeJobs] = useState<AcmeJob[]>([]);
+  const {
+    loading: acmeJobsLoading,
+    run: runAcmeJobs,
+    refresh: refreshAcmeJobs,
+  } = useRequest(getAcmeJobs, {
+    manual: true,
+    pollingInterval: ACME_JOBS_POLL_INTERVAL_MS,
+    pollingWhenHidden: false,
+    pollingErrorRetryCount: 0,
+    onSuccess: (res: AcmeJob[]) => setAcmeJobs(Array.isArray(res) ? res : []),
+    onError: () => { /* 错误已由 request 拦截器统一弹窗提示；出错停止轮询，点击刷新可重试 */ },
+  });
+
   // ---- ACME 自动签发（Let's Encrypt）三步向导：后端契约见 services/acme.ts（原生 ACME，零第三方） ----
   const [acmeStep, setAcmeStep] = useState(0);
   const [acmeDomainInput, setAcmeDomainInput] = useState(DEFAULT_ACME_DOMAIN);
+  const [acmeCa, setAcmeCa] = useState('letsencrypt'); // 本次签发所选 CA 机构：回填已保存 CA，缺省 letsencrypt（每次签发仅单个机构）
+  const [acmeEabKid, setAcmeEabKid] = useState(''); // EAB Key ID（requiresEab=true 的机构；留空省略，后端保留已配置值）
+  const [acmeEabHmac, setAcmeEabHmac] = useState(''); // EAB HMAC Key（同上；后端不回显）
   const [acmeAutoListen, setAcmeAutoListen] = useState(true); // 签发后自动监听域名，默认开
   const [acmeState, setAcmeState] = useState<AcmeState | null>(null);
   const [acmeError, setAcmeError] = useState('');
@@ -238,18 +268,21 @@ const TlsCertificateList: React.FC = () => {
         setAcmeAction('');
         message.success('证书签发成功');
         refresh(); // 同步刷新下方证书列表
+        refreshAcmeJobs(); // 同步刷新签发任务表
         return;
       }
       if (res?.status === 'error') {
         stopAcmePolling();
         setAcmeAction('');
         message.error(res?.lastError || '证书签发失败');
+        refreshAcmeJobs(); // 同步刷新签发任务表（任务置为失败）
         return;
       }
       if (Date.now() >= deadline) {
         stopAcmePolling();
         setAcmeAction('');
         setAcmeIssueTimeout(true);
+        refreshAcmeJobs(); // 超时也刷新任务表，展示后端最新进度
         return;
       }
       acmePollTimer.current = setTimeout(poll, ACME_POLL_INTERVAL_MS);
@@ -266,12 +299,13 @@ const TlsCertificateList: React.FC = () => {
       if (res?.autoListen !== undefined) {
         setAcmeAutoListen(!!res.autoListen);
       }
-      // 仅首次加载回填域名输入，避免后续刷新覆盖用户正在编辑的域名（CA / DNS 验证方式 / CF / EAB 配置已移至系统设置）
+      // 仅首次加载回填域名输入与 CA 选择，避免后续刷新覆盖用户正在编辑的内容（DCV Worker 配置仍在系统设置）
       if (!acmeFormSynced.current) {
         acmeFormSynced.current = true;
         if (res?.domains && res.domains.length > 0) {
           setAcmeDomainInput(res.domains.find((d) => d.startsWith('*.')) || res.domains[0]);
         }
+        setAcmeCa(res?.ca || 'letsencrypt');
       }
       // 签发进行中（如签发途中刷新页面）：恢复轮询；否则清除超时提示
       if (res?.status === 'issuing') {
@@ -289,21 +323,51 @@ const TlsCertificateList: React.FC = () => {
     },
   });
 
+  // CA 机构选项：优先后端 caOptions（label 用后端展示名）；未返回时回落内置生产/测试两项（兼容旧后端）。
+  const acmeCaOptions = (acmeState?.caOptions && acmeState.caOptions.length > 0) ? acmeState.caOptions : ACME_CA_OPTIONS;
+  // 所选 CA 是否需 EAB：优先 caOptions 中所选项的 requiresEab；选项缺失时回落状态级 caRequiresEab（仅与已保存 CA 一致时）。
+  const acmeSelectedCaOption = acmeCaOptions.find((opt) => opt.value === acmeCa);
+  const acmeSelectedRequiresEab = acmeSelectedCaOption
+    ? !!acmeSelectedCaOption.requiresEab
+    : !!(acmeState?.caRequiresEab && acmeState?.ca === acmeCa);
+
   const handleAcmeSetup = async () => {
     const domains = buildAcmeDomains(acmeDomainInput);
     if (domains.length === 0) {
       message.error('请输入域名（如 *.sunglowsec.com）');
       return;
     }
+    if (acmeState?.dcvWorkerConfigured === false) {
+      message.error('请先在「系统设置 → 证书签发」配置 DCV 共享密钥');
+      return;
+    }
+    // CA 签发时选定（必填单值，缺省 letsencrypt）；EAB 机构按需提交凭据，留空省略（后端保留已配置值）
+    const ca = acmeCa || 'letsencrypt';
+    const eabKid = acmeEabKid.trim();
+    const eabHmac = acmeEabHmac.trim();
+    if (acmeSelectedRequiresEab && !acmeState?.eabConfigured && (!eabKid || !eabHmac)) {
+      message.error('该机构需 External Account Binding，请输入 EAB Key ID 与 EAB HMAC Key');
+      return;
+    }
     setAcmeAction('setup');
     try {
-      // 仅提交域名；CA / DNS 验证方式 / Cloudflare / EAB 配置在「系统设置 → 证书签发」维护，后端保留现值
-      const res = await setupAcme({ domains });
+      // 提交 domains + ca（每次签发选定一个 CA）+ dnsProvider:'worker'（仅支持 DCV）；Worker URL / 共享密钥仍在「系统设置 → 证书签发」维护
+      const res = await setupAcme({
+        domains,
+        ca,
+        dnsProvider: 'worker',
+        ...(acmeSelectedRequiresEab
+          ? {
+            ...(eabKid ? { eabKid } : {}), // 已配置时留空保持不变（留空字段省略不提交）
+            ...(eabHmac ? { eabHmac } : {}),
+          }
+          : {}),
+      });
       applyAcmeState(res);
+      setAcmeEabKid(''); // EAB 凭据不回显：保存成功后清空输入
+      setAcmeEabHmac('');
       setAcmeStep(1); // 保存成功进入第二步：解析 DNS（展示后端自动生成的代签记录）
-      message.success(res?.dnsProvider === 'cloudflare'
-        ? '域名已保存，请按 CNAME 记录完成 DNS 解析'
-        : '域名已保存，请按三条记录完成 DNS 解析');
+      message.success('域名已保存，请按 CNAME 记录完成 DNS 解析');
     } catch (e) { /* 错误已由 request 拦截器统一弹窗提示 */ }
     setAcmeAction('');
   };
@@ -313,21 +377,11 @@ const TlsCertificateList: React.FC = () => {
     try {
       const res = await verifyAcmeDns();
       applyAcmeState(res);
-      const cnameOk = !!res?.cnameVerified;
-      const nsOk = !!res?.nsVerified;
-      const cnameOnly = res?.dnsProvider === 'cloudflare' || res?.dnsProvider === 'worker';
-      if (cnameOnly) {
-        // cloudflare/worker 模式仅校验 CNAME（TXT 由系统自动写入），nsVerified 忽略
-        if (cnameOk) {
-          message.success('CNAME 验证已通过');
-        } else {
-          message.error('CNAME 验证未通过，请确认 DNS 记录已添加并生效');
-        }
-      } else if (cnameOk && nsOk) {
-        message.success('CNAME 与 NS 委托验证均已通过');
+      // 仅 Worker 代签（DCV）：只校验 CNAME（TXT 由 DCV Worker 自动应答），nsVerified 忽略
+      if (res?.cnameVerified) {
+        message.success('CNAME 验证已通过');
       } else {
-        const pending = [!cnameOk && 'CNAME', !nsOk && 'NS 委托'].filter(Boolean).join('、');
-        message.error(`${pending} 验证未通过，请确认 DNS 记录已添加并生效`);
+        message.error('CNAME 验证未通过，请确认 DNS 记录已添加并生效');
       }
     } catch (e) { /* 错误已由 request 拦截器统一弹窗提示 */ }
     setAcmeAction('');
@@ -339,6 +393,7 @@ const TlsCertificateList: React.FC = () => {
     try {
       const res = await issueAcme();
       applyAcmeState(res);
+      refreshAcmeJobs(); // 签发已提交：立即刷新签发任务表
       if (res?.status === 'issuing') {
         startAcmePolling(); // 异步签发：轮询 GET 直至 ok/error
         return; // 保持 issue loading 态直至轮询结束
@@ -381,22 +436,10 @@ const TlsCertificateList: React.FC = () => {
       : '');
   const acmeDisabled = acmeLoading || !!acmeAlertMessage || acmeAction !== '';
   const acmePreviewDomains = buildAcmeDomains(acmeDomainInput);
-  // 只读展示已保存 CA：优先后端 caOptions 的 label，回落内置生产/测试 label，再回落原始值。
-  const acmeSavedCaOption = (acmeState?.caOptions || []).find((opt) => opt.value === acmeState?.ca)
-    || ACME_CA_OPTIONS.find((opt) => opt.value === acmeState?.ca);
-  const acmeCaLabel = acmeState?.ca ? (acmeSavedCaOption ? acmeSavedCaOption.label : acmeState.ca) : '-';
-  // DNS 验证方式以已保存状态为准（CA / DNS 验证方式 / CF / EAB 配置已移至「系统设置 → 证书签发」）。
-  const acmeIsCloudflare = acmeState?.dnsProvider === 'cloudflare';
-  const acmeIsWorker = acmeState?.dnsProvider === 'worker';
-  // 只读 DNS 验证方式 Tag 的颜色与文案（self / cloudflare / worker）。
-  const acmeDnsTagColor = acmeIsWorker ? 'purple' : acmeIsCloudflare ? 'blue' : undefined;
-  const acmeDnsTagLabel = acmeIsWorker
-    ? 'DNS 验证：Worker 代签（DCV）'
-    : acmeIsCloudflare ? 'DNS 验证：Cloudflare 代签发' : 'DNS 验证：自建 DNS 服务';
+  // DNS 验证固定 Worker 代签（DCV），只读 Tag 展示（Worker URL / 共享密钥在「系统设置 → 证书签发」维护；CA 由向导每次签发选定）。
   const acmeCnameVerified = !!acmeState?.cnameVerified;
-  const acmeNsVerified = !!acmeState?.nsVerified;
-  // cloudflare 仅 CNAME 验证通过即放行下一步；self 需 CNAME + NS 双验证。
-  const acmeVerified = (acmeIsCloudflare || acmeIsWorker) ? acmeCnameVerified : (acmeCnameVerified && acmeNsVerified);
+  // 仅 Worker 代签（DCV）：CNAME 验证通过即放行下一步。
+  const acmeVerified = acmeCnameVerified;
   const acmeIssuing = acmeAction === 'issue'; // POST 进行中或轮询活跃；停止/超时/出错即清除，避免 Spin 空转
   const acmeDnsRecords = acmeState?.dnsRecords || [];
   const acmeCertStatus = getValidityStatus(acmeState?.lastCert?.notAfter);
@@ -432,10 +475,79 @@ const TlsCertificateList: React.FC = () => {
     },
   ];
 
-  // 第二步 / 第三步状态区共用的 dnsProvider / auto / autoListen 状态 Tag。
+  // 「签发任务」表格列：域名 / CA 机构 / 状态 / 创建时间 / 更新时间 / 错误（tooltip）/ 证书名。
+  const acmeJobColumns = [
+    {
+      title: '域名',
+      dataIndex: 'domains',
+      key: 'domains',
+      ellipsis: { showTitle: false },
+      render: (value: string[]) => {
+        const text = Array.isArray(value) ? value.join(', ') : '';
+        return text ? (
+          <Tooltip placement="topLeft" title={text}>{text}</Tooltip>
+        ) : '-';
+      },
+    },
+    {
+      title: 'CA 机构',
+      dataIndex: 'ca',
+      key: 'ca',
+      width: 180,
+      render: (value: string) => {
+        const opt = acmeCaOptions.find((o) => o.value === value);
+        return opt ? opt.label : (value || '-');
+      },
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      key: 'status',
+      width: 100,
+      render: (value: string) => {
+        const tag = ACME_JOB_STATUS_TAGS[value];
+        return tag ? <Tag color={tag.color}>{tag.label}</Tag> : <Tag>{value || '-'}</Tag>;
+      },
+    },
+    {
+      title: '创建时间',
+      dataIndex: 'createdAt',
+      key: 'createdAt',
+      width: 150,
+      render: (value: string | number) => formatDateTime(value),
+    },
+    {
+      title: '更新时间',
+      dataIndex: 'updatedAt',
+      key: 'updatedAt',
+      width: 150,
+      render: (value: string | number) => formatDateTime(value),
+    },
+    {
+      title: '错误',
+      dataIndex: 'error',
+      key: 'error',
+      ellipsis: { showTitle: false },
+      render: (value: string) => (value ? (
+        <Tooltip placement="topLeft" title={value}>
+          <span style={{ color: '#ff4d4f' }}>{value}</span>
+        </Tooltip>
+      ) : '-'),
+    },
+    {
+      title: '证书名',
+      dataIndex: 'certName',
+      key: 'certName',
+      width: 180,
+      ellipsis: true,
+      render: (value: string) => value || '-',
+    },
+  ];
+
+  // 第二步 / 第三步状态区共用的 DNS 验证（固定 Worker 代签）/ auto / autoListen 状态 Tag。
   const acmeAutoStatusTags = (
     <>
-      <Tag color={acmeDnsTagColor}>{acmeDnsTagLabel}</Tag>
+      <Tag color="purple">{ACME_DNS_TAG_LABEL}</Tag>
       {acmeState?.enabled ? <Tag color="green">自动续期：开</Tag> : <Tag>自动续期：关</Tag>}
       {acmeAutoListen ? <Tag color="green">自动监听域名：开</Tag> : <Tag>自动监听域名：关</Tag>}
     </>
@@ -444,6 +556,7 @@ const TlsCertificateList: React.FC = () => {
   useEffect(() => {
     run();
     runAcmeState();
+    runAcmeJobs(); // 签发任务列表：首次加载 + 每 60s 轮询（useRequest 卸载时自动停止）
     return () => stopAcmePolling(); // 卸载时停止签发轮询
   }, []);
 
@@ -453,12 +566,16 @@ const TlsCertificateList: React.FC = () => {
     setOpenDrawer(true);
   };
 
-  // 「创建证书」下拉菜单入口：upload 上传证书 / issue 签发证书；签发入口重置向导到第一步（填写域名）。
+  // 「创建证书」下拉菜单入口：upload 上传证书 / issue 签发证书；签发入口重置向导到第一步（域名与 CA）。
   const onShowDrawer = (mode: 'upload' | 'issue') => {
     setCurrentTlsCertificate(null);
     setDrawerTab(mode);
     if (mode === 'issue') {
       setAcmeStep(0);
+      // 每次签发重置：回填已保存 CA（缺省 letsencrypt），清空 EAB 输入
+      setAcmeCa(acmeState?.ca || 'letsencrypt');
+      setAcmeEabKid('');
+      setAcmeEabHmac('');
     }
     setOpenDrawer(true);
   };
@@ -534,12 +651,52 @@ const TlsCertificateList: React.FC = () => {
             自动附带主域名，一张证书包含：{acmePreviewDomains.join('、') || '-'}
           </div>
           <div style={{ marginTop: 12 }}>
-            <Space wrap size={[8, 4]}>
-              <Tag color={acmeDnsTagColor}>{acmeDnsTagLabel}</Tag>
-              <Tag>CA 机构：{acmeCaLabel}</Tag>
-            </Space>
-            <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
-              CA 机构、DNS 验证方式与 Cloudflare 密钥请在「系统设置 → 证书签发」中配置
+            <div style={ACME_LABEL_STYLE}>CA 机构</div>
+            <Select
+              value={acmeCa}
+              onChange={(value) => {
+                setAcmeCa(value);
+                // 切换机构时清空 EAB 输入，避免把上一机构的凭据提交给新机构
+                setAcmeEabKid('');
+                setAcmeEabHmac('');
+              }}
+              options={acmeCaOptions.map((opt) => ({ value: opt.value, label: opt.label }))}
+              disabled={acmeDisabled}
+              style={{ width: '100%', maxWidth: 420 }}
+            />
+            {acmeSelectedRequiresEab && (
+              <div style={{ marginTop: 12 }}>
+                <div style={ACME_LABEL_STYLE}>EAB Key ID</div>
+                <Input
+                  value={acmeEabKid}
+                  onChange={(e) => setAcmeEabKid(e.target.value)}
+                  disabled={acmeDisabled}
+                  placeholder="CA 机构提供的 EAB Key ID"
+                  style={{ maxWidth: 420 }}
+                />
+                <div style={{ ...ACME_LABEL_STYLE, marginTop: 12 }}>EAB HMAC Key</div>
+                <Input.Password
+                  value={acmeEabHmac}
+                  onChange={(e) => setAcmeEabHmac(e.target.value)}
+                  disabled={acmeDisabled}
+                  placeholder="CA 机构提供的 EAB HMAC Key"
+                  style={{ maxWidth: 420 }}
+                  autoComplete="new-password"
+                />
+                {acmeState?.eabConfigured && (
+                  <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
+                    EAB 凭据已配置，留空保持现有配置
+                  </div>
+                )}
+              </div>
+            )}
+            <div style={{ marginTop: 12 }}>
+              <Space wrap size={[8, 4]}>
+                <Tag color="purple">{ACME_DNS_TAG_LABEL}</Tag>
+              </Space>
+              <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
+                CA 机构每次签发时选定；DNS 验证固定 Worker 代签（DCV），Worker URL 与共享密钥请在「系统设置 → 证书签发」中维护
+              </div>
             </div>
           </div>
         </div>
@@ -550,9 +707,7 @@ const TlsCertificateList: React.FC = () => {
             type="info"
             showIcon
             style={{ marginBottom: 12 }}
-            message={acmeIsCloudflare
-              ? '只需在域名 DNS 服务商添加下列 CNAME，将 DNS-01 挑战委托到 Cloudflare 托管域名；TXT 由系统自动写入 CF，一次配置续期复用'
-              : '到域名 DNS 服务商（新网）添加以下三条记录：NS 委托+glue A+ CNAME；一次配置续期复用；完成后点击验证'}
+            message="只需在域名 DNS 服务商添加下列 CNAME，将 DNS-01 挑战委托到 DCV Worker 托管子域；TXT 由 Worker 自动应答，一次配置续期复用；完成后点击验证"
           />
           <Table
             size="small"
@@ -565,7 +720,6 @@ const TlsCertificateList: React.FC = () => {
           <Space wrap size={[8, 4]}>
             <span style={{ fontSize: 13, color: '#1f2733' }}>验证状态：</span>
             {acmeCnameVerified ? <Tag color="green">CNAME：已验证</Tag> : <Tag color="orange">CNAME：待验证</Tag>}
-            {!acmeIsCloudflare && !acmeIsWorker && (acmeNsVerified ? <Tag color="green">NS 委托：已验证</Tag> : <Tag color="orange">NS 委托：待验证</Tag>)}
             {acmeAutoStatusTags}
           </Space>
         </div>
@@ -700,7 +854,7 @@ const TlsCertificateList: React.FC = () => {
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            支持上传已有证书，或 ACME 自动签发（Let's Encrypt）：填写域名后自动生成代签 DNS 记录
+            支持上传已有证书，或 ACME 自动签发（Worker 代签 DCV）：填写域名后自动生成代签 DNS 记录
           </Typography.Text>
           <Space>
             <Dropdown
@@ -719,7 +873,7 @@ const TlsCertificateList: React.FC = () => {
             <Button
               shape="circle"
               icon={<RedoOutlined />}
-              onClick={refresh}
+              onClick={() => { refresh(); refreshAcmeJobs(); }}
               aria-label={t('misc.refresh', '刷新')}
               title={t('misc.refresh', '刷新')}
             />
@@ -735,6 +889,35 @@ const TlsCertificateList: React.FC = () => {
             pagination={false}
             rowKey="name"
             size="middle"
+          />
+        </Card>
+        <Card
+          variant="borderless"
+          title="签发任务"
+          style={{ borderRadius: 12, boxShadow: CARD_SHADOW, marginTop: 16 }}
+          styles={{ body: { padding: 16 } }}
+          extra={(
+            <Space size={8}>
+              <span style={{ fontSize: 12, color: '#8a94a6' }}>每 60 秒自动刷新</span>
+              <Button
+                shape="circle"
+                size="small"
+                icon={<RedoOutlined />}
+                onClick={refreshAcmeJobs}
+                disabled={acmeJobsLoading}
+                aria-label="刷新签发任务"
+                title="刷新签发任务"
+              />
+            </Space>
+          )}
+        >
+          <Table
+            loading={acmeJobsLoading}
+            dataSource={acmeJobs}
+            columns={acmeJobColumns}
+            pagination={false}
+            rowKey="id"
+            size="small"
           />
         </Card>
       </ConfigProvider>
@@ -788,7 +971,7 @@ const TlsCertificateList: React.FC = () => {
                         shape="circle"
                         size="small"
                         icon={<RedoOutlined />}
-                        onClick={refreshAcmeState}
+                        onClick={() => { refreshAcmeState(); refreshAcmeJobs(); }}
                         disabled={acmeLoading}
                         aria-label="刷新 ACME 状态"
                         title="刷新 ACME 状态"

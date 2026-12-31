@@ -221,7 +221,8 @@ public class AcmeClientService {
      * Run the full DNS-01 issuance flow and return {crt, key, notAfter, domains, issuer}. TXT values are
      * published to the built-in DNS server (self mode), to the Cloudflare-hosted proxy zone (cloudflare mode)
      * or to the DCV Worker delegation names (worker mode); the Cloudflare/Worker TXT records are cleared again
-     * in the finally block.
+     * in the finally block. Only worker mode is reachable through the APIs (dnsProvider is always worker);
+     * the self/cloudflare branches are retained for compatibility.
      */
     public Map<String, Object> issue(List<String> domains, String ca) {
         if (domains == null || domains.isEmpty()) {
