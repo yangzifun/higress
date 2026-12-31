@@ -12,8 +12,11 @@
  */
 package com.alibaba.higress.console.controller;
 
+import java.security.cert.X509Certificate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +25,7 @@ import java.util.regex.Pattern;
 import javax.annotation.Resource;
 
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -31,23 +35,27 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.alibaba.higress.console.controller.dto.Response;
+import com.alibaba.higress.console.service.AcmeClientService;
 import com.alibaba.higress.console.service.AcmeStateService;
 import com.alibaba.higress.console.service.AcmeSyncService;
-import com.alibaba.higress.console.service.CertdClientService;
+import com.alibaba.higress.console.util.CertificateUtil;
 import com.alibaba.higress.sdk.exception.ValidationException;
+import com.alibaba.higress.sdk.model.TlsCertificate;
+import com.alibaba.higress.sdk.service.TlsCertificateService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * ACME auto-issuance APIs backed by a certd engine: one console-managed pipeline applying Let's Encrypt
- * certificates via CNAME-01 challenges, optional daily auto-renewal, automatic deployment of the newest
- * certificate into the target TLS Secret and automatic HTTPS domain listeners (see {@link AcmeSyncService}).
+ * ACME auto-issuance APIs backed by the built-in native ACME engine (RFC 8555, Let's Encrypt) and the built-in
+ * DNS-01 server: setup persists the configuration and registers the ACME account, verify checks the user's DNS
+ * delegation through public resolvers, issue runs asynchronously and deploys into the target TLS Secret with
+ * optional automatic HTTPS domain listeners (see {@link AcmeSyncService}).
  *
  * <p>
- * certd outages or a missing password never surface as HTTP 500: responses carry {@code writable=false} plus a
- * human-readable {@code message} instead. Input problems still throw {@link ValidationException} (400).
+ * Backend failures never surface as HTTP 500: responses carry {@code writable=false} plus a human-readable
+ * {@code message} instead. Input problems still throw {@link ValidationException} (400).
  * </p>
  */
 @Slf4j
@@ -59,24 +67,20 @@ public class AcmeController {
     private static final Pattern DOMAIN_PATTERN =
         Pattern.compile("^(\\*\\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$", Pattern.CASE_INSENSITIVE);
     private static final int DOMAIN_MAX_LENGTH = 253;
-    private static final String CHALLENGE_TYPE = "cname";
-    private static final String CNAME_HOST_RECORD = "_acme-challenge";
-    private static final String CNAME_STATUS_VERIFIED = "verified";
-    private static final String PASSWORD_MISSING_MESSAGE =
-        "certd password is not configured. Set higress.certd.password (env CERTD_PASSWORD recommended).";
     private static final String NOT_SET_UP_MESSAGE =
         "ACME is not set up yet; POST /v1/tls-certificates/acme/setup first.";
+    private static final String ISSUING_MESSAGE = "Issuance is already in progress.";
 
-    private CertdClientService certdClientService;
+    @Value("${higress.acme.target-secret:cert-ny5jx0l661p07m6p}")
+    private String targetSecret = "cert-ny5jx0l661p07m6p";
 
     private AcmeStateService acmeStateService;
 
+    private AcmeClientService acmeClientService;
+
     private AcmeSyncService acmeSyncService;
 
-    @Resource
-    public void setCertdClientService(CertdClientService certdClientService) {
-        this.certdClientService = certdClientService;
-    }
+    private TlsCertificateService tlsCertificateService;
 
     @Resource
     public void setAcmeStateService(AcmeStateService acmeStateService) {
@@ -84,84 +88,46 @@ public class AcmeController {
     }
 
     @Resource
+    public void setAcmeClientService(AcmeClientService acmeClientService) {
+        this.acmeClientService = acmeClientService;
+    }
+
+    @Resource
     public void setAcmeSyncService(AcmeSyncService acmeSyncService) {
         this.acmeSyncService = acmeSyncService;
     }
 
+    @Resource
+    public void setTlsCertificateService(TlsCertificateService tlsCertificateService) {
+        this.tlsCertificateService = tlsCertificateService;
+    }
+
     @GetMapping
-    @Operation(summary = "Get ACME auto-issuance status: configured/enabled/autoListen/domains/ca/cname/pipelineId/"
-        + "lastCert/targetSecret, plus writable/message when certd is unreachable or unconfigured")
+    @Operation(summary = "Get ACME status: configured/enabled/autoListen/domains/ca/delegationZone/publicIp/"
+        + "dnsRecords/cnameVerified/nsVerified/status/lastError/lastCert/targetSecret, plus writable/message")
     public ResponseEntity<Response<Map<String, Object>>> status() {
         return ResponseEntity.ok(Response.success(buildState()));
     }
 
     @PostMapping("/setup")
-    @Operation(summary = "Set up ACME issuance: ensure the certd ACME account, create/update the cert pipeline for "
-        + "the given domains and CA (with domainsVerifyPlan), and ensure CNAME records. Returns the GET structure")
+    @Operation(summary = "Set up native ACME issuance: save domains/CA/delegationZone/publicIp, detect the public "
+        + "IP when omitted, and ensure the Let's Encrypt account Secret. Returns the GET structure")
     public ResponseEntity<Response<Map<String, Object>>> setup(@RequestBody Map<String, Object> body) {
         if (body == null) {
             throw new ValidationException("Request body is required.");
         }
         List<String> domains = parseDomains(body.get("domains"));
         String ca = parseCa(body.get("ca"));
-        Boolean autoListenParam = parseOptionalBoolean(body.get("autoListen"), "autoListen");
-        if (!certdClientService.isPasswordConfigured()) {
-            return ResponseEntity.ok(Response.success(buildState()));
+        String delegationZone = parseDelegationZone(body.get("delegationZone"));
+        String publicIp = parsePublicIp(body.get("publicIp"));
+        if (publicIp == null) {
+            publicIp = acmeStateService.detectPublicIp();
         }
         try {
-            Object acmeAccountAccessId = certdClientService.ensureAcmeAccount();
-            Map<String, Object> saved = acmeStateService.readState();
-            boolean autoListen = autoListenParam != null ? autoListenParam : AcmeStateService.isAutoListen(saved);
-            Object pipelineId = saved != null ? saved.get("pipelineId") : null;
-            Map<String, Object> pipeline = null;
-            if (pipelineId != null) {
-                try {
-                    pipeline = certdClientService.getPipelineDetail(pipelineId);
-                } catch (CertdClientService.CertdException e) {
-                    log.warn("Failed to load certd pipeline {}; a new one will be created. {}", pipelineId,
-                        e.getMessage());
-                }
-            }
-            Map<String, Object> contentMap =
-                pipeline != null ? acmeStateService.parseContent(stringValue(pipeline.get("content"))) : null;
-            String content;
-            if (contentMap != null) {
-                Map<String, Object> input = acmeStateService.getCertApplyInput(contentMap);
-                if (input != null) {
-                    input.put("domains", domains);
-                    input.put("challengeType", CHALLENGE_TYPE);
-                    input.put("sslProvider", ca);
-                    input.put("acmeAccountAccessId", acmeAccountAccessId);
-                    input.put("domainsVerifyPlan", acmeStateService.buildDomainsVerifyPlan(domains));
-                    content = acmeStateService.toJson(contentMap);
-                } else {
-                    content = acmeStateService.buildContent(domains, ca, acmeAccountAccessId,
-                        acmeStateService.isAutoEnabled(contentMap));
-                }
-            } else {
-                content = acmeStateService.buildContent(domains, ca, acmeAccountAccessId, true);
-            }
-            Map<String, Object> saveResult = certdClientService.savePipeline(pipeline != null ? pipelineId : null,
-                AcmeStateService.PIPELINE_TITLE, content);
-            Object newPipelineId = saveResult != null && saveResult.get("id") != null ? saveResult.get("id")
-                : pipelineId;
-            if (newPipelineId == null) {
-                throw new CertdClientService.CertdException("certd pipeline save returned no id.");
-            }
-            List<String> cnameErrors = new ArrayList<>();
-            for (String domain : domains) {
-                try {
-                    certdClientService.getCnameRecord(domain, true);
-                } catch (CertdClientService.CertdException e) {
-                    cnameErrors.add("CNAME record for " + domain + ": " + e.getMessage());
-                }
-            }
-            acmeStateService.writeState(domains, ca, newPipelineId, acmeAccountAccessId, autoListen);
-            Map<String, Object> state = buildState();
-            if (!cnameErrors.isEmpty()) {
-                appendMessage(state, String.join(" ", cnameErrors));
-            }
-            return ResponseEntity.ok(Response.success(state));
+            acmeStateService.saveConfig(domains, ca, delegationZone, publicIp != null ? publicIp : "");
+            acmeStateService.setAccountSecret(acmeClientService.getAccountSecretName());
+            acmeClientService.ensureAccount(ca);
+            return ResponseEntity.ok(Response.success(buildState()));
         } catch (Exception e) {
             log.warn("ACME setup failed.", e);
             Map<String, Object> state = buildState();
@@ -172,94 +138,58 @@ public class AcmeController {
     }
 
     @PostMapping("/verify")
-    @Operation(summary = "Verify the CNAME challenge record of the primary ACME domain; returns the GET structure "
-        + "plus verified/status")
+    @Operation(summary = "Verify the user-configured DNS records through public resolvers (challenge CNAME and NS "
+        + "delegation); returns the GET structure with cnameVerified/nsVerified")
     public ResponseEntity<Response<Map<String, Object>>> verify() {
-        if (!certdClientService.isPasswordConfigured()) {
-            return ResponseEntity.ok(Response.success(buildState()));
-        }
-        List<String> domains = savedDomains();
-        if (domains.isEmpty()) {
-            return ResponseEntity.ok(Response.success(withMessage(buildState(), NOT_SET_UP_MESSAGE)));
-        }
-        String domain = domains.get(0);
-        boolean verified = false;
-        String status = null;
-        String error = null;
-        boolean certdFailed = false;
-        try {
-            Map<String, Object> record = certdClientService.getCnameRecord(domain, false);
-            if (record == null || record.get("id") == null) {
-                error = "No CNAME record found for " + domain + "; run setup first.";
-            } else {
-                certdClientService.verifyCnameRecord(record.get("id"));
-                Map<String, Object> updated = null;
-                try {
-                    updated = certdClientService.getCnameRecord(domain, false);
-                } catch (CertdClientService.CertdException e) {
-                    log.warn("Failed to re-read the CNAME record for {} after verification: {}", domain,
-                        e.getMessage());
-                }
-                Map<String, Object> cname = toCnameState(updated != null ? updated : record);
-                if (cname != null) {
-                    verified = Boolean.TRUE.equals(cname.get("verified"));
-                    status = (String)cname.get("status");
-                }
-            }
-        } catch (CertdClientService.CertdException e) {
-            log.warn("Failed to verify the CNAME record for {}.", domain, e);
-            error = "Failed to verify CNAME record: " + e.getMessage();
-            certdFailed = true;
-        }
         Map<String, Object> state = buildState();
-        state.put("verified", verified);
-        state.put("status", status);
-        if (error != null) {
-            appendMessage(state, error);
-            if (certdFailed) {
-                state.put("writable", false);
-            }
+        if (!Boolean.TRUE.equals(state.get("configured"))) {
+            return ResponseEntity.ok(Response.success(withMessage(state, NOT_SET_UP_MESSAGE)));
         }
-        return ResponseEntity.ok(Response.success(state));
+        try {
+            Map<String, Object> verified = acmeStateService.verify();
+            Map<String, Object> result = buildState();
+            if (!Boolean.TRUE.equals(verified.get("cnameVerified"))
+                || !Boolean.TRUE.equals(verified.get("nsVerified"))) {
+                appendMessage(result, "Some DNS records are not visible via public resolvers yet; create the listed "
+                    + "dnsRecords at your DNS provider and retry.");
+            }
+            return ResponseEntity.ok(Response.success(result));
+        } catch (Exception e) {
+            log.warn("ACME DNS verification failed.", e);
+            state.put("writable", false);
+            appendMessage(state, "Verification failed: " + e.getMessage());
+            return ResponseEntity.ok(Response.success(state));
+        }
     }
 
     @PostMapping("/issue")
-    @Operation(summary = "Trigger the ACME pipeline to issue/renew the certificate now; when autoListen is on, "
-        + "also ensure HTTPS domain listeners bound to the target secret. Returns the GET structure plus historyId")
+    @Operation(summary = "Issue/renew the certificate asynchronously via the native ACME engine; on success deploy "
+        + "it into the target TLS Secret and ensure HTTPS domain listeners when autoListen is on. Returns immediately")
     public ResponseEntity<Response<Map<String, Object>>> issue() {
-        if (!certdClientService.isPasswordConfigured()) {
-            return ResponseEntity.ok(Response.success(buildState()));
+        Map<String, Object> state = buildState();
+        if (!Boolean.TRUE.equals(state.get("configured"))) {
+            return ResponseEntity.ok(Response.success(withMessage(state, NOT_SET_UP_MESSAGE)));
         }
-        Map<String, Object> saved = acmeStateService.readState();
-        Object pipelineId = saved != null ? saved.get("pipelineId") : null;
-        if (pipelineId == null) {
-            return ResponseEntity.ok(Response.success(withMessage(buildState(), NOT_SET_UP_MESSAGE)));
+        if (AcmeStateService.STATUS_ISSUING.equals(state.get("status")) || acmeSyncService.isIssuing()) {
+            return ResponseEntity.ok(Response.success(withMessage(state, ISSUING_MESSAGE)));
         }
         try {
-            Object historyId = certdClientService.triggerPipeline(pipelineId);
-            List<String> listenerErrors = new ArrayList<>();
-            List<String> domains = CertdClientService.normalizeDomains(saved.get("domains"));
-            if (!domains.isEmpty() && AcmeStateService.isAutoListen(saved)) {
-                listenerErrors = acmeSyncService.ensureDomainListeners(domains);
+            boolean started = acmeSyncService.issueAsync();
+            Map<String, Object> result = buildState();
+            if (!started) {
+                appendMessage(result, ISSUING_MESSAGE);
             }
-            Map<String, Object> state = buildState();
-            state.put("historyId", historyId);
-            if (!listenerErrors.isEmpty()) {
-                appendMessage(state,
-                    "Issuance triggered, but some domain listeners failed: " + String.join(" ", listenerErrors));
-            }
-            return ResponseEntity.ok(Response.success(state));
-        } catch (CertdClientService.CertdException e) {
-            log.warn("Failed to trigger ACME pipeline {}.", pipelineId, e);
-            Map<String, Object> state = buildState();
+            return ResponseEntity.ok(Response.success(result));
+        } catch (Exception e) {
+            log.warn("Failed to start ACME issuance.", e);
             state.put("writable", false);
-            appendMessage(state, "Failed to trigger issuance: " + e.getMessage());
+            appendMessage(state, "Failed to start issuance: " + e.getMessage());
             return ResponseEntity.ok(Response.success(state));
         }
     }
 
     @PutMapping("/auto")
-    @Operation(summary = "Enable/disable daily auto-renewal (cron 0 0 3 * * *) via the pipeline triggers, and "
+    @Operation(summary = "Enable/disable automatic renewal (10-minute sync, renew within 30 days of expiry) and "
         + "optionally update autoListen (automatic HTTPS domain listeners). Returns the GET structure")
     public ResponseEntity<Response<Map<String, Object>>> setAuto(@RequestBody Map<String, Object> body) {
         if (body == null) {
@@ -271,37 +201,11 @@ public class AcmeController {
         }
         boolean enabled = (Boolean)enabledValue;
         Boolean autoListen = parseOptionalBoolean(body.get("autoListen"), "autoListen");
-        if (!certdClientService.isPasswordConfigured()) {
-            return ResponseEntity.ok(Response.success(buildState()));
-        }
-        Map<String, Object> saved = acmeStateService.readState();
-        Object pipelineId = saved != null ? saved.get("pipelineId") : null;
-        if (pipelineId == null) {
-            return ResponseEntity.ok(Response.success(withMessage(buildState(), NOT_SET_UP_MESSAGE)));
-        }
         try {
-            Map<String, Object> pipeline = certdClientService.getPipelineDetail(pipelineId);
-            if (pipeline == null) {
-                String message = "ACME pipeline no longer exists in certd; run setup again.";
-                return ResponseEntity.ok(Response.success(withMessage(buildState(), message)));
-            }
-            Map<String, Object> content = acmeStateService.parseContent(stringValue(pipeline.get("content")));
-            if (content == null) {
-                List<String> domains = CertdClientService.normalizeDomains(saved.get("domains"));
-                Object accessId = saved.get("acmeAccountAccessId") != null ? saved.get("acmeAccountAccessId")
-                    : certdClientService.ensureAcmeAccount();
-                content = acmeStateService.buildContentMap(domains, savedCa(saved), accessId, enabled);
-            }
-            acmeStateService.setAutoEnabled(content, enabled);
-            certdClientService.savePipeline(pipelineId, AcmeStateService.PIPELINE_TITLE,
-                acmeStateService.toJson(content));
-            if (autoListen != null) {
-                acmeStateService.writeState(CertdClientService.normalizeDomains(saved.get("domains")), savedCa(saved),
-                    pipelineId, saved.get("acmeAccountAccessId"), autoListen);
-            }
+            acmeStateService.setAutoFlags(enabled, autoListen);
             return ResponseEntity.ok(Response.success(buildState()));
-        } catch (CertdClientService.CertdException e) {
-            log.warn("Failed to update ACME auto-renewal for pipeline {}.", pipelineId, e);
+        } catch (Exception e) {
+            log.warn("Failed to update ACME auto-renewal flags.", e);
             Map<String, Object> state = buildState();
             state.put("writable", false);
             appendMessage(state, "Failed to update auto-renewal: " + e.getMessage());
@@ -310,160 +214,107 @@ public class AcmeController {
     }
 
     @GetMapping("/cert")
-    @Operation(summary = "Get the newest certd certificate matching the configured domains, including crt/key")
+    @Operation(summary = "Get the certificate currently stored in the target TLS Secret, including crt/key")
     public ResponseEntity<Response<Map<String, Object>>> cert() {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("crt", null);
         result.put("key", null);
         result.put("notAfter", null);
         result.put("domains", Collections.emptyList());
-        if (!certdClientService.isPasswordConfigured()) {
-            result.put("writable", false);
-            result.put("message", PASSWORD_MISSING_MESSAGE);
-            return ResponseEntity.ok(Response.success(result));
-        }
-        List<String> domains = savedDomains();
-        result.put("domains", domains);
-        if (domains.isEmpty()) {
-            result.put("writable", false);
-            result.put("message", NOT_SET_UP_MESSAGE);
-            return ResponseEntity.ok(Response.success(result));
-        }
+        result.put("issuer", null);
         try {
-            Map<String, Object> certificate = certdClientService.findLatestMatchingCert(domains);
+            TlsCertificate certificate = tlsCertificateService.query(targetSecret);
             if (certificate == null) {
                 result.put("writable", true);
-                result.put("message", "No matching certificate found in certd yet; trigger issuance first.");
+                result.put("message",
+                    "No certificate in secret " + targetSecret + " yet; trigger issuance first.");
                 return ResponseEntity.ok(Response.success(result));
             }
-            result.put("crt", certificate.get("crt"));
-            result.put("key", certificate.get("key"));
-            result.put("notAfter", certificate.get("notAfter"));
-            result.put("domains", certificate.get("domains"));
-            result.put("issuer", certificate.get("issuer"));
+            result.put("crt", certificate.getCert());
+            result.put("key", certificate.getKey());
+            result.put("domains",
+                certificate.getDomains() != null ? certificate.getDomains() : Collections.emptyList());
+            Date notAfter = certificate.getValidityEnd() != null
+                ? Date.from(certificate.getValidityEnd().atZone(ZoneId.systemDefault()).toInstant()) : null;
+            result.put("notAfter", CertificateUtil.formatNotAfter(notAfter));
+            X509Certificate parsed = CertificateUtil.parsePem(certificate.getCert());
+            if (parsed != null) {
+                result.put("issuer", parsed.getIssuerX500Principal().getName());
+            }
             result.put("writable", true);
             result.put("message", null);
             return ResponseEntity.ok(Response.success(result));
-        } catch (CertdClientService.CertdException e) {
-            log.warn("Failed to load the latest ACME certificate from certd.", e);
+        } catch (Exception e) {
+            log.warn("Failed to load the certificate from secret {}.", targetSecret, e);
             result.put("writable", false);
-            result.put("message", "Failed to load certificate from certd: " + e.getMessage());
+            result.put("message", "Failed to load certificate from secret " + targetSecret + ": " + e.getMessage());
             return ResponseEntity.ok(Response.success(result));
         }
     }
 
     /**
-     * Assemble the full status structure. certd is probed via login; unreachable/unconfigured certd degrades to
-     * writable=false with a message, and partial read failures are appended to the message.
+     * Assemble the full status structure. Read failures degrade to writable=false with a message instead of
+     * propagating as HTTP 500.
      */
     private Map<String, Object> buildState() {
-        Map<String, Object> saved = acmeStateService.readState();
-        List<String> domains =
-            saved != null ? CertdClientService.normalizeDomains(saved.get("domains")) : new ArrayList<String>();
-        Object pipelineId = saved != null ? saved.get("pipelineId") : null;
-        boolean configured = pipelineId != null && !domains.isEmpty();
-
         Map<String, Object> state = new LinkedHashMap<>();
-        state.put("configured", configured);
-        state.put("enabled", false);
-        state.put("autoListen", AcmeStateService.isAutoListen(saved));
-        state.put("domains", domains);
-        state.put("ca", savedCa(saved));
-        state.put("cname", null);
-        state.put("pipelineId", pipelineId);
-        state.put("lastCert", null);
-        state.put("targetSecret", certdClientService.getTargetSecret());
-        List<String> messages = new ArrayList<>();
-        boolean writable = true;
-
-        if (!certdClientService.isPasswordConfigured()) {
-            writable = false;
-            messages.add(PASSWORD_MISSING_MESSAGE);
-        } else {
+        try {
+            Map<String, Object> saved = acmeStateService.readState();
+            List<String> domains = AcmeStateService.domains(saved);
+            boolean configured = !domains.isEmpty();
+            String status = AcmeStateService.status(saved);
+            if (acmeSyncService.isIssuing()) {
+                status = AcmeStateService.STATUS_ISSUING;
+            }
+            state.put("configured", configured);
+            state.put("enabled", AcmeStateService.isEnabled(saved));
+            state.put("autoListen", AcmeStateService.isAutoListen(saved));
+            state.put("domains", domains);
+            state.put("ca", AcmeStateService.ca(saved));
+            state.put("delegationZone", AcmeStateService.delegationZone(saved));
+            state.put("publicIp", AcmeStateService.publicIp(saved));
+            state.put("cnameVerified", AcmeStateService.boolValue(saved, "cnameVerified"));
+            state.put("nsVerified", AcmeStateService.boolValue(saved, "nsVerified"));
+            state.put("status", status);
+            state.put("lastError", AcmeStateService.lastError(saved));
+            state.put("lastCert", AcmeStateService.lastCert(saved));
+            state.put("targetSecret", targetSecret);
+            boolean writable = acmeStateService.isConfigAccessible();
+            state.put("writable", writable);
+            if (!writable) {
+                appendMessage(state, "Console ConfigMap is not accessible; ACME state cannot be read or written.");
+            }
             try {
-                certdClientService.ensureLoggedIn();
-            } catch (CertdClientService.CertdException e) {
-                writable = false;
-                messages.add("Failed to connect to certd at " + certdClientService.getBaseUrl() + ": "
-                    + e.getMessage());
+                state.put("dnsRecords", acmeStateService.dnsRecords());
+            } catch (Exception e) {
+                state.put("dnsRecords", new ArrayList<>());
+                appendMessage(state, "Failed to build the DNS record list: " + e.getMessage());
             }
-        }
-        if (writable && configured) {
-            try {
-                Map<String, Object> pipeline = certdClientService.getPipelineDetail(pipelineId);
-                if (pipeline == null) {
-                    state.put("configured", false);
-                    state.put("pipelineId", null);
-                    messages.add("ACME pipeline no longer exists in certd; run setup again.");
-                } else {
-                    Map<String, Object> content = acmeStateService.parseContent(stringValue(pipeline.get("content")));
-                    if (content != null) {
-                        List<String> contentDomains = acmeStateService.getContentDomains(content);
-                        if (!contentDomains.isEmpty()) {
-                            domains = contentDomains;
-                            state.put("domains", domains);
-                        }
-                        String contentCa = acmeStateService.getContentCa(content);
-                        if (contentCa != null) {
-                            state.put("ca", contentCa);
-                        }
-                        state.put("enabled", acmeStateService.isAutoEnabled(content));
-                    }
-                }
-            } catch (CertdClientService.CertdException e) {
-                messages.add("Failed to read the ACME pipeline from certd: " + e.getMessage());
+            if (configured && StringUtils.isBlank(AcmeStateService.publicIp(saved))) {
+                appendMessage(state, "Public IP is unknown; fill publicIp in setup so the ns1 glue record can be "
+                    + "created.");
             }
-            if (!domains.isEmpty()) {
-                try {
-                    state.put("cname", toCnameState(certdClientService.getCnameRecord(domains.get(0), false)));
-                } catch (CertdClientService.CertdException e) {
-                    messages.add("Failed to read the CNAME record from certd: " + e.getMessage());
-                }
-                try {
-                    Map<String, Object> certificate = certdClientService.findLatestMatchingCert(domains);
-                    if (certificate != null) {
-                        Map<String, Object> lastCert = new LinkedHashMap<>();
-                        lastCert.put("notAfter", certificate.get("notAfter"));
-                        lastCert.put("domains", certificate.get("domains"));
-                        lastCert.put("issuer", certificate.get("issuer"));
-                        state.put("lastCert", lastCert);
-                    }
-                } catch (CertdClientService.CertdException e) {
-                    messages.add("Failed to read certificates from certd: " + e.getMessage());
-                }
-            }
+            return state;
+        } catch (Exception e) {
+            log.warn("Failed to build the ACME status.", e);
+            state.put("configured", false);
+            state.put("enabled", false);
+            state.put("autoListen", true);
+            state.put("domains", Collections.emptyList());
+            state.put("ca", AcmeStateService.DEFAULT_CA);
+            state.put("delegationZone", AcmeStateService.DEFAULT_DELEGATION_ZONE);
+            state.put("publicIp", "");
+            state.put("dnsRecords", new ArrayList<>());
+            state.put("cnameVerified", false);
+            state.put("nsVerified", false);
+            state.put("status", AcmeStateService.STATUS_IDLE);
+            state.put("lastError", null);
+            state.put("lastCert", null);
+            state.put("targetSecret", targetSecret);
+            state.put("writable", false);
+            appendMessage(state, "Failed to read ACME state: " + e.getMessage());
+            return state;
         }
-        state.put("writable", writable);
-        state.put("message", messages.isEmpty() ? null : String.join(" ", messages));
-        return state;
-    }
-
-    private List<String> savedDomains() {
-        Map<String, Object> saved = acmeStateService.readState();
-        return saved != null ? CertdClientService.normalizeDomains(saved.get("domains"))
-            : Collections.<String>emptyList();
-    }
-
-    private static String savedCa(Map<String, Object> saved) {
-        if (saved != null && saved.get("ca") instanceof String
-            && StringUtils.isNotBlank((String)saved.get("ca"))) {
-            return (String)saved.get("ca");
-        }
-        return AcmeStateService.DEFAULT_CA;
-    }
-
-    private static Map<String, Object> toCnameState(Map<String, Object> record) {
-        if (record == null) {
-            return null;
-        }
-        Map<String, Object> cname = new LinkedHashMap<>();
-        String hostRecord = stringValue(record.get("hostRecord"));
-        cname.put("hostRecord", hostRecord != null ? hostRecord : CNAME_HOST_RECORD);
-        cname.put("recordValue", stringValue(record.get("recordValue")));
-        String status = stringValue(record.get("status"));
-        cname.put("status", status);
-        cname.put("verified", CNAME_STATUS_VERIFIED.equals(status));
-        return cname;
     }
 
     private static List<String> parseDomains(Object value) {
@@ -503,6 +354,41 @@ public class AcmeController {
         return ca;
     }
 
+    private static String parseDelegationZone(Object value) {
+        if (value == null) {
+            return AcmeStateService.DEFAULT_DELEGATION_ZONE;
+        }
+        if (!(value instanceof String)) {
+            throw new ValidationException("delegationZone must be a string.");
+        }
+        String zone = StringUtils.trimToNull(((String)value).toLowerCase());
+        if (zone == null) {
+            return AcmeStateService.DEFAULT_DELEGATION_ZONE;
+        }
+        if (zone.startsWith("*.") || zone.length() > DOMAIN_MAX_LENGTH
+            || !DOMAIN_PATTERN.matcher(zone).matches()) {
+            throw new ValidationException("Invalid delegationZone: " + value);
+        }
+        return zone;
+    }
+
+    private static String parsePublicIp(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof String)) {
+            throw new ValidationException("publicIp must be a string.");
+        }
+        String ip = StringUtils.trimToNull((String)value);
+        if (ip == null) {
+            return null;
+        }
+        if (!AcmeStateService.isIpv4(ip)) {
+            throw new ValidationException("publicIp must be a valid IPv4 address.");
+        }
+        return ip;
+    }
+
     private static Boolean parseOptionalBoolean(Object value, String field) {
         if (value == null) {
             return null;
@@ -522,9 +408,5 @@ public class AcmeController {
         Object existing = state.get("message");
         state.put("message",
             existing == null || StringUtils.isBlank(String.valueOf(existing)) ? message : existing + " " + message);
-    }
-
-    private static String stringValue(Object value) {
-        return value != null ? StringUtils.trimToNull(String.valueOf(value)) : null;
     }
 }

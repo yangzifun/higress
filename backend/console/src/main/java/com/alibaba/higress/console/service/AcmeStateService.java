@@ -12,18 +12,32 @@
  */
 package com.alibaba.higress.console.service;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
+import java.util.Set;
+import java.util.function.Consumer;
 
+import javax.annotation.PostConstruct;
 import javax.annotation.Resource;
 
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
 
+import com.alibaba.higress.console.util.CertificateUtil;
 import com.alibaba.higress.sdk.exception.BusinessException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -31,36 +45,54 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Persists the console-managed ACME setup (domains, CA, certd pipeline id, autoListen) as JSON in the console
- * ConfigMap via {@link ConfigService}, and builds/inspects the certd pipeline content schema around the
- * CertApply step.
+ * Persists the native ACME engine state (domains, CA, delegation zone, public IP, autoListen, enabled, account
+ * Secret reference, current DNS-01 TXT values, issuance status and last certificate) as JSON under the
+ * {@code acme.native} key of the console ConfigMap via {@link ConfigService}.
+ *
+ * <p>
+ * The built-in DNS server ({@link AcmeDnsServer}) reads the delegation zone, public IP and TXT values from
+ * volatile caches refreshed on every write, so answering DNS queries never touches the Kubernetes API.
+ * </p>
  */
 @Slf4j
 @Service
 public class AcmeStateService {
 
-    public static final String CONFIG_KEY = "certd.acme";
+    public static final String CONFIG_KEY = "acme.native";
     public static final String DEFAULT_CA = "letsencrypt";
     public static final String STAGING_CA = "letsencrypt_staging";
-    public static final String PIPELINE_TITLE = "higress-console-acme";
-    public static final String AUTO_RENEW_CRON = "0 0 3 * * *";
+    public static final String DEFAULT_DELEGATION_ZONE = "acme.sunglowsec.com";
     public static final int DEFAULT_RENEW_DAYS = 30;
-    private static final String CERT_APPLY_STEP_TYPE = "CertApply";
-    private static final String CHALLENGE_TYPE_CNAME = "cname";
-    // certd's stock schema titles are Chinese; Unicode escapes keep the source ASCII-only per checkstyle.
-    /** Stage title: "zheng shu shen qing jie duan" (certificate application stage). */
-    private static final String STAGE_TITLE = "\u8bc1\u4e66\u7533\u8bf7\u9636\u6bb5";
-    /** Step title: "shen qing zheng shu" (apply for certificate). */
-    private static final String STEP_TITLE = "\u7533\u8bf7\u8bc1\u4e66";
-    /** Timer trigger title: "ding shi chu fa" (scheduled trigger). */
-    private static final String TIMER_TRIGGER_TITLE = "\u5b9a\u65f6\u89e6\u53d1";
+    public static final String STATUS_IDLE = "idle";
+    public static final String STATUS_ISSUING = "issuing";
+    public static final String STATUS_OK = "ok";
+    public static final String STATUS_ERROR = "error";
+
+    private static final String[] PUBLIC_RESOLVERS = {"223.5.5.5", "8.8.8.8"};
+    private static final int DNS_TIMEOUT_MILLIS = 5000;
+    private static final int HTTP_TIMEOUT_MILLIS = 5000;
+    private static final String CHALLENGE_PREFIX = "_acme-challenge.";
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     private ConfigService configService;
+
+    private volatile String currentTxt;
+
+    private volatile List<String> currentTxtValues = Collections.emptyList();
+
+    private volatile String delegationZone = DEFAULT_DELEGATION_ZONE;
+
+    private volatile String publicIp = "";
 
     @Resource
     public void setConfigService(ConfigService configService) {
         this.configService = configService;
+    }
+
+    @PostConstruct
+    public void refreshCache() {
+        applyCache(readState());
     }
 
     /**
@@ -74,21 +106,27 @@ public class AcmeStateService {
             log.warn("Failed to read ACME state from console config: {}", e.getMessage());
             return null;
         }
-        Map<String, Object> state = CertdClientService.parseJsonObject(json);
+        Map<String, Object> state = parseJsonObject(json);
         if (state == null && StringUtils.isNotBlank(json)) {
             log.warn("ACME state in console config is not valid JSON; ignoring it.");
         }
         return state;
     }
 
-    public void writeState(List<String> domains, String ca, Object pipelineId, Object acmeAccountAccessId,
-        boolean autoListen) {
-        Map<String, Object> state = new LinkedHashMap<>();
-        state.put("domains", domains);
-        state.put("ca", ca);
-        state.put("pipelineId", pipelineId);
-        state.put("acmeAccountAccessId", acmeAccountAccessId);
-        state.put("autoListen", autoListen);
+    /**
+     * Whether the console ConfigMap can be read; used by the controller to degrade to writable=false.
+     */
+    public boolean isConfigAccessible() {
+        try {
+            configService.getString(CONFIG_KEY);
+            return true;
+        } catch (Exception e) {
+            log.warn("Console config is not accessible: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    public synchronized void writeState(Map<String, Object> state) {
         String json;
         try {
             json = JSON_MAPPER.writeValueAsString(state);
@@ -96,96 +134,256 @@ public class AcmeStateService {
             throw new BusinessException("Failed to serialize ACME state.", e);
         }
         configService.setConfig(CONFIG_KEY, json);
+        applyCache(state);
     }
 
     /**
-     * autoListen defaults to true when unset.
+     * Persist the setup configuration, keeping existing flags/status/TXT values untouched.
      */
-    public static boolean isAutoListen(Map<String, Object> state) {
-        if (state == null) {
-            return true;
-        }
-        Object value = state.get("autoListen");
-        return !(value instanceof Boolean) || (Boolean)value;
+    public synchronized void saveConfig(List<String> domains, String ca, String zone, String ip) {
+        mutate(state -> {
+            state.put("domains", domains);
+            state.put("ca", ca);
+            state.put("delegationZone", zone);
+            state.put("publicIp", ip != null ? ip : "");
+            if (!(state.get("autoListen") instanceof Boolean)) {
+                state.put("autoListen", true);
+            }
+            if (!(state.get("enabled") instanceof Boolean)) {
+                state.put("enabled", true);
+            }
+            if (!(state.get("status") instanceof String)) {
+                state.put("status", STATUS_IDLE);
+            }
+        });
     }
 
-    public Map<String, Object> parseContent(String content) {
-        return CertdClientService.parseJsonObject(content);
+    public synchronized void setAccountSecret(String accountSecret) {
+        mutate(state -> state.put("accountSecret", accountSecret));
     }
 
-    public String toJson(Map<String, Object> content) {
-        try {
-            return JSON_MAPPER.writeValueAsString(content);
-        } catch (JsonProcessingException e) {
-            throw new BusinessException("Failed to serialize ACME pipeline content.", e);
-        }
+    public synchronized void setAutoFlags(boolean enabled, Boolean autoListen) {
+        mutate(state -> {
+            state.put("enabled", enabled);
+            if (autoListen != null) {
+                state.put("autoListen", autoListen);
+            }
+        });
     }
 
-    public String buildContent(List<String> domains, String ca, Object acmeAccountAccessId, boolean autoEnabled) {
-        return toJson(buildContentMap(domains, ca, acmeAccountAccessId, autoEnabled));
+    public synchronized void setStatus(String status, String lastError) {
+        mutate(state -> {
+            state.put("status", status);
+            state.put("lastError", lastError);
+        });
+    }
+
+    public synchronized void setLastCert(Map<String, Object> lastCert) {
+        mutate(state -> state.put("lastCert", lastCert));
+    }
+
+    public synchronized void setVerification(boolean cnameVerified, boolean nsVerified) {
+        mutate(state -> {
+            state.put("cnameVerified", cnameVerified);
+            state.put("nsVerified", nsVerified);
+        });
     }
 
     /**
-     * Build the full certd pipeline content: one stage, one task, one CertApply step with CNAME-01 challenge,
-     * plus an optional daily timer trigger.
+     * Publish the DNS-01 TXT values for the built-in DNS server. The first value is exposed as
+     * {@link #getCurrentTxt()}; all values are answered as separate TXT records so multi-domain orders work.
      */
-    public Map<String, Object> buildContentMap(List<String> domains, String ca, Object acmeAccountAccessId,
-        boolean autoEnabled) {
-        Map<String, Object> input = new LinkedHashMap<>();
-        input.put("domains", domains);
-        input.put("challengeType", CHALLENGE_TYPE_CNAME);
-        input.put("sslProvider", ca);
-        input.put("acmeAccountAccessId", acmeAccountAccessId);
-        input.put("renewDays", DEFAULT_RENEW_DAYS);
-        input.put("waitDnsDiffuseTime", 30);
-        input.put("maxCheckRetryCount", 6);
-        input.put("domainsVerifyPlan", buildDomainsVerifyPlan(domains));
-
-        Map<String, Object> step = new LinkedHashMap<>();
-        step.put("id", newId());
-        step.put("title", STEP_TITLE);
-        step.put("runnableType", "step");
-        step.put("type", CERT_APPLY_STEP_TYPE);
-        step.put("strategy", Collections.singletonMap("runStrategy", 0));
-        step.put("input", input);
-
-        Map<String, Object> task = new LinkedHashMap<>();
-        task.put("id", newId());
-        task.put("title", PIPELINE_TITLE);
-        task.put("runnableType", "task");
-        task.put("steps", Collections.singletonList(step));
-
-        Map<String, Object> stage = new LinkedHashMap<>();
-        stage.put("id", newId());
-        stage.put("title", STAGE_TITLE);
-        stage.put("maxTaskCount", 1);
-        stage.put("runnableType", "stage");
-        stage.put("tasks", Collections.singletonList(task));
-
-        Map<String, Object> content = new LinkedHashMap<>();
-        content.put("title", PIPELINE_TITLE);
-        content.put("runnableType", "pipeline");
-        content.put("stages", Collections.singletonList(stage));
-        content.put("triggers",
-            autoEnabled ? new ArrayList<>(Collections.singletonList(buildTimerTrigger(null))) : new ArrayList<>());
-        content.put("notifications", new ArrayList<>());
-        return content;
-    }
-
-    /**
-     * certd's CertApply step requires input.domainsVerifyPlan keyed by the primary domain of each requested
-     * domain, e.g. {"sunglowsec.com": {"type": "cname"}}; a missing entry fails the run with
-     * "Cannot read properties of undefined (reading '&lt;domain&gt;')".
-     */
-    public Map<String, Object> buildDomainsVerifyPlan(List<String> domains) {
-        Map<String, Object> plan = new LinkedHashMap<>();
-        for (String domain : domains) {
-            String primary = primaryDomain(domain);
-            if (primary != null) {
-                plan.put(primary, Collections.singletonMap("type", CHALLENGE_TYPE_CNAME));
+    public synchronized void setCurrentTxtValues(List<String> values) {
+        List<String> copy = new ArrayList<>();
+        if (values != null) {
+            for (String value : values) {
+                if (StringUtils.isNotBlank(value) && !copy.contains(value)) {
+                    copy.add(value);
+                }
             }
         }
-        return plan;
+        mutate(state -> {
+            state.put("currentTxt", copy.isEmpty() ? null : copy.get(0));
+            state.put("currentTxtValues", copy);
+        });
+    }
+
+    public String getCurrentTxt() {
+        return currentTxt;
+    }
+
+    public List<String> getCurrentTxtValues() {
+        return currentTxtValues;
+    }
+
+    public String getDelegationZone() {
+        return delegationZone;
+    }
+
+    public String getPublicIp() {
+        return publicIp;
+    }
+
+    /**
+     * Build the DNS records the user must create at their DNS provider: NS delegation of the challenge zone,
+     * the ns1 glue A record, and one CNAME per distinct primary domain aliasing its DNS-01 challenge name to
+     * the delegated zone.
+     */
+    public List<Map<String, Object>> dnsRecords() {
+        Map<String, Object> state = readState();
+        String zone = delegationZone(state);
+        String ip = publicIp(state);
+        List<Map<String, Object>> records = new ArrayList<>();
+        records.add(dnsRecord(zone, "NS", "ns1." + zone,
+            "NS delegation: delegate the ACME challenge zone to the console's built-in DNS server."));
+        records.add(dnsRecord("ns1." + zone, "A", ip,
+            "Glue record: public IP of the host running the console (forward host port 53 to container 5353)."));
+        for (String primary : distinctPrimaryDomains(domains(state))) {
+            records.add(dnsRecord(CHALLENGE_PREFIX + primary, "CNAME", CHALLENGE_PREFIX + zone,
+                "CNAME alias: point the DNS-01 challenge of " + primary + " to the delegated zone."));
+        }
+        return records;
+    }
+
+    private static Map<String, Object> dnsRecord(String host, String type, String value, String purpose) {
+        Map<String, Object> record = new LinkedHashMap<>();
+        record.put("host", host);
+        record.put("type", type);
+        record.put("value", value != null ? value : "");
+        record.put("purpose", purpose);
+        return record;
+    }
+
+    /**
+     * Verify the user-configured DNS records through public resolvers (223.5.5.5 or 8.8.8.8): the challenge
+     * CNAME must point at the delegated zone and the zone must be delegated to ns1. Results are persisted.
+     */
+    public Map<String, Object> verify() {
+        Map<String, Object> state = readState();
+        String zone = delegationZone(state);
+        boolean cnameVerified = false;
+        for (String primary : distinctPrimaryDomains(domains(state))) {
+            if (queryResolvers(CHALLENGE_PREFIX + primary, AcmeDnsServer.TYPE_CNAME, CHALLENGE_PREFIX + zone)) {
+                cnameVerified = true;
+            }
+        }
+        boolean nsVerified = queryResolvers(zone, AcmeDnsServer.TYPE_NS, "ns1." + zone);
+        setVerification(cnameVerified, nsVerified);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("cnameVerified", cnameVerified);
+        result.put("nsVerified", nsVerified);
+        return result;
+    }
+
+    /**
+     * Query every public resolver until one answers with a record of the given type whose value matches.
+     */
+    private boolean queryResolvers(String name, int type, String expectedValue) {
+        for (String resolver : PUBLIC_RESOLVERS) {
+            try (DatagramSocket socket = new DatagramSocket()) {
+                socket.setSoTimeout(DNS_TIMEOUT_MILLIS);
+                byte[] query = AcmeDnsServer.buildQuery(RANDOM.nextInt(0xFFFF), name, type);
+                InetAddress address = InetAddress.getByName(resolver);
+                socket.send(new DatagramPacket(query, query.length, address, 53));
+                byte[] buffer = new byte[4096];
+                DatagramPacket response = new DatagramPacket(buffer, buffer.length);
+                socket.receive(response);
+                AcmeDnsServer.DnsMessage message =
+                    AcmeDnsServer.parseMessage(response.getData(), response.getLength());
+                if (message == null) {
+                    continue;
+                }
+                for (AcmeDnsServer.DnsAnswer answer : message.answers) {
+                    if (answer.type == type && expectedValue.equalsIgnoreCase(answer.value)) {
+                        log.info("ACME verify: {} record for {} confirmed via resolver {}.", typeName(type), name,
+                            resolver);
+                        return true;
+                    }
+                }
+            } catch (IOException e) {
+                log.warn("ACME verify: resolver {} failed for {} ({}): {}", resolver, name, typeName(type),
+                    e.getMessage());
+            }
+        }
+        return false;
+    }
+
+    private static String typeName(int type) {
+        if (type == AcmeDnsServer.TYPE_CNAME) {
+            return "CNAME";
+        }
+        if (type == AcmeDnsServer.TYPE_NS) {
+            return "NS";
+        }
+        return String.valueOf(type);
+    }
+
+    /**
+     * Detect the outbound public IPv4 via ifconfig.me or api.ipify.org (5s timeout each). Returns null when
+     * both fail, leaving the field for the user to fill in.
+     */
+    public String detectPublicIp() {
+        String[] endpoints = {"https://ifconfig.me/ip", "https://api.ipify.org"};
+        for (String endpoint : endpoints) {
+            try {
+                HttpURLConnection connection = (HttpURLConnection)new URL(endpoint).openConnection();
+                try {
+                    connection.setRequestMethod("GET");
+                    connection.setConnectTimeout(HTTP_TIMEOUT_MILLIS);
+                    connection.setReadTimeout(HTTP_TIMEOUT_MILLIS);
+                    connection.setRequestProperty("User-Agent", "curl/8.0");
+                    connection.setRequestProperty("Accept", "text/plain");
+                    if (connection.getResponseCode() != HttpURLConnection.HTTP_OK) {
+                        continue;
+                    }
+                    String body = readStream(connection.getInputStream()).trim();
+                    if (isIpv4(body)) {
+                        log.info("ACME: detected public IP {} via {}.", body, endpoint);
+                        return body;
+                    }
+                } finally {
+                    connection.disconnect();
+                }
+            } catch (IOException e) {
+                log.warn("ACME: public IP detection via {} failed: {}", endpoint, e.getMessage());
+            }
+        }
+        return null;
+    }
+
+    public static boolean isIpv4(String value) {
+        if (StringUtils.isBlank(value)) {
+            return false;
+        }
+        String[] parts = value.trim().split("\\.");
+        if (parts.length != 4) {
+            return false;
+        }
+        for (String part : parts) {
+            if (!part.matches("\\d{1,3}")) {
+                return false;
+            }
+            int octet = Integer.parseInt(part);
+            if (octet < 0 || octet > 255) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String readStream(InputStream stream) throws IOException {
+        if (stream == null) {
+            return "";
+        }
+        try (InputStream in = stream) {
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            byte[] chunk = new byte[1024];
+            int read;
+            while ((read = in.read(chunk)) != -1) {
+                buffer.write(chunk, 0, read);
+            }
+            return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
+        }
     }
 
     /**
@@ -207,118 +405,118 @@ public class AcmeStateService {
         return labels[labels.length - 2] + "." + labels[labels.length - 1];
     }
 
+    public static List<String> distinctPrimaryDomains(List<String> domains) {
+        Set<String> primaries = new LinkedHashSet<>();
+        for (String domain : domains) {
+            String primary = primaryDomain(domain);
+            if (primary != null) {
+                primaries.add(primary);
+            }
+        }
+        return new ArrayList<>(primaries);
+    }
+
+    public static List<String> domains(Map<String, Object> state) {
+        return state != null ? CertificateUtil.normalizeDomains(state.get("domains")) : Collections.<String>emptyList();
+    }
+
+    public static String ca(Map<String, Object> state) {
+        if (state != null && state.get("ca") instanceof String && StringUtils.isNotBlank((String)state.get("ca"))) {
+            return (String)state.get("ca");
+        }
+        return DEFAULT_CA;
+    }
+
+    public static String delegationZone(Map<String, Object> state) {
+        if (state != null && state.get("delegationZone") instanceof String
+            && StringUtils.isNotBlank((String)state.get("delegationZone"))) {
+            return StringUtils.lowerCase(((String)state.get("delegationZone")).trim());
+        }
+        return DEFAULT_DELEGATION_ZONE;
+    }
+
+    public static String publicIp(Map<String, Object> state) {
+        if (state != null && state.get("publicIp") instanceof String) {
+            return StringUtils.trimToEmpty((String)state.get("publicIp"));
+        }
+        return "";
+    }
+
     /**
-     * Locate the CertApply step's input map inside a pipeline content, or null when absent.
+     * autoListen defaults to true when unset.
      */
+    public static boolean isAutoListen(Map<String, Object> state) {
+        if (state == null) {
+            return true;
+        }
+        Object value = state.get("autoListen");
+        return !(value instanceof Boolean) || (Boolean)value;
+    }
+
+    public static boolean isEnabled(Map<String, Object> state) {
+        return state != null && Boolean.TRUE.equals(state.get("enabled"));
+    }
+
+    public static String status(Map<String, Object> state) {
+        if (state != null && state.get("status") instanceof String
+            && StringUtils.isNotBlank((String)state.get("status"))) {
+            return (String)state.get("status");
+        }
+        return STATUS_IDLE;
+    }
+
+    public static String lastError(Map<String, Object> state) {
+        return state != null && state.get("lastError") instanceof String ? (String)state.get("lastError") : null;
+    }
+
     @SuppressWarnings("unchecked")
-    public Map<String, Object> getCertApplyInput(Map<String, Object> content) {
-        if (content == null || !(content.get("stages") instanceof List)) {
+    public static Map<String, Object> lastCert(Map<String, Object> state) {
+        return state != null && state.get("lastCert") instanceof Map ? (Map<String, Object>)state.get("lastCert")
+            : null;
+    }
+
+    public static boolean boolValue(Map<String, Object> state, String key) {
+        return state != null && Boolean.TRUE.equals(state.get(key));
+    }
+
+    private synchronized void mutate(Consumer<Map<String, Object>> changes) {
+        Map<String, Object> state = readState();
+        if (state == null) {
+            state = new LinkedHashMap<>();
+        }
+        changes.accept(state);
+        writeState(state);
+    }
+
+    private void applyCache(Map<String, Object> state) {
+        currentTxt = state != null && state.get("currentTxt") instanceof String
+            ? StringUtils.trimToNull((String)state.get("currentTxt")) : null;
+        List<String> values = new ArrayList<>();
+        if (state != null && state.get("currentTxtValues") instanceof List) {
+            for (Object item : (List<?>)state.get("currentTxtValues")) {
+                if (item instanceof String && StringUtils.isNotBlank((String)item)) {
+                    values.add((String)item);
+                }
+            }
+        }
+        if (values.isEmpty() && currentTxt != null) {
+            values.add(currentTxt);
+        }
+        currentTxtValues = Collections.unmodifiableList(values);
+        delegationZone = delegationZone(state);
+        publicIp = publicIp(state);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> parseJsonObject(String json) {
+        if (StringUtils.isBlank(json)) {
             return null;
         }
-        for (Object stageObject : (List<?>)content.get("stages")) {
-            if (!(stageObject instanceof Map)) {
-                continue;
-            }
-            Object tasks = ((Map<String, Object>)stageObject).get("tasks");
-            if (!(tasks instanceof List)) {
-                continue;
-            }
-            for (Object taskObject : (List<?>)tasks) {
-                if (!(taskObject instanceof Map)) {
-                    continue;
-                }
-                Object steps = ((Map<String, Object>)taskObject).get("steps");
-                if (!(steps instanceof List)) {
-                    continue;
-                }
-                for (Object stepObject : (List<?>)steps) {
-                    if (!(stepObject instanceof Map)) {
-                        continue;
-                    }
-                    Map<String, Object> step = (Map<String, Object>)stepObject;
-                    if (CERT_APPLY_STEP_TYPE.equals(step.get("type")) && step.get("input") instanceof Map) {
-                        return (Map<String, Object>)step.get("input");
-                    }
-                }
-            }
-        }
-        return null;
-    }
-
-    public List<String> getContentDomains(Map<String, Object> content) {
-        Map<String, Object> input = getCertApplyInput(content);
-        return input != null ? CertdClientService.normalizeDomains(input.get("domains"))
-            : Collections.<String>emptyList();
-    }
-
-    public String getContentCa(Map<String, Object> content) {
-        Map<String, Object> input = getCertApplyInput(content);
-        if (input == null) {
+        try {
+            Object parsed = JSON_MAPPER.readValue(json, Object.class);
+            return parsed instanceof Map ? (Map<String, Object>)parsed : null;
+        } catch (IOException e) {
             return null;
         }
-        Object ca = input.get("sslProvider");
-        return ca instanceof String ? StringUtils.trimToNull((String)ca) : null;
-    }
-
-    public int getContentRenewDays(Map<String, Object> content) {
-        Map<String, Object> input = getCertApplyInput(content);
-        if (input != null && input.get("renewDays") instanceof Number) {
-            int renewDays = ((Number)input.get("renewDays")).intValue();
-            if (renewDays > 0 && renewDays <= 365) {
-                return renewDays;
-            }
-        }
-        return DEFAULT_RENEW_DAYS;
-    }
-
-    /**
-     * Auto-renewal is enabled when the content carries a timer trigger.
-     */
-    @SuppressWarnings("unchecked")
-    public boolean isAutoEnabled(Map<String, Object> content) {
-        if (content == null || !(content.get("triggers") instanceof List)) {
-            return false;
-        }
-        for (Object trigger : (List<?>)content.get("triggers")) {
-            if (trigger instanceof Map && "timer".equals(((Map<String, Object>)trigger).get("type"))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * Enable: a single timer trigger with the standard daily cron (keeping an existing timer id when present).
-     * Disable: an empty triggers list.
-     */
-    @SuppressWarnings("unchecked")
-    public void setAutoEnabled(Map<String, Object> content, boolean enabled) {
-        if (!enabled) {
-            content.put("triggers", new ArrayList<>());
-            return;
-        }
-        Object existingId = null;
-        if (content.get("triggers") instanceof List) {
-            for (Object trigger : (List<?>)content.get("triggers")) {
-                if (trigger instanceof Map && "timer".equals(((Map<String, Object>)trigger).get("type"))) {
-                    existingId = ((Map<String, Object>)trigger).get("id");
-                    break;
-                }
-            }
-        }
-        content.put("triggers", new ArrayList<>(Collections.singletonList(buildTimerTrigger(existingId))));
-    }
-
-    private Map<String, Object> buildTimerTrigger(Object existingId) {
-        Map<String, Object> trigger = new LinkedHashMap<>();
-        trigger.put("id", existingId != null ? existingId : newId());
-        trigger.put("title", TIMER_TRIGGER_TITLE);
-        trigger.put("type", "timer");
-        trigger.put("props", Collections.singletonMap("cron", AUTO_RENEW_CRON));
-        return trigger;
-    }
-
-    private static String newId() {
-        return UUID.randomUUID().toString();
     }
 }

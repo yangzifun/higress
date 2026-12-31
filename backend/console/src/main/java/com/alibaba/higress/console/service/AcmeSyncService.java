@@ -15,9 +15,14 @@ package com.alibaba.higress.console.service;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+import javax.annotation.PreDestroy;
 import javax.annotation.Resource;
 
 import org.apache.commons.lang3.StringUtils;
@@ -35,18 +40,16 @@ import com.alibaba.higress.sdk.service.TlsCertificateService;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Periodic ACME deployment sync:
+ * Native ACME issuance orchestration and periodic sync (no third-party certificate service involved):
  *
  * <ul>
- * <li>When auto-renewal is enabled and certd holds a certificate newer than the one in the target TLS Secret,
- * deploy it via {@link TlsCertificateService} (update, or add when the Secret is still missing).</li>
- * <li>When autoListen is enabled, ensure every pipeline domain (wildcard and apex alike) exists as a console
- * Domain with HTTPS enabled and bound to the target Secret, using {@link DomainService} only.</li>
- * <li>Fallback issuance: when the Secret's certificate expires within renewDays and certd has nothing newer,
- * trigger the pipeline outside certd's own cron.</li>
- * <li>Cleanup: delete only already-expired ACME-managed certificates (console Secrets whose name carries the
- * acme marker or equals the target Secret, and certd certificates matching the ACME domains). Certificates
- * that are merely close to expiry are always kept.</li>
+ * <li>{@link #issueAsync()} runs {@link AcmeClientService#issue} on a background thread, deploys the result into
+ * the target TLS Secret via {@link TlsCertificateService}, ensures HTTPS domain listeners when autoListen is on,
+ * and records status ok/error plus lastCert in {@link AcmeStateService}. Shared by POST /issue and the scheduler.</li>
+ * <li>Every 10 minutes: when enabled and the target Secret's certificate is missing or expires within
+ * renewDays (30), trigger the same asynchronous issuance path.</li>
+ * <li>Cleanup: delete only already-expired ACME-managed console certificates (Secrets whose name carries the
+ * acme marker or equals the target Secret). Certificates merely close to expiry are always kept.</li>
  * </ul>
  */
 @Slf4j
@@ -57,25 +60,36 @@ public class AcmeSyncService {
     private static final long MILLIS_PER_DAY = 24L * 60 * 60 * 1000;
     private static final String ACME_NAME_MARKER = "acme";
 
-    @Value("${higress.certd.sync-enabled:true}")
+    @Value("${higress.acme.sync-enabled:true}")
     private boolean syncEnabled = true;
 
-    private CertdClientService certdClientService;
+    @Value("${higress.acme.target-secret:cert-ny5jx0l661p07m6p}")
+    private String targetSecret = "cert-ny5jx0l661p07m6p";
 
     private AcmeStateService acmeStateService;
+
+    private AcmeClientService acmeClientService;
 
     private TlsCertificateService tlsCertificateService;
 
     private DomainService domainService;
 
-    @Resource
-    public void setCertdClientService(CertdClientService certdClientService) {
-        this.certdClientService = certdClientService;
-    }
+    private final AtomicBoolean issuing = new AtomicBoolean(false);
+
+    private final ExecutorService issueExecutor = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "acme-issue");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     @Resource
     public void setAcmeStateService(AcmeStateService acmeStateService) {
         this.acmeStateService = acmeStateService;
+    }
+
+    @Resource
+    public void setAcmeClientService(AcmeClientService acmeClientService) {
+        this.acmeClientService = acmeClientService;
     }
 
     @Resource
@@ -86,6 +100,106 @@ public class AcmeSyncService {
     @Resource
     public void setDomainService(DomainService domainService) {
         this.domainService = domainService;
+    }
+
+    public String getTargetSecret() {
+        return targetSecret;
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        issueExecutor.shutdownNow();
+    }
+
+    /**
+     * Start an asynchronous issuance using the persisted configuration. Returns false when ACME is not set up
+     * or another issuance is already running; the caller surfaces that through the status message.
+     */
+    public boolean issueAsync() {
+        Map<String, Object> saved = acmeStateService.readState();
+        List<String> domains = AcmeStateService.domains(saved);
+        if (domains.isEmpty()) {
+            return false;
+        }
+        if (!issuing.compareAndSet(false, true)) {
+            log.info("ACME issuance skipped: another issuance is already running.");
+            return false;
+        }
+        String ca = AcmeStateService.ca(saved);
+        boolean autoListen = AcmeStateService.isAutoListen(saved);
+        try {
+            acmeStateService.setStatus(AcmeStateService.STATUS_ISSUING, null);
+        } catch (Exception e) {
+            issuing.set(false);
+            throw e;
+        }
+        issueExecutor.submit(() -> {
+            try {
+                doIssue(domains, ca, autoListen);
+            } finally {
+                issuing.set(false);
+            }
+        });
+        return true;
+    }
+
+    public boolean isIssuing() {
+        return issuing.get();
+    }
+
+    private void doIssue(List<String> domains, String ca, boolean autoListen) {
+        try {
+            Map<String, Object> result = acmeClientService.issue(domains, ca);
+            deployCertificate(result);
+            if (autoListen) {
+                List<String> listenerErrors = ensureDomainListeners(domains);
+                if (!listenerErrors.isEmpty()) {
+                    log.warn("ACME issuance succeeded but some domain listeners failed: {}",
+                        String.join(" ", listenerErrors));
+                }
+            }
+            Map<String, Object> lastCert = new LinkedHashMap<>();
+            lastCert.put("notAfter", result.get("notAfter"));
+            lastCert.put("domains", result.get("domains"));
+            lastCert.put("issuer", result.get("issuer"));
+            acmeStateService.setLastCert(lastCert);
+            acmeStateService.setStatus(AcmeStateService.STATUS_OK, null);
+            log.info("ACME issuance completed and deployed to secret {} (notAfter={}).", targetSecret,
+                result.get("notAfter"));
+        } catch (Exception e) {
+            log.error("ACME issuance failed for domains {}.", domains, e);
+            try {
+                acmeStateService.setStatus(AcmeStateService.STATUS_ERROR, e.getMessage());
+            } catch (Exception stateError) {
+                log.warn("Failed to persist the ACME error status: {}", stateError.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Deploy the issued certificate into the target TLS Secret (update, or add when the Secret is missing).
+     */
+    private void deployCertificate(Map<String, Object> result) {
+        String crt = result.get("crt") instanceof String ? (String)result.get("crt") : null;
+        String key = result.get("key") instanceof String ? (String)result.get("key") : null;
+        if (StringUtils.isBlank(crt) || StringUtils.isBlank(key)) {
+            throw new IllegalStateException("ACME issuance returned no certificate/key.");
+        }
+        TlsCertificate current = tlsCertificateService.query(targetSecret);
+        TlsCertificate update = new TlsCertificate();
+        update.setName(targetSecret);
+        update.setCert(crt);
+        update.setKey(key);
+        if (current == null) {
+            tlsCertificateService.add(update);
+            log.info("ACME: created TLS secret {} with the issued certificate (notAfter={}).", targetSecret,
+                result.get("notAfter"));
+        } else {
+            update.setVersion(current.getVersion());
+            tlsCertificateService.update(update);
+            log.info("ACME: updated TLS secret {} with the issued certificate (notAfter={}).", targetSecret,
+                result.get("notAfter"));
+        }
     }
 
     @Scheduled(fixedDelay = SYNC_INTERVAL_MILLIS)
@@ -101,93 +215,48 @@ public class AcmeSyncService {
     }
 
     private void doSync() {
-        if (!certdClientService.isPasswordConfigured()) {
-            log.debug("ACME sync skipped: certd password is not configured.");
-            return;
-        }
         Map<String, Object> saved = acmeStateService.readState();
         if (saved == null) {
             log.debug("ACME sync skipped: ACME is not set up.");
             return;
         }
-        Object pipelineId = saved.get("pipelineId");
-        List<String> domains = CertdClientService.normalizeDomains(saved.get("domains"));
-        if (pipelineId == null || domains.isEmpty()) {
-            log.debug("ACME sync skipped: incomplete ACME state.");
+        List<String> domains = AcmeStateService.domains(saved);
+        if (domains.isEmpty()) {
+            log.debug("ACME sync skipped: no domains configured.");
             return;
         }
-
-        Map<String, Object> pipeline = certdClientService.getPipelineDetail(pipelineId);
-        if (pipeline == null) {
-            log.warn("ACME sync: certd pipeline {} no longer exists; run setup again.", pipelineId);
-        }
-        Map<String, Object> content = pipeline != null
-            ? acmeStateService.parseContent(stringValue(pipeline.get("content"))) : null;
-        boolean autoEnabled = acmeStateService.isAutoEnabled(content);
-        if (autoEnabled) {
-            List<String> contentDomains = acmeStateService.getContentDomains(content);
-            if (!contentDomains.isEmpty()) {
-                domains = contentDomains;
-            }
-            syncLatestCertificate(pipelineId, domains, acmeStateService.getContentRenewDays(content),
-                AcmeStateService.isAutoListen(saved));
+        if (AcmeStateService.isEnabled(saved)) {
+            renewIfNeeded();
         } else {
-            log.debug("ACME sync: auto-renewal is disabled for pipeline {}; skipping deployment.", pipelineId);
+            log.debug("ACME sync: auto-renewal is disabled; skipping issuance.");
         }
-        cleanupExpiredCertificates(domains);
+        cleanupExpiredCertificates();
     }
 
     /**
-     * Deploy the newest certd certificate when it is newer than the target Secret's current one; otherwise
-     * trigger the pipeline as a fallback when the current certificate is missing or expires within renewDays.
+     * Trigger the asynchronous issuance path when the target Secret's certificate is missing or expires within
+     * renewDays (30 days).
      */
-    private void syncLatestCertificate(Object pipelineId, List<String> domains, int renewDays, boolean autoListen) {
-        Map<String, Object> cert = certdClientService.findLatestMatchingCert(domains);
-        String targetSecret = certdClientService.getTargetSecret();
+    private void renewIfNeeded() {
         TlsCertificate current = tlsCertificateService.query(targetSecret);
         Date currentNotAfter = current != null && current.getValidityEnd() != null
             ? Date.from(current.getValidityEnd().atZone(ZoneId.systemDefault()).toInstant()) : null;
-
-        String crt = cert != null ? stringValue(cert.get("crt")) : null;
-        String key = cert != null ? stringValue(cert.get("key")) : null;
-        Date certNotAfter = cert != null ? CertdClientService.parseNotAfter(cert.get("notAfter")) : null;
-        boolean deployed = false;
-        if (cert != null && StringUtils.isNotBlank(crt) && StringUtils.isNotBlank(key) && certNotAfter != null
-            && (currentNotAfter == null || certNotAfter.after(currentNotAfter))) {
-            TlsCertificate update = new TlsCertificate();
-            update.setName(targetSecret);
-            update.setCert(crt);
-            update.setKey(key);
-            if (current == null) {
-                tlsCertificateService.add(update);
-                log.info("ACME sync: created TLS secret {} with certd certificate {} (notAfter={}).", targetSecret,
-                    cert.get("id"), certNotAfter);
-            } else {
-                update.setVersion(current.getVersion());
-                tlsCertificateService.update(update);
-                log.info("ACME sync: updated TLS secret {} with certd certificate {} (notAfter={}).", targetSecret,
-                    cert.get("id"), certNotAfter);
-            }
-            deployed = true;
-            if (autoListen) {
-                ensureDomainListeners(domains);
-            }
+        boolean missing = current == null || currentNotAfter == null;
+        boolean expiringSoon = currentNotAfter != null && currentNotAfter.getTime() - System.currentTimeMillis()
+            < AcmeStateService.DEFAULT_RENEW_DAYS * MILLIS_PER_DAY;
+        if (!missing && !expiringSoon) {
+            log.debug("ACME sync: secret {} certificate (notAfter={}) is up to date; nothing to do.", targetSecret,
+                currentNotAfter);
+            return;
         }
-        if (!deployed) {
-            boolean missing = current == null || currentNotAfter == null;
-            boolean expiringSoon = currentNotAfter != null
-                && currentNotAfter.getTime() - System.currentTimeMillis() < renewDays * MILLIS_PER_DAY;
-            if (missing || expiringSoon) {
-                Object historyId = certdClientService.triggerPipeline(pipelineId);
-                log.info("ACME sync: secret {} certificate is missing or expires within {} days; triggered pipeline "
-                    + "{} as fallback (historyId={}).", targetSecret, renewDays, pipelineId, historyId);
-                if (autoListen) {
-                    ensureDomainListeners(domains);
-                }
-            } else {
-                log.debug("ACME sync: secret {} certificate (notAfter={}) is up to date; nothing to do.", targetSecret,
-                    currentNotAfter);
-            }
+        if (issuing.get()) {
+            log.debug("ACME sync: issuance already running; skipping this round.");
+            return;
+        }
+        boolean started = issueAsync();
+        if (started) {
+            log.info("ACME sync: secret {} certificate is missing or expires within {} days; started automatic "
+                + "issuance.", targetSecret, AcmeStateService.DEFAULT_RENEW_DAYS);
         }
     }
 
@@ -198,7 +267,6 @@ public class AcmeSyncService {
      */
     public List<String> ensureDomainListeners(List<String> domains) {
         List<String> errors = new ArrayList<>();
-        String targetSecret = certdClientService.getTargetSecret();
         for (String domain : domains) {
             try {
                 Domain existing = domainService.query(domain);
@@ -234,65 +302,38 @@ public class AcmeSyncService {
     }
 
     /**
-     * Delete only already-expired ACME-managed certificates. Console side: Secrets whose name contains the
-     * acme marker or equals the target Secret. certd side: certificates matching the ACME domains. Anything
-     * still valid (even close to expiry) or with an unparseable expiry is kept.
+     * Delete only already-expired ACME-managed console certificates: Secrets whose name contains the acme
+     * marker or equals the target Secret. Anything still valid (even close to expiry) or with an unparseable
+     * expiry is kept.
      */
-    private void cleanupExpiredCertificates(List<String> domains) {
+    private void cleanupExpiredCertificates() {
         Date now = new Date();
-        String targetSecret = certdClientService.getTargetSecret();
         try {
             PaginatedResult<TlsCertificate> certificates = tlsCertificateService.list(new CommonPageQuery());
             List<TlsCertificate> data = certificates != null ? certificates.getData() : null;
-            if (data != null) {
-                for (TlsCertificate certificate : data) {
-                    String name = certificate.getName();
-                    boolean acmeManaged = StringUtils.containsIgnoreCase(name, ACME_NAME_MARKER)
-                        || StringUtils.equals(name, targetSecret);
-                    if (!acmeManaged || certificate.getValidityEnd() == null) {
-                        continue;
-                    }
-                    Date notAfter =
-                        Date.from(certificate.getValidityEnd().atZone(ZoneId.systemDefault()).toInstant());
-                    if (!notAfter.before(now)) {
-                        continue;
-                    }
-                    try {
-                        tlsCertificateService.delete(name);
-                        log.info("ACME cleanup: deleted expired console certificate {} (notAfter={}).", name,
-                            notAfter);
-                    } catch (Exception e) {
-                        log.warn("ACME cleanup: failed to delete expired console certificate {}.", name, e);
-                    }
+            if (data == null) {
+                return;
+            }
+            for (TlsCertificate certificate : data) {
+                String name = certificate.getName();
+                boolean acmeManaged = StringUtils.containsIgnoreCase(name, ACME_NAME_MARKER)
+                    || StringUtils.equals(name, targetSecret);
+                if (!acmeManaged || certificate.getValidityEnd() == null) {
+                    continue;
+                }
+                Date notAfter = Date.from(certificate.getValidityEnd().atZone(ZoneId.systemDefault()).toInstant());
+                if (!notAfter.before(now)) {
+                    continue;
+                }
+                try {
+                    tlsCertificateService.delete(name);
+                    log.info("ACME cleanup: deleted expired console certificate {} (notAfter={}).", name, notAfter);
+                } catch (Exception e) {
+                    log.warn("ACME cleanup: failed to delete expired console certificate {}.", name, e);
                 }
             }
         } catch (Exception e) {
             log.warn("ACME cleanup: failed to list console certificates.", e);
         }
-        try {
-            for (Map<String, Object> cert : certdClientService.listCerts()) {
-                List<String> certDomains = CertdClientService.normalizeDomains(cert.get("domains"));
-                if (!CertdClientService.matchesAny(certDomains, domains)) {
-                    continue;
-                }
-                Date notAfter = CertdClientService.resolveNotAfter(cert);
-                Object certId = cert.get("id");
-                if (notAfter == null || certId == null || !notAfter.before(now)) {
-                    continue;
-                }
-                try {
-                    certdClientService.deleteCert(certId);
-                    log.info("ACME cleanup: deleted expired certd certificate {} (notAfter={}).", certId, notAfter);
-                } catch (Exception e) {
-                    log.warn("ACME cleanup: failed to delete expired certd certificate {}.", certId, e);
-                }
-            }
-        } catch (Exception e) {
-            log.warn("ACME cleanup: failed to clean certd certificates.", e);
-        }
-    }
-
-    private static String stringValue(Object value) {
-        return value != null ? StringUtils.trimToNull(String.valueOf(value)) : null;
     }
 }

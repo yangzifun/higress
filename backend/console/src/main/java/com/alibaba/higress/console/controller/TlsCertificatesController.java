@@ -38,7 +38,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.alibaba.higress.console.controller.dto.PaginatedResponse;
 import com.alibaba.higress.console.controller.dto.Response;
 import com.alibaba.higress.console.controller.util.ControllerUtil;
-import com.alibaba.higress.console.service.CertdClientService;
+import com.alibaba.higress.console.util.CertificateUtil;
 import com.alibaba.higress.sdk.exception.ValidationException;
 import com.alibaba.higress.sdk.model.CommonPageQuery;
 import com.alibaba.higress.sdk.model.PaginatedResult;
@@ -70,11 +70,11 @@ public class TlsCertificatesController {
         if (StringUtils.isBlank(cert)) {
             throw new ValidationException("cert is required.");
         }
-        X509Certificate parsed = CertdClientService.parsePem(cert);
+        X509Certificate parsed = CertificateUtil.parsePem(cert);
         if (parsed == null) {
             throw new ValidationException("Invalid certificate PEM.");
         }
-        List<String> domains = CertdClientService.extractDomains(parsed);
+        List<String> domains = CertificateUtil.extractDomains(parsed);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("name", buildSuggestedName(domains));
         data.put("domains", domains);
@@ -144,7 +144,8 @@ public class TlsCertificatesController {
     @Operation(summary = "Update an existed TLS certificate")
     @ApiResponses(value = {@ApiResponse(responseCode = "200", description = "TLS certificate updated successfully"),
         @ApiResponse(responseCode = "400",
-            description = "TLS certificate data is not valid or TLS certificate name in the URL doesn't match the one in the body."),
+            description = "TLS certificate data is not valid or TLS certificate name in the URL doesn't match "
+                + "the one in the body."),
         @ApiResponse(responseCode = "409", description = "TLS certificate already existed with the same name."),
         @ApiResponse(responseCode = "500", description = "Internal server error")})
     public ResponseEntity<Response<TlsCertificate>> put(@PathVariable("name") @NotBlank String certificateName,

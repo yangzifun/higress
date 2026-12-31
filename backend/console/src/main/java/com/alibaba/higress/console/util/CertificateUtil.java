@@ -12,16 +12,38 @@
  */
 package com.alibaba.higress.console.util;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
+import java.text.ParseException;
+import java.text.SimpleDateFormat;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Date;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 
+import javax.naming.ldap.LdapName;
 import javax.security.auth.x500.X500Principal;
 
+import org.apache.commons.lang3.StringUtils;
 import org.bouncycastle.asn1.ASN1Encodable;
 import org.bouncycastle.asn1.DERSequence;
 import org.bouncycastle.asn1.x509.BasicConstraints;
@@ -39,10 +61,22 @@ import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.bouncycastle.util.io.pem.PemObject;
 import org.bouncycastle.util.io.pem.PemWriter;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import lombok.extern.slf4j.Slf4j;
+
+@Slf4j
 public class CertificateUtil {
 
     public static final String RSA_PRIVATE_KEY_PEM_TYPE = "RSA PRIVATE KEY";
     public static final String CERTIFICATE_PEM_TYPE = "CERTIFICATE";
+    public static final String PRIVATE_KEY_PEM_TYPE = "PRIVATE KEY";
+
+    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+    /** Epoch values below this threshold are seconds, above are milliseconds. */
+    private static final long EPOCH_SECONDS_THRESHOLD = 100000000000L;
+    private static final DateTimeFormatter NOT_AFTER_FORMATTER =
+        DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'").withZone(ZoneId.of("UTC"));
 
     public static KeyPair generateRsaKeyPair(int keySize) throws Exception {
         KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("RSA");
@@ -80,5 +114,171 @@ public class CertificateUtil {
             pemWriter.writeObject(pemObject);
         }
         return stringWriter.toString();
+    }
+
+    /**
+     * Parse the first certificate of a PEM chain; returns null when the content is blank or invalid.
+     */
+    public static X509Certificate parsePem(String pem) {
+        if (StringUtils.isBlank(pem)) {
+            return null;
+        }
+        try {
+            CertificateFactory factory = CertificateFactory.getInstance("X509");
+            return (X509Certificate)factory
+                .generateCertificate(new ByteArrayInputStream(pem.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            log.debug("Failed to parse certificate PEM: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    public static List<String> extractPemDomains(String pem) {
+        X509Certificate certificate = parsePem(pem);
+        return certificate != null ? extractDomains(certificate) : Collections.<String>emptyList();
+    }
+
+    /**
+     * Extract the CN and DNS SANs of a certificate, mirroring KubernetesModelConverter's domain extraction.
+     */
+    public static List<String> extractDomains(X509Certificate certificate) {
+        Set<String> domains = new LinkedHashSet<>();
+        try {
+            LdapName subject = new LdapName(certificate.getSubjectX500Principal().getName());
+            subject.getRdns().stream().filter(rdn -> "CN".equalsIgnoreCase(rdn.getType()) && rdn.getValue() != null)
+                .map(rdn -> rdn.getValue().toString()).findFirst().ifPresent(domains::add);
+        } catch (Exception e) {
+            log.debug("Failed to parse certificate subject: {}", e.getMessage());
+        }
+        try {
+            Collection<List<?>> sans = certificate.getSubjectAlternativeNames();
+            if (sans != null) {
+                for (List<?> san : sans) {
+                    // GeneralName.dNSName == 2; avoid importing sun.security internals.
+                    if (san != null && san.size() >= 2 && Integer.valueOf(2).equals(san.get(0))
+                        && san.get(1) instanceof String) {
+                        domains.add((String)san.get(1));
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.debug("Failed to parse certificate subject alternative names: {}", e.getMessage());
+        }
+        return new ArrayList<>(domains);
+    }
+
+    /**
+     * Normalize a domain list given as a collection, a JSON array string or a delimited string into a
+     * deduplicated, lower-cased list.
+     */
+    public static List<String> normalizeDomains(Object value) {
+        List<String> raw = new ArrayList<>();
+        if (value instanceof Collection) {
+            for (Object item : (Collection<?>)value) {
+                if (item != null) {
+                    raw.add(String.valueOf(item));
+                }
+            }
+        } else if (value instanceof String) {
+            String text = ((String)value).trim();
+            if (text.startsWith("[")) {
+                try {
+                    List<?> parsed = JSON_MAPPER.readValue(text, List.class);
+                    for (Object item : parsed) {
+                        if (item != null) {
+                            raw.add(String.valueOf(item));
+                        }
+                    }
+                } catch (IOException e) {
+                    log.debug("Failed to parse domains JSON: {}", e.getMessage());
+                }
+            } else {
+                Collections.addAll(raw, text.split("[,;\\s]+"));
+            }
+        }
+        Set<String> domains = new LinkedHashSet<>();
+        for (String domain : raw) {
+            String trimmed = StringUtils.trimToNull(domain);
+            if (trimmed != null) {
+                domains.add(trimmed.toLowerCase());
+            }
+        }
+        return new ArrayList<>(domains);
+    }
+
+    /**
+     * Tolerant notAfter parser: epoch seconds/millis, ISO-8601 instants/offsets/local date-times and common
+     * date-time patterns. Returns null when the value cannot be interpreted.
+     */
+    public static Date parseNotAfter(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Date) {
+            return (Date)value;
+        }
+        if (value instanceof Number) {
+            return fromEpoch(((Number)value).longValue());
+        }
+        String text = StringUtils.trimToNull(String.valueOf(value));
+        if (text == null) {
+            return null;
+        }
+        if (text.matches("\\d+")) {
+            return fromEpoch(Long.parseLong(text));
+        }
+        try {
+            return Date.from(Instant.parse(text));
+        } catch (DateTimeParseException ignored) {
+            // Try the next format.
+        }
+        try {
+            return Date.from(OffsetDateTime.parse(text).toInstant());
+        } catch (DateTimeParseException ignored) {
+            // Try the next format.
+        }
+        try {
+            return Date.from(LocalDateTime.parse(text).atZone(ZoneId.systemDefault()).toInstant());
+        } catch (DateTimeParseException ignored) {
+            // Try the next format.
+        }
+        String[] patterns = {"yyyy-MM-dd HH:mm:ss", "yyyy/MM/dd HH:mm:ss", "yyyy-MM-dd", "yyyy/MM/dd"};
+        for (String pattern : patterns) {
+            SimpleDateFormat format = new SimpleDateFormat(pattern);
+            format.setLenient(false);
+            try {
+                return format.parse(text);
+            } catch (ParseException ignored) {
+                // Try the next format.
+            }
+        }
+        return null;
+    }
+
+    private static Date fromEpoch(long value) {
+        if (value <= 0) {
+            return null;
+        }
+        return new Date(value < EPOCH_SECONDS_THRESHOLD ? value * 1000 : value);
+    }
+
+    /**
+     * Format a date as an ISO-8601 UTC instant, e.g. 2026-01-01T00:00:00Z; null stays null.
+     */
+    public static String formatNotAfter(Date date) {
+        return date != null ? NOT_AFTER_FORMATTER.format(date.toInstant()) : null;
+    }
+
+    public static String base64UrlEncode(byte[] data) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(data);
+    }
+
+    public static byte[] sha256(byte[] data) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(data);
+        } catch (Exception e) {
+            // SHA-256 is guaranteed by the JCA specification.
+            throw new IllegalStateException("SHA-256 is not available.", e);
+        }
     }
 }

@@ -3,7 +3,7 @@
 import ChartCard from '@/components/ChartCard';
 import { TlsCertificate, TlsCertificateResponse } from '@/interfaces/tls-certificate';
 import { addTlsCertificate, deleteTlsCertificate, getTlsCertificates, updateTlsCertificate } from '@/services';
-import { AcmeCa, AcmeState, getAcmeState, issueAcme, setAcmeAuto, setupAcme, verifyAcmeCname } from '@/services/acme';
+import { AcmeCa, AcmeState, getAcmeState, issueAcme, setAcmeAuto, setupAcme, verifyAcmeDns } from '@/services/acme';
 import { ExclamationCircleOutlined, RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
@@ -45,6 +45,14 @@ const getValidityStatus = (value?: string) => {
 
 // ---- ACME 自动签发（Let's Encrypt）三步向导：常量与工具 ----
 const DEFAULT_ACME_DOMAIN = '*.sunglowsec.com';
+const DEFAULT_ACME_DELEGATION_ZONE = 'acme.sunglowsec.com';
+
+// 异步签发轮询：每 3s 查询一次 GET，至 status=ok/error，超时 180s。
+const ACME_POLL_INTERVAL_MS = 3000;
+const ACME_POLL_TIMEOUT_MS = 180000;
+
+// DNS 记录类型 Tag 颜色：NS 委托 / glue A / CNAME。
+const ACME_DNS_TYPE_COLORS: Record<string, string> = { NS: 'purple', A: 'geekblue', CNAME: 'cyan' };
 
 const ACME_CA_OPTIONS = [
   { value: 'letsencrypt', label: "生产（Let's Encrypt）" },
@@ -79,12 +87,12 @@ const buildAcmeDomains = (text: string): string[] => {
   return result;
 };
 
-// 由后端状态推导当前步：未 setup→0；已 setup 未 verified→1；已 verified→2。
+// 由后端状态推导当前步：未 setup→0；已 setup 但 CNAME/NS 未全部验证→1；均已验证→2。
 const acmeStepFromState = (res: AcmeState | null): number => {
   if (!res || !res.configured) {
     return 0;
   }
-  if (!res.cname || !res.cname.verified) {
+  if (!res.cnameVerified || !res.nsVerified) {
     return 1;
   }
   return 2;
@@ -166,42 +174,18 @@ const TlsCertificateList: React.FC = () => {
     },
   });
 
-  // ---- ACME 自动签发（Let's Encrypt）三步向导：后端契约见 services/acme.ts ----
+  // ---- ACME 自动签发（Let's Encrypt）三步向导：后端契约见 services/acme.ts（原生 ACME，零第三方） ----
   const [acmeStep, setAcmeStep] = useState(0);
   const [acmeDomainInput, setAcmeDomainInput] = useState(DEFAULT_ACME_DOMAIN);
+  const [acmeDelegationZone, setAcmeDelegationZone] = useState(DEFAULT_ACME_DELEGATION_ZONE); // 委托子域，可选
+  const [acmePublicIp, setAcmePublicIp] = useState(''); // 网关公网 IP，可选（用于 glue A 记录）
   const [acmeCa, setAcmeCa] = useState<AcmeCa>('letsencrypt');
   const [acmeAutoListen, setAcmeAutoListen] = useState(true); // 签发后自动监听域名，默认开
   const [acmeState, setAcmeState] = useState<AcmeState | null>(null);
   const [acmeError, setAcmeError] = useState('');
+  const [acmeIssueTimeout, setAcmeIssueTimeout] = useState(false); // 签发轮询超时（180s）
   const [acmeAction, setAcmeAction] = useState<'' | 'setup' | 'verify' | 'issue' | 'auto'>('');
   const acmeFormSynced = useRef(false);
-
-  const { loading: acmeLoading, run: runAcmeState, refresh: refreshAcmeState } = useRequest(getAcmeState, {
-    manual: true,
-    onSuccess: (res: AcmeState) => {
-      setAcmeError('');
-      setAcmeState(res || null);
-      setAcmeStep(acmeStepFromState(res || null));
-      if (res?.autoListen !== undefined) {
-        setAcmeAutoListen(!!res.autoListen);
-      }
-      // 仅首次加载回填表单，避免后续刷新覆盖用户正在编辑的域名 / CA
-      if (!acmeFormSynced.current) {
-        acmeFormSynced.current = true;
-        if (res?.domains && res.domains.length > 0) {
-          setAcmeDomainInput(res.domains.find((d) => d.startsWith('*.')) || res.domains[0]);
-        }
-        if (res?.ca) {
-          setAcmeCa(res.ca);
-        }
-      }
-    },
-    onError: () => {
-      // 错误已由 request 拦截器统一弹窗提示；这里禁用面板并以 Alert 展示原因
-      setAcmeState(null);
-      setAcmeError('ACME 状态接口请求失败（certd 未配置或不可达），面板操作已禁用。');
-    },
-  });
 
   // 写操作（setup/verify/issue/auto）返回与 GET 相同的结构，直接应用即为最新状态。
   const applyAcmeState = (res: AcmeState | null) => {
@@ -212,6 +196,107 @@ const TlsCertificateList: React.FC = () => {
     }
   };
 
+  // ---- 异步签发轮询：POST issue 返回 status='issuing' 后，每 3s GET 直至 ok/error，超时 180s ----
+  const acmePolling = useRef(false); // 是否正在轮询（防止重复启动）
+  const acmePollSeq = useRef(0); // 轮询会话号：停止后让旧的异步回调失效
+  const acmePollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const stopAcmePolling = () => {
+    acmePolling.current = false;
+    acmePollSeq.current += 1;
+    if (acmePollTimer.current) {
+      clearTimeout(acmePollTimer.current);
+      acmePollTimer.current = null;
+    }
+  };
+
+  const startAcmePolling = () => {
+    stopAcmePolling();
+    acmePolling.current = true;
+    const seq = acmePollSeq.current;
+    const deadline = Date.now() + ACME_POLL_TIMEOUT_MS;
+    setAcmeAction('issue');
+    setAcmeIssueTimeout(false);
+    const poll = async () => {
+      if (seq !== acmePollSeq.current) return;
+      let res: AcmeState;
+      try {
+        res = await getAcmeState();
+      } catch (e) {
+        // 错误已由 request 拦截器统一弹窗提示；停止轮询避免每 3s 重复弹窗
+        if (seq === acmePollSeq.current) {
+          stopAcmePolling();
+          setAcmeAction('');
+        }
+        return;
+      }
+      if (seq !== acmePollSeq.current) return;
+      applyAcmeState(res);
+      if (res?.status === 'ok') {
+        stopAcmePolling();
+        setAcmeAction('');
+        message.success('证书签发成功');
+        refresh(); // 同步刷新下方证书列表
+        return;
+      }
+      if (res?.status === 'error') {
+        stopAcmePolling();
+        setAcmeAction('');
+        message.error(res?.lastError || '证书签发失败');
+        return;
+      }
+      if (Date.now() >= deadline) {
+        stopAcmePolling();
+        setAcmeAction('');
+        setAcmeIssueTimeout(true);
+        return;
+      }
+      acmePollTimer.current = setTimeout(poll, ACME_POLL_INTERVAL_MS);
+    };
+    acmePollTimer.current = setTimeout(poll, ACME_POLL_INTERVAL_MS);
+  };
+
+  const { loading: acmeLoading, run: runAcmeState, refresh: refreshAcmeState } = useRequest(getAcmeState, {
+    manual: true,
+    onSuccess: (res: AcmeState) => {
+      setAcmeError('');
+      setAcmeState(res || null);
+      setAcmeStep(acmeStepFromState(res || null));
+      if (res?.autoListen !== undefined) {
+        setAcmeAutoListen(!!res.autoListen);
+      }
+      // 仅首次加载回填表单，避免后续刷新覆盖用户正在编辑的域名 / CA / 委托子域 / 公网 IP
+      if (!acmeFormSynced.current) {
+        acmeFormSynced.current = true;
+        if (res?.domains && res.domains.length > 0) {
+          setAcmeDomainInput(res.domains.find((d) => d.startsWith('*.')) || res.domains[0]);
+        }
+        if (res?.ca) {
+          setAcmeCa(res.ca);
+        }
+        if (res?.delegationZone) {
+          setAcmeDelegationZone(res.delegationZone);
+        }
+        if (res?.publicIp) {
+          setAcmePublicIp(res.publicIp);
+        }
+      }
+      // 签发进行中（如签发途中刷新页面）：恢复轮询；否则清除超时提示
+      if (res?.status === 'issuing') {
+        if (!acmePolling.current) {
+          startAcmePolling();
+        }
+      } else {
+        setAcmeIssueTimeout(false);
+      }
+    },
+    onError: () => {
+      // 错误已由 request 拦截器统一弹窗提示；这里禁用面板并以 Alert 展示原因
+      setAcmeState(null);
+      setAcmeError('ACME 状态接口请求失败（后端 ACME 服务不可达），面板操作已禁用。');
+    },
+  });
+
   const handleAcmeSetup = async () => {
     const domains = buildAcmeDomains(acmeDomainInput);
     if (domains.length === 0) {
@@ -220,10 +305,17 @@ const TlsCertificateList: React.FC = () => {
     }
     setAcmeAction('setup');
     try {
-      const res = await setupAcme({ domains, ca: acmeCa });
+      const delegationZone = acmeDelegationZone.trim();
+      const publicIp = acmePublicIp.trim();
+      const res = await setupAcme({
+        domains,
+        ca: acmeCa,
+        ...(delegationZone ? { delegationZone } : {}), // 可选：缺省由后端取默认值
+        ...(publicIp ? { publicIp } : {}), // 可选：用于 glue A 记录
+      });
       applyAcmeState(res);
       setAcmeStep(1); // 保存成功进入第二步：解析 DNS
-      message.success('ACME 配置已保存，请按 CNAME 记录完成 DNS 解析');
+      message.success('ACME 配置已保存，请按三条记录完成 DNS 解析');
     } catch (e) { /* 错误已由 request 拦截器统一弹窗提示 */ }
     setAcmeAction('');
   };
@@ -231,12 +323,15 @@ const TlsCertificateList: React.FC = () => {
   const handleAcmeVerify = async () => {
     setAcmeAction('verify');
     try {
-      const res = await verifyAcmeCname();
+      const res = await verifyAcmeDns();
       applyAcmeState(res);
-      if (res?.cname?.verified) {
-        message.success('CNAME 验证通过');
+      const cnameOk = !!res?.cnameVerified;
+      const nsOk = !!res?.nsVerified;
+      if (cnameOk && nsOk) {
+        message.success('CNAME 与 NS 委托验证均已通过');
       } else {
-        message.error('CNAME 验证未通过，请确认 DNS 记录已添加并生效');
+        const pending = [!cnameOk && 'CNAME', !nsOk && 'NS 委托'].filter(Boolean).join('、');
+        message.error(`${pending} 验证未通过，请确认 DNS 记录已添加并生效`);
       }
     } catch (e) { /* 错误已由 request 拦截器统一弹窗提示 */ }
     setAcmeAction('');
@@ -244,11 +339,20 @@ const TlsCertificateList: React.FC = () => {
 
   const handleAcmeIssue = async () => {
     setAcmeAction('issue');
+    setAcmeIssueTimeout(false);
     try {
       const res = await issueAcme();
       applyAcmeState(res);
-      message.success('证书签发成功');
-      refresh(); // 同步刷新下方证书列表
+      if (res?.status === 'issuing') {
+        startAcmePolling(); // 异步签发：轮询 GET 直至 ok/error
+        return; // 保持 issue loading 态直至轮询结束
+      }
+      if (res?.status === 'error') {
+        message.error(res?.lastError || '证书签发失败');
+      } else {
+        message.success('证书签发成功');
+        refresh(); // 同步刷新下方证书列表
+      }
     } catch (e) { /* 错误已由 request 拦截器统一弹窗提示 */ }
     setAcmeAction('');
   };
@@ -277,19 +381,17 @@ const TlsCertificateList: React.FC = () => {
   // writable=false 或请求失败：Alert 展示原因并禁用面板操作。
   const acmeAlertMessage = acmeError
     || (acmeState && acmeState.writable === false
-      ? (acmeState.message || 'certd 未配置或不可达（writable=false）')
+      ? (acmeState.message || 'ACME 服务未配置或不可达（writable=false）')
       : '');
   const acmeDisabled = acmeLoading || !!acmeAlertMessage || acmeAction !== '';
   const acmePreviewDomains = buildAcmeDomains(acmeDomainInput);
-  const acmeDomainList = acmeState?.domains && acmeState.domains.length > 0
-    ? acmeState.domains
-    : acmePreviewDomains;
-  const acmePrimaryDomain = (acmeDomainList.find((d) => !d.startsWith('*.')) || acmeDomainList[0] || '').replace(/^\*\./, '');
-  const acmeCnameHost = acmeState?.cname?.hostRecord || (acmePrimaryDomain ? `_acme-challenge.${acmePrimaryDomain}` : '');
-  const acmeCnameValue = acmeState?.cname?.recordValue || '';
-  const acmeVerified = !!acmeState?.cname?.verified;
+  const acmeCnameVerified = !!acmeState?.cnameVerified;
+  const acmeNsVerified = !!acmeState?.nsVerified;
+  const acmeVerified = acmeCnameVerified && acmeNsVerified; // 双验证均通过才放行下一步
+  const acmeIssuing = acmeAction === 'issue'; // POST 进行中或轮询活跃；停止/超时/出错即清除，避免 Spin 空转
+  const acmeDnsRecords = acmeState?.dnsRecords || [];
   const acmeCertStatus = getValidityStatus(acmeState?.lastCert?.notAfter);
-  const acmeCnameColumns = [
+  const acmeDnsColumns = [
     {
       title: '主机记录',
       dataIndex: 'host',
@@ -298,7 +400,13 @@ const TlsCertificateList: React.FC = () => {
         <Typography.Text code copyable={value ? { text: value } : false}>{value || '-'}</Typography.Text>
       ),
     },
-    { title: '记录类型', dataIndex: 'type', key: 'type', width: 100, render: () => <Tag>CNAME</Tag> },
+    {
+      title: '类型',
+      dataIndex: 'type',
+      key: 'type',
+      width: 90,
+      render: (value: string) => <Tag color={ACME_DNS_TYPE_COLORS[value] || undefined}>{value || '-'}</Tag>,
+    },
     {
       title: '记录值',
       dataIndex: 'value',
@@ -306,6 +414,12 @@ const TlsCertificateList: React.FC = () => {
       render: (value: string) => (
         <Typography.Text code copyable={value ? { text: value } : false}>{value || '-'}</Typography.Text>
       ),
+    },
+    {
+      title: '用途',
+      dataIndex: 'purpose',
+      key: 'purpose',
+      render: (value: string) => value || '-',
     },
   ];
 
@@ -320,6 +434,7 @@ const TlsCertificateList: React.FC = () => {
   useEffect(() => {
     run();
     runAcmeState();
+    return () => stopAcmePolling(); // 卸载时停止签发轮询
   }, []);
 
   const onEditDrawer = (tlsCertificate: TlsCertificate) => {
@@ -405,7 +520,7 @@ const TlsCertificateList: React.FC = () => {
       </Form>
       <ChartCard
         title="ACME 自动签发（Let's Encrypt）"
-        description="三步完成证书自动签发：填写域名 → 解析 DNS（CNAME 一次配置，续期复用）→ 签发并开启自动续期。"
+        description="三步完成证书自动签发：填写域名 → 解析 DNS（NS 委托 + glue A + CNAME 一次配置，续期复用）→ 签发并开启自动续期。"
         style={{ marginBottom: 16 }}
         extra={
           <Button
@@ -453,26 +568,51 @@ const TlsCertificateList: React.FC = () => {
                   options={ACME_CA_OPTIONS}
                 />
               </div>
+              <div style={{ marginTop: 12 }}>
+                <div style={ACME_LABEL_STYLE}>委托子域（可选）</div>
+                <Input
+                  value={acmeDelegationZone}
+                  onChange={(e) => setAcmeDelegationZone(e.target.value)}
+                  disabled={acmeDisabled}
+                  placeholder="acme.sunglowsec.com"
+                  style={{ maxWidth: 420 }}
+                />
+                <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
+                  ACME 校验专用子域：将 NS 委托到该子域，由网关自动应答 DNS-01 校验
+                </div>
+              </div>
+              <div style={{ marginTop: 12 }}>
+                <div style={ACME_LABEL_STYLE}>网关公网 IP（可选）</div>
+                <Input
+                  value={acmePublicIp}
+                  onChange={(e) => setAcmePublicIp(e.target.value)}
+                  disabled={acmeDisabled}
+                  placeholder="用于 glue A 记录，如 47.100.1.1"
+                  style={{ maxWidth: 420 }}
+                />
+              </div>
             </div>
           )}
           {acmeStep === 1 && (
             <div>
-              <Table
-                size="small"
-                pagination={false}
-                columns={acmeCnameColumns}
-                dataSource={[{ key: 'cname', host: acmeCnameHost, type: 'CNAME', value: acmeCnameValue }]}
-                style={{ marginBottom: 12 }}
-              />
               <Alert
                 type="info"
                 showIcon
                 style={{ marginBottom: 12 }}
-                message="请到域名 DNS 服务商添加该条 CNAME（一次配置，续期复用），完成后点击验证"
+                message="到域名 DNS 服务商（新网）添加以下三条记录：NS 委托+glue A+ CNAME；一次配置续期复用；完成后点击验证"
+              />
+              <Table
+                size="small"
+                pagination={false}
+                columns={acmeDnsColumns}
+                dataSource={acmeDnsRecords}
+                rowKey={(record, index) => `${record.host}|${record.type}|${index}`}
+                style={{ marginBottom: 12 }}
               />
               <Space wrap size={[8, 4]}>
                 <span style={{ fontSize: 13, color: '#1f2733' }}>验证状态：</span>
-                {acmeVerified ? <Tag color="green">已验证</Tag> : <Tag color="orange">待验证</Tag>}
+                {acmeCnameVerified ? <Tag color="green">CNAME：已验证</Tag> : <Tag color="orange">CNAME：待验证</Tag>}
+                {acmeNsVerified ? <Tag color="green">NS 委托：已验证</Tag> : <Tag color="orange">NS 委托：待验证</Tag>}
                 {acmeAutoStatusTags}
               </Space>
             </div>
@@ -511,6 +651,30 @@ const TlsCertificateList: React.FC = () => {
                 <Space wrap size={[8, 4]} style={{ marginBottom: 8 }}>
                   {acmeAutoStatusTags}
                 </Space>
+                {acmeIssuing && (
+                  <Space style={{ marginBottom: 8 }}>
+                    <Spin size="small" />
+                    <span style={{ fontSize: 13, color: '#8a94a6' }}>签发中…（每 3 秒自动查询，最长等待 180 秒）</span>
+                  </Space>
+                )}
+                {acmeState?.status === 'error' && (
+                  <Alert
+                    type="error"
+                    showIcon
+                    style={{ marginBottom: 8 }}
+                    message="证书签发失败"
+                    description={acmeState.lastError || '未知错误，请重试'}
+                  />
+                )}
+                {acmeIssueTimeout && (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    style={{ marginBottom: 8 }}
+                    message="签发超时"
+                    description="180 秒内未返回结果，后端可能仍在处理；可点击右上角刷新按钮查看最新状态，或稍后重试。"
+                  />
+                )}
                 <div style={ACME_SECTION_STYLE}>最近证书</div>
                 {acmeState?.lastCert ? (
                   <Space wrap size={[8, 4]}>
@@ -520,7 +684,7 @@ const TlsCertificateList: React.FC = () => {
                     {(acmeState.lastCert.domains || []).map((d) => <Tag key={d} color="blue">{d}</Tag>)}
                   </Space>
                 ) : (
-                  <span style={{ color: '#8a94a6' }}>尚未签发证书，点击「立即签发」开始</span>
+                  <span style={{ color: '#8a94a6' }}>{acmeIssuing ? '正在签发，请稍候…' : '尚未签发证书，点击「立即签发」开始'}</span>
                 )}
               </div>
             </div>
