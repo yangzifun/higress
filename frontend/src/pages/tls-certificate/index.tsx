@@ -1033,7 +1033,12 @@ const TlsCertificateList: React.FC = () => {
             value={acmeDomainInput}
             onChange={(value) => setAcmeDomainInput(value)}
             options={acmeDomainOptions.map((d) => ({ value: d }))}
-            filterOption={(input, option) => (option?.value || '').toLowerCase().includes((input || '').toLowerCase())}
+            filterOption={(input, option) => {
+              const q = (input || '').toLowerCase();
+              // 空值或通配符（*.xxx）时显示全部域名候选；输入具体串时按子串过滤。
+              if (!q || q.startsWith('*')) return true;
+              return (option?.value || '').toLowerCase().includes(q);
+            }}
             disabled={acmeDisabled}
             placeholder="填写 *.example.com，或从域名管理中选择"
             style={{ maxWidth: 420 }}
