@@ -11,10 +11,12 @@ import { Alert, Button, Col, Row, Space, Spin, Tag, Typography } from 'antd';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { history } from 'ice';
+import { PageContainer } from '@ant-design/pro-components';
 import ChartCard from '@/components/ChartCard';
 import SegmentedRange from '@/components/SegmentedRange';
 import StatCard from '@/components/StatCard';
 import TrafficMap from '@/components/TrafficMap';
+import { GAP } from '@/components/tokens';
 import { getMetricsHealth, instant, MetricsHealth, range, rangeParams, scalar, toSeries } from '@/services/metrics';
 
 const BIZ = 'http_conn_manager_prefix=~"outbound_0.0.0.0_8080|outbound_0.0.0.0_8443"';
@@ -158,8 +160,8 @@ const Dashboard: React.FC = () => {
   const gatewayNormal = health.gatewayUp;
 
   return (
-    <div style={{ padding: 16 }}>
-      <Space style={{ marginBottom: 8, width: '100%', justifyContent: 'flex-end' }}>
+    <PageContainer title={t('menu.dashboard')} content="网关流量、延迟、协议、上游后端、安全拦截与资源水位总览，30s 自动刷新。">
+      <Space style={{ marginBottom: GAP, width: '100%', justifyContent: 'flex-end' }}>
         <Space style={{ marginLeft: 'auto' }}>
           <span>{t('dashboard.timeRange') || '时间范围'}</span>
           <SegmentedRange
@@ -179,14 +181,14 @@ const Dashboard: React.FC = () => {
         <Alert
           type="warning"
           showIcon
-          style={{ marginBottom: 12 }}
+          style={{ marginBottom: GAP }}
           message="监控数据源（Prometheus）不可用"
           description="网关本身就绪状态仍以下方“网关状态”为准；指标图表将在数据源恢复后自动回填。"
         />
       )}
 
       <Spin spinning={loading && !d.qpsListener}>
-        <Row gutter={[12, 12]} className="hg-stat" align="stretch">
+        <Row gutter={[GAP, GAP]} className="hg-stat" align="stretch">
           <Col xs={12} sm={8} lg={4}>
             <StatCard
               icon={<SafetyOutlined />}
@@ -218,11 +220,12 @@ const Dashboard: React.FC = () => {
             />
           </Col>
         </Row>
-        <Row gutter={[12, 12]} style={{ marginTop: 12 }}>
+        <Row gutter={[GAP, GAP]} style={{ marginTop: GAP }} align="stretch">
           <Col span={12}>
             <ChartCard
               title="下游请求速率（按监听器）"
               description="按监听器统计下游请求速率"
+              style={{ height: '100%' }}
               extra={
                 <Button type="link" size="small" style={{ padding: 0 }} onClick={() => history?.push('/listeners')}>
                   查看监听器
@@ -233,14 +236,14 @@ const Dashboard: React.FC = () => {
             </ChartCard>
           </Col>
           <Col span={12}>
-            <ChartCard title="下游延迟分位（P50 / P90 / P99，ms）" description="请求延迟分位数趋势">
+            <ChartCard title="下游延迟分位（P50 / P90 / P99，ms）" description="请求延迟分位数趋势" style={{ height: '100%' }}>
               <Line {...lineCfg(d.lat || [])} />
             </ChartCard>
           </Col>
         </Row>
-        <Row gutter={[12, 12]} style={{ marginTop: 12 }}>
+        <Row gutter={[GAP, GAP]} style={{ marginTop: GAP }} align="stretch">
           <Col span={12}>
-            <ChartCard title="协议分布（HTTP/1.1 · HTTP/2 · HTTP/3）" description="按 HTTP 协议版本统计请求速率趋势">
+            <ChartCard title="协议分布（HTTP/1.1 · HTTP/2 · HTTP/3）" description="按 HTTP 协议版本统计请求速率趋势" style={{ height: '100%' }}>
               <Area {...lineCfg(d.proto || [])} />
             </ChartCard>
           </Col>
@@ -248,6 +251,7 @@ const Dashboard: React.FC = () => {
             <ChartCard
               title="上游各后端请求速率"
               description="按上游后端服务统计请求速率"
+              style={{ height: '100%' }}
               extra={
                 <Button type="link" size="small" style={{ padding: 0 }} onClick={() => history?.push('/service')}>
                   查看服务
@@ -269,11 +273,12 @@ const Dashboard: React.FC = () => {
             </ChartCard>
           </Col>
         </Row>
-        <Row gutter={[12, 12]} style={{ marginTop: 12 }}>
+        <Row gutter={[GAP, GAP]} style={{ marginTop: GAP }} align="stretch">
           <Col span={12}>
             <ChartCard
               title="安全态势：拦截与错误趋势（403 / 404 / 5xx）"
               description="403 拦截与 404 / 5xx 错误速率趋势"
+              style={{ height: '100%' }}
               extra={
                 <Button type="link" size="small" style={{ padding: 0 }} onClick={() => history?.push('/waf')}>
                   查看WAF明细
@@ -284,7 +289,7 @@ const Dashboard: React.FC = () => {
             </ChartCard>
           </Col>
           <Col span={12}>
-            <ChartCard title="下游延迟分布（请求数 / 耗时区间）" description="按耗时区间统计请求数分布">
+            <ChartCard title="下游延迟分布（请求数 / 耗时区间）" description="按耗时区间统计请求数分布" style={{ height: '100%' }}>
               <Column
                 data={d.latDist || []}
                 xField="le"
@@ -299,7 +304,7 @@ const Dashboard: React.FC = () => {
             </ChartCard>
           </Col>
         </Row>
-        <Row gutter={[12, 12]} style={{ marginTop: 12 }} align="stretch">
+        <Row gutter={[GAP, GAP]} style={{ marginTop: GAP }} align="stretch">
           <Col span={8}>
             <ChartCard title="内存使用率（占限额）" description="容器内存占限额的百分比" style={{ height: '100%' }}>
               <Gauge
@@ -342,15 +347,15 @@ const Dashboard: React.FC = () => {
             </ChartCard>
           </Col>
         </Row>
-        <Row gutter={[12, 12]} style={{ marginTop: 12 }}>
+        <Row gutter={[GAP, GAP]} style={{ marginTop: GAP }} align="stretch">
           <Col span={24}>
-            <ChartCard title="流量地图" description="按请求来源聚合的省份 / 国家分布 · 60s 自动刷新">
+            <ChartCard title="流量地图" description="按请求来源聚合的省份 / 国家分布 · 60s 自动刷新" style={{ height: '100%' }}>
               <TrafficMap />
             </ChartCard>
           </Col>
         </Row>
       </Spin>
-    </div>
+    </PageContainer>
   );
 };
 

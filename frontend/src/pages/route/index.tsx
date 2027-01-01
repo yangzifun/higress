@@ -1,4 +1,6 @@
 import IconAction from '@/components/IconAction';
+import SectionCard from '@/components/SectionCard';
+import { DRAWER_W, GAP, MODAL_W } from '@/components/tokens';
 import i18n from "@/i18n";
 import {
   fetchPluginsByRoute,
@@ -499,22 +501,28 @@ const RouteList: React.FC = () => {
           />
         )
       }
-      {/* 工具栏动作按钮保留在表格上方原位（不属于筛选控件） */}
-      <Space style={{ width: '100%', justifyContent: 'flex-end', marginBottom: 16 }}>
-        <Button
-          type="primary"
-          onClick={onShowDrawer}
-          disabled={!routeManagementSupported}
-        >
-          {t('route.createRoute')}
-        </Button>
-        <Button icon={<RedoOutlined />} onClick={refresh} />
-      </Space>
+      {/* 动作按钮统一在 SectionCard extra；筛选保持在 Table title */}
+      <SectionCard
+        style={{ marginBottom: GAP }}
+        extra={
+          <Space>
+            <Button
+              type="primary"
+              onClick={onShowDrawer}
+              disabled={!routeManagementSupported}
+            >
+              {t('route.createRoute')}
+            </Button>
+            <Button icon={<RedoOutlined />} onClick={refresh} />
+          </Space>
+        }
+      >
       <Table
         loading={loading || isLoading}
         dataSource={dataSource}
         columns={columns}
         size="middle"
+        locale={{ emptyText: '暂无数据' }}
         pagination={false}
         title={() => (
           // 筛选控件移入表格 title（表头之上）；保留 Form/Form.Item 绑定，刷新时 form.setFieldsValue 清空筛选仍生效
@@ -672,6 +680,7 @@ const RouteList: React.FC = () => {
                     key: 'description',
                   },
                 ]}
+                size="middle"
                 pagination={false}
                 rowKey={(plugin) => `${plugin.name}-${plugin.internal}`}
               />
@@ -684,6 +693,7 @@ const RouteList: React.FC = () => {
           <Text>{t('route.noCustomIngresses')}</Text>
         </Space>
       )}
+      </SectionCard>
       <Modal
         title={
           <div>
@@ -692,6 +702,7 @@ const RouteList: React.FC = () => {
           </div>
         }
         open={openModal}
+        width={MODAL_W.form}
         onOk={handleModalOk}
         confirmLoading={confirmLoading}
         onCancel={handleModalCancel}
@@ -707,11 +718,11 @@ const RouteList: React.FC = () => {
       <Drawer
         title={t(currentRoute ? 'route.editRoute' : 'route.createRoute')}
         placement="right"
-        width={660}
+        width={DRAWER_W.complex}
         onClose={handleDrawerCancel}
         open={openDrawer}
-        extra={
-          <Space>
+        footer={
+          <Space style={{ display: 'flex', justifyContent: 'flex-end' }}>
             <Button onClick={handleDrawerCancel}>{t('misc.cancel')}</Button>
             <Button type="primary" onClick={handleDrawerOK}>
               {t('misc.confirm')}

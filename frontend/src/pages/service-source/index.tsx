@@ -1,6 +1,8 @@
 /* eslint-disable */
 // @ts-nocheck
 import IconAction, { IconConfirmAction } from '@/components/IconAction';
+import SectionCard from '@/components/SectionCard';
+import { DRAWER_W, GAP, MODAL_W } from '@/components/tokens';
 import { Mode } from '@/interfaces/config';
 import { ProxyServer, ProxyServerTypes, DEFAULT_CONNECT_TIMEOUT } from '@/interfaces/proxy-server';
 import { getServiceSourceTypeConfig, ServiceProtocols, ServiceSource, ServiceSourceFormProps, ServiceSourceTypes  } from '@/interfaces/service-source';
@@ -11,7 +13,7 @@ import { isInternalResource } from '@/utils';
 import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, PlusOutlined, RedoOutlined, SearchOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Button, Card, Col, ConfigProvider, Divider, Drawer, Form, Input, InputNumber, Tabs, Modal, Row, Select, Space, Table, Tag, Typography } from 'antd';
+import { Button, Col, ConfigProvider, Divider, Drawer, Empty, Form, Input, InputNumber, Tabs, Modal, Row, Select, Space, Table, Tag, Typography } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import SourceForm from './components/SourceForm';
@@ -23,8 +25,6 @@ interface SourceFormRef {
   reset: () => void;
   handleSubmit: () => Promise<ServiceSourceFormProps>;
 }
-
-const CARD_SHADOW = '0 1px 2px rgba(0,0,0,.04), 0 4px 12px rgba(0,0,0,.06)';
 
 const SourceList: React.FC = () => {
   const { t } = useTranslation();
@@ -436,10 +436,8 @@ const SourceList: React.FC = () => {
   return (
     <PageContainer>
       <ConfigProvider theme={{ components: { Table: { headerBg: '#f5f7fa', rowHoverBg: '#e6f4ff' } } }}>
-        <Card
-          variant="borderless"
-          style={{ borderRadius: 12, boxShadow: CARD_SHADOW }}
-          styles={{ body: { padding: 16 } }}
+        <SectionCard
+          title={t('menu.serviceSources')}
           extra={
             <Space wrap size={8}>
               <Button
@@ -470,6 +468,7 @@ const SourceList: React.FC = () => {
             columns={columns}
             size="middle"
             pagination={false}
+            locale={{ emptyText: <Empty description="暂无服务来源" /> }}
             title={() => (
               <Space wrap size={8} style={{ padding: '8px 0' }}>
                 <Input
@@ -485,21 +484,23 @@ const SourceList: React.FC = () => {
               </Space>
             )}
           />
-        </Card>
+        </SectionCard>
       </ConfigProvider>
       <Drawer
         title={t(currentServiceSource ? "serviceSource.editServiceSource" : "serviceSource.createServiceSource")}
         placement="right"
-        width={660}
+        width={DRAWER_W.complex}
         onClose={handleDrawerCancel}
         open={openDrawer}
-        extra={
-          <Space>
-            <Button onClick={handleDrawerCancel}>{t('misc.cancel')}</Button>
-            <Button type="primary" onClick={handleDrawerOK}>
-              {t('misc.confirm')}
-            </Button>
-          </Space>
+        footer={
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <Space>
+              <Button onClick={handleDrawerCancel}>{t('misc.cancel')}</Button>
+              <Button type="primary" onClick={handleDrawerOK}>
+                {t('misc.confirm')}
+              </Button>
+            </Space>
+          </div>
         }
       >
         <SourceForm ref={formRef} value={currentServiceSource} />
@@ -576,6 +577,7 @@ const SourceList: React.FC = () => {
         onOk={handleModalOk}
         confirmLoading={confirmLoading}
         onCancel={handleModalCancel}
+        width={MODAL_W.form}
         cancelText={t('misc.cancel')}
         okText={t('misc.confirm')}
       >
@@ -590,13 +592,13 @@ const SourceList: React.FC = () => {
         open={proxyServerModalVisible}
         onOk={closeProxyServerModal}
         onCancel={closeProxyServerModal}
-        width={800}
+        width={MODAL_W.complex}
         footer={null}
       >
         <div
           style={{
             background: '#fff',
-            marginBottom: 8,
+            marginBottom: GAP,
           }}
         >
           <Row gutter={24}>
@@ -613,6 +615,8 @@ const SourceList: React.FC = () => {
         <Table
           dataSource={proxyServers}
           columns={proxyServerColumns}
+          size="middle"
+          locale={{ emptyText: <Empty description="暂无代理服务器" /> }}
           pagination={true}
         />
         {

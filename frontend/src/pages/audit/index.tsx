@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Card, Empty, Select, Space, Table, Tag, Typography } from 'antd';
+import { Button, Empty, Select, Space, Table, Tag, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import dayjs from 'dayjs';
 import { useTranslation } from 'react-i18next';
+import SectionCard from '@/components/SectionCard';
+import { GAP } from '@/components/tokens';
 import { AuditRecord, getAuditLogs } from '@/services/ops';
 
 // 操作审计页：GET /v1/observability/audit?limit=100 → Array<{time,user,method,path,status}>，
@@ -115,7 +117,8 @@ const Audit: React.FC = () => {
 
   return (
     <PageContainer title={t('audit.title')} content={t('audit.description')}>
-      <Card
+      <SectionCard
+        style={{ marginBottom: GAP }}
         extra={
           <Button icon={<ReloadOutlined />} loading={loading} onClick={load}>
             {t('audit.refresh')}
@@ -127,6 +130,7 @@ const Audit: React.FC = () => {
           loading={loading}
           columns={columns}
           dataSource={filtered}
+          size="middle"
           title={() => (
             <Space wrap size={8} style={{ padding: '8px 0' }}>
               <Text>{t('audit.methodFilter')}</Text>
@@ -167,7 +171,7 @@ const Audit: React.FC = () => {
             showTotal: (total) => t('audit.total', { num: total }),
           }}
         />
-      </Card>
+      </SectionCard>
     </PageContainer>
   );
 };

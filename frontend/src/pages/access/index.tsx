@@ -1,5 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Card, Divider, Form, Input, InputNumber, message, Select, Space, Switch, Typography } from 'antd';
+import { Alert, Button, Divider, Form, Input, InputNumber, message, Select, Space, Switch, Typography } from 'antd';
+import { PageContainer } from '@ant-design/pro-components';
+import { useTranslation } from 'react-i18next';
+import SectionCard from '@/components/SectionCard';
+import { GAP } from '@/components/tokens';
 import { getGlobalInstance, putGlobalInstance } from '@/services/alb';
 
 // IP 访问控制页：基于 ip-restriction 插件（README 字段：ip_source_type / ip_header_name / allow / deny / status / message）。
@@ -57,6 +61,7 @@ const BASELINE_PLUGINS: { name: string; label: string; fallback: Record<string, 
 ];
 
 const Access: React.FC = () => {
+  const { t } = useTranslation();
   const [form] = Form.useForm();
   const [geoForm] = Form.useForm();
   const [loading, setLoading] = useState(false);
@@ -201,10 +206,11 @@ const Access: React.FC = () => {
   };
 
   return (
-    <div style={{ padding: 16 }}>
-      <Card
+    <PageContainer title={t('menu.access')}>
+      <SectionCard
         title="IP 访问控制（ip-restriction）"
         loading={loading}
+        style={{ marginBottom: GAP }}
         extra={
           <Button onClick={applyBaseline} loading={baselineLoading}>
             一键安全基线
@@ -267,18 +273,16 @@ const Access: React.FC = () => {
           <Form.Item label="拒绝返回信息（message）" name="message" tooltip="留空则使用插件默认返回信息">
             <Input placeholder="Your IP address is blocked." style={{ width: 360 }} />
           </Form.Item>
-          <Form.Item>
-            <Space>
-              <Button type="primary" loading={saving} onClick={save}>
-                保存
-              </Button>
-              <Button onClick={load}>重新加载</Button>
-            </Space>
-          </Form.Item>
         </Form>
-      </Card>
+        <Space style={{ display: 'flex', width: '100%', justifyContent: 'flex-end', marginTop: GAP }}>
+          <Button onClick={load}>重新加载</Button>
+          <Button type="primary" loading={saving} onClick={save}>
+            保存
+          </Button>
+        </Space>
+      </SectionCard>
 
-      <Card title="Geo/IP 地理（geo-ip）" loading={geoLoading} style={{ marginTop: 12 }}>
+      <SectionCard title="Geo/IP 地理（geo-ip）" loading={geoLoading} style={{ marginBottom: GAP }}>
         <Alert
           type="info"
           showIcon
@@ -347,18 +351,16 @@ const Access: React.FC = () => {
               ) : null
             }
           </Form.Item>
-          <Form.Item>
-            <Space>
-              <Button type="primary" loading={geoSaving} onClick={saveGeo}>
-                保存
-              </Button>
-              <Button onClick={loadGeo}>重新加载</Button>
-            </Space>
-          </Form.Item>
         </Form>
-      </Card>
+        <Space style={{ display: 'flex', width: '100%', justifyContent: 'flex-end', marginTop: GAP }}>
+          <Button onClick={loadGeo}>重新加载</Button>
+          <Button type="primary" loading={geoSaving} onClick={saveGeo}>
+            保存
+          </Button>
+        </Space>
+      </SectionCard>
 
-      <Card title="安全基线说明" style={{ marginTop: 12 }}>
+      <SectionCard title="安全基线说明">
         <Space direction="vertical" size={8} style={{ width: '100%' }}>
           <Text>
             点击“一键安全基线”将全局启用以下插件（已有配置会被保留，仅置为启用；无配置时下发各 README 的最小合法默认配置）：
@@ -372,8 +374,8 @@ const Access: React.FC = () => {
             说明：ip-restriction 插件仅支持 IP/CIDR 黑白名单，不含 Geo 字段；地理信息 enrich 请使用上方“Geo/IP 地理（geo-ip）”段（不在一键基线内，可单独启用），地域拦截需再配合 request-block 等规则。
           </Text>
         </Space>
-      </Card>
-    </div>
+      </SectionCard>
+    </PageContainer>
   );
 };
 

@@ -1,5 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Divider, Form, Input, InputNumber, message, Select, Space, Switch, Tabs, Typography } from 'antd';
+import { PageContainer } from '@ant-design/pro-components';
+import { useTranslation } from 'react-i18next';
+import SectionCard from '@/components/SectionCard';
+import { GAP } from '@/components/tokens';
 import {
   AUTH_PLUGINS,
   getConsumers,
@@ -166,12 +170,10 @@ const EnabledItem: React.FC<{ label: string }> = ({ label }) => (
 );
 
 const SaveBar: React.FC<{ api: PluginApi }> = ({ api }) => (
-  <Form.Item>
-    <Space>
-      <Button type="primary" loading={api.saving} disabled={api.needTarget} onClick={api.save}>保存</Button>
-      <Button onClick={api.load}>重新加载</Button>
-    </Space>
-  </Form.Item>
+  <Space style={{ display: 'flex', width: '100%', justifyContent: 'flex-end', marginTop: GAP }}>
+    <Button onClick={api.load}>重新加载</Button>
+    <Button type="primary" loading={api.saving} disabled={api.needTarget} onClick={api.save}>保存</Button>
+  </Space>
 );
 
 const GlobalAuthItem: React.FC = () => (
@@ -251,7 +253,7 @@ const JwtAuthPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions, consu
   const api = usePluginInstance('jwt-auth', { initialValues: JWT_INITIAL, parse: parseJwt, build: buildJwt });
   const nameOptions = useNameOptions(api, consumerOptions);
   return (
-    <Card title="JWT 认证（jwt-auth）" loading={api.loading}>
+    <SectionCard title="JWT 认证（jwt-auth）" loading={api.loading}>
       <Alert type="info" showIcon style={{ marginBottom: 16 }} message="基于 jwt-auth 插件（优先级 340）。全局作用域配置 consumers（name/issuer/jwks/from_headers 等）与 global_auth；域名/路由作用域仅配置 allow 鉴权。认证通过后网关覆盖写入 X-Mse-Consumer 头标识调用方。" />
       <ScopeTargetBar api={api} domainOptions={domainOptions} routeOptions={routeOptions} />
       <NeedTargetAlert api={api} />
@@ -312,10 +314,10 @@ const JwtAuthPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions, consu
         ) : (
           <AllowItem options={nameOptions} />
         )}
-        <SaveBar api={api} />
       </Form>
       <Alert type="warning" showIcon message="schema 说明：consumers 每项必填 name/issuer/jwks（wasm-cpp 实现）；from_headers 每项 {name, value_prefix}；from_params/from_cookies 为字符串数组；keep_token 默认 true、clock_skew_seconds 默认 60。global_auth 仅实例级别；域名/路由级仅下发 allow。remote_jwks/claims_to_headers 等可选字段本页未暴露。" />
-    </Card>
+      <SaveBar api={api} />
+    </SectionCard>
   );
 };
 
@@ -352,7 +354,7 @@ const BasicAuthPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions, con
   const api = usePluginInstance('basic-auth', { initialValues: BASIC_INITIAL, parse: parseBasic, build: buildBasic });
   const nameOptions = useNameOptions(api, consumerOptions);
   return (
-    <Card title="Basic 认证（basic-auth）" loading={api.loading}>
+    <SectionCard title="Basic 认证（basic-auth）" loading={api.loading}>
       <Alert type="info" showIcon style={{ marginBottom: 16 }} message="基于 basic-auth 插件（优先级 320）。全局作用域配置 consumers（name/credential，凭证为「用户名:密码」）与 global_auth；域名/路由作用域仅配置 allow 鉴权。" />
       <ScopeTargetBar api={api} domainOptions={domainOptions} routeOptions={routeOptions} />
       <NeedTargetAlert api={api} />
@@ -375,10 +377,10 @@ const BasicAuthPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions, con
         ) : (
           <AllowItem options={nameOptions} />
         )}
-        <SaveBar api={api} />
       </Form>
       <Alert type="warning" showIcon message="schema 说明：consumers 每项为 {name, credential}，credential 为「用户名:密码」且不可重复；global_auth 仅实例级别。域名/路由级仅下发 allow（鉴权），不下发 consumers。" />
-    </Card>
+      <SaveBar api={api} />
+    </SectionCard>
   );
 };
 
@@ -429,7 +431,7 @@ const KeyAuthPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions, consu
   const api = usePluginInstance('key-auth', { initialValues: KEY_INITIAL, parse: parseKey, build: buildKey });
   const nameOptions = useNameOptions(api, consumerOptions);
   return (
-    <Card title="Key 认证（key-auth）" loading={api.loading}>
+    <SectionCard title="Key 认证（key-auth）" loading={api.loading}>
       <Alert type="info" showIcon style={{ marginBottom: 16 }} message="基于 key-auth 插件（优先级 310）。全局作用域配置 consumers（name/credential）、keys、in_query/in_header 与 global_auth；域名/路由作用域仅配置 allow 鉴权。" />
       {api.scope === 'global' && (
         <Alert type="warning" showIcon style={{ marginBottom: 16 }} message="提示：key-auth 的全局实例通常由「消费者」页以 internal 方式统一管理（凭证只写不回显）。本页读写的是独立的非 internal 全局实例；若已在「消费者」页维护凭证，建议优先在消费者页管理，避免两份配置不一致。" />
@@ -466,10 +468,10 @@ const KeyAuthPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions, consu
         ) : (
           <AllowItem options={nameOptions} />
         )}
-        <SaveBar api={api} />
       </Form>
       <Alert type="warning" showIcon message="schema 说明：consumers 每项为 {name, credential}，credential 不可重复；keys 为字符串数组（必填）；in_query/in_header 至少一个为 true（默认均 true）；global_auth 仅实例级别。域名/路由级仅下发 allow。" />
-    </Card>
+      <SaveBar api={api} />
+    </SectionCard>
   );
 };
 
@@ -509,7 +511,7 @@ const HmacAuthPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions, cons
   const api = usePluginInstance('hmac-auth', { initialValues: HMAC_INITIAL, parse: parseHmac, build: buildHmac });
   const nameOptions = useNameOptions(api, consumerOptions);
   return (
-    <Card title="HMAC 认证（hmac-auth）" loading={api.loading}>
+    <SectionCard title="HMAC 认证（hmac-auth）" loading={api.loading}>
       <Alert type="info" showIcon style={{ marginBottom: 16 }} message="基于 hmac-auth 插件（优先级 330）。全局作用域配置 consumers（name/key/secret）与 date_offset、global_auth；域名/路由作用域仅配置 allow 鉴权。客户端用 x-ca-key 携带 key，并用 secret 生成签名。" />
       <ScopeTargetBar api={api} domainOptions={domainOptions} routeOptions={routeOptions} />
       <NeedTargetAlert api={api} />
@@ -547,10 +549,10 @@ const HmacAuthPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions, cons
         ) : (
           <AllowItem options={nameOptions} />
         )}
-        <SaveBar api={api} />
       </Form>
       <Alert type="warning" showIcon message="schema 说明：consumers 每项为 {name, key, secret}，key 不可重复；date_offset 选填（秒）；global_auth 仅实例级别。域名/路由级仅下发 allow。" />
-    </Card>
+      <SaveBar api={api} />
+    </SectionCard>
   );
 };
 
@@ -615,7 +617,7 @@ const buildOidc = (values: any): BuildResult => {
 const OidcPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions }) => {
   const api = usePluginInstance('oidc', { initialValues: OIDC_INITIAL, parse: parseOidc, build: buildOidc });
   return (
-    <Card title="OIDC 认证（oidc）" loading={api.loading}>
+    <SectionCard title="OIDC 认证（oidc）" loading={api.loading}>
       <Alert type="info" showIcon style={{ marginBottom: 16 }} message="基于 oidc 插件（优先级 350）。需先在「服务来源」配置 OIDC Provider 服务（service_name），插件初始化时访问该服务获取 openid-configuration。验证后请求携带 Authorization（IDToken）。" />
       <ScopeTargetBar api={api} domainOptions={domainOptions} routeOptions={routeOptions} />
       <NeedTargetAlert api={api} />
@@ -703,10 +705,10 @@ const OidcPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions }) => {
             </div>
           )}
         </Form.List>
-        <SaveBar api={api} />
       </Form>
       <Alert type="warning" showIcon message="schema 说明：字段名以 README 为准（issuer 对应 oidc_issuer_url，scopes 对应 scope）；service_name 必填且需先配置服务来源；match_list 每项 {match_rule_domain, match_rule_path, match_rule_type}。cookie_domains/cookie_path/cookie_refresh/cookie_csrf_* 等可选字段本页未暴露。" />
-    </Card>
+      <SaveBar api={api} />
+    </SectionCard>
   );
 };
 
@@ -800,7 +802,7 @@ const buildExt = (values: any): BuildResult => {
 const ExtAuthPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions }) => {
   const api = usePluginInstance('ext-auth', { initialValues: EXT_INITIAL, parse: parseExt, build: buildExt });
   return (
-    <Card title="外部认证（ext-auth）" loading={api.loading}>
+    <SectionCard title="外部认证（ext-auth）" loading={api.loading}>
       <Alert type="info" showIcon style={{ marginBottom: 16 }} message="基于 ext-auth 插件（优先级 360），向外部授权服务发送鉴权请求。核心为 http_service（endpoint_mode/endpoint/timeout）；endpoint/timeout 嵌套在 http_service 下（以 README 为准）。" />
       <ScopeTargetBar api={api} domainOptions={domainOptions} routeOptions={routeOptions} />
       <NeedTargetAlert api={api} />
@@ -886,10 +888,10 @@ const ExtAuthPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions }) => 
             </div>
           )}
         </Form.List>
-        <SaveBar api={api} />
       </Form>
       <Alert type="warning" showIcon message="schema 说明：endpoint/timeout 嵌套于 http_service；envoy 模式必填 path_prefix，forward_auth 模式必填 path（request_method 默认 GET）；allowed_headers/allowed_upstream_headers 本页按精确匹配（exact）下发。headers_to_add/allowed_properties/allowed_client_headers/match_rule_method/match_rule_headers 等可选字段本页未暴露。" />
-    </Card>
+      <SaveBar api={api} />
+    </SectionCard>
   );
 };
 
@@ -929,7 +931,7 @@ const buildOpa = (values: any): BuildResult => {
 const OpaPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions }) => {
   const api = usePluginInstance('opa', { initialValues: OPA_INITIAL, parse: parseOpa, build: buildOpa });
   return (
-    <Card title="OPA 策略（opa）" loading={api.loading}>
+    <SectionCard title="OPA 策略（opa）" loading={api.loading}>
       <Alert type="info" showIcon style={{ marginBottom: 16 }} message="基于 opa 插件（优先级 225）实现 OPA 策略控制。需配置 policy、timeout、serviceSource（k8s/nacos/ip/route）及对应服务字段；policy 为 OPA 中已创建的策略名。" />
       <ScopeTargetBar api={api} domainOptions={domainOptions} routeOptions={routeOptions} />
       <NeedTargetAlert api={api} />
@@ -973,10 +975,10 @@ const OpaPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions }) => {
         <Form.Item label="访问超时（timeout）" name="timeout" rules={[{ required: true, message: '请输入 timeout' }]} tooltip="duration 字符串，如 5s">
           <Input placeholder="5s" style={{ width: 160 }} />
         </Form.Item>
-        <SaveBar api={api} />
       </Form>
       <Alert type="warning" showIcon message="schema 说明：policy/timeout/serviceSource 必填；serviceSource 为 k8s/nacos/ip 时必填 serviceName/servicePort，为 k8s/nacos 时必填 namespace，为 ip 时必填 host；servicePort 按 README 为字符串。" />
-    </Card>
+      <SaveBar api={api} />
+    </SectionCard>
   );
 };
 
@@ -992,6 +994,7 @@ const PANELS: Record<AuthPluginName, React.FC<PanelProps>> = {
 };
 
 const Auth: React.FC = () => {
+  const { t } = useTranslation();
   const [domainOptions, setDomainOptions] = useState<Option[]>([]);
   const [routeOptions, setRouteOptions] = useState<Option[]>([]);
   const [consumerOptions, setConsumerOptions] = useState<Option[]>([]);
@@ -1013,7 +1016,7 @@ const Auth: React.FC = () => {
   }, []);
 
   return (
-    <div style={{ padding: 16 }}>
+    <PageContainer title={t('menu.auth')}>
       <Tabs
         defaultActiveKey="jwt-auth"
         items={AUTH_PLUGINS.map((p) => {
@@ -1025,7 +1028,7 @@ const Auth: React.FC = () => {
           };
         })}
       />
-    </div>
+    </PageContainer>
   );
 };
 

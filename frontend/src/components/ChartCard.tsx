@@ -1,5 +1,6 @@
 import { Card } from 'antd';
 import type { CSSProperties, ReactNode } from 'react';
+import { BODY_PAD, CARD_RADIUS, CARD_SHADOW, DESC_COLOR, TITLE_SIZE } from './tokens';
 
 export interface ChartCardProps {
   title: string;
@@ -9,14 +10,12 @@ export interface ChartCardProps {
   style?: CSSProperties;
 }
 
-const CARD_SHADOW = '0 1px 2px rgba(0,0,0,.04), 0 4px 12px rgba(0,0,0,.06)';
-
 const ChartCard = ({ title, extra, description, children, style }: ChartCardProps) => {
   return (
     <Card
       variant="borderless"
-      style={{ borderRadius: 12, boxShadow: CARD_SHADOW, ...style }}
-      styles={{ body: { padding: 16 } }}
+      style={{ borderRadius: CARD_RADIUS, boxShadow: CARD_SHADOW, ...style }}
+      styles={{ body: { padding: BODY_PAD } }}
     >
       <div
         style={{
@@ -27,11 +26,11 @@ const ChartCard = ({ title, extra, description, children, style }: ChartCardProp
           marginBottom: 12,
         }}
       >
-        <div style={{ fontSize: 15, fontWeight: 600, color: '#1f2733' }}>{title}</div>
+        <div style={{ fontSize: TITLE_SIZE, fontWeight: 600, color: '#1f2733' }}>{title}</div>
         {extra ? <div style={{ display: 'flex', alignItems: 'center' }}>{extra}</div> : null}
       </div>
       {description ? (
-        <div style={{ fontSize: 12, color: '#8a94a6', marginBottom: 12, lineHeight: 1.5 }}>{description}</div>
+        <div style={{ fontSize: 12, color: DESC_COLOR, marginBottom: 12, lineHeight: 1.5 }}>{description}</div>
       ) : null}
       {children}
     </Card>

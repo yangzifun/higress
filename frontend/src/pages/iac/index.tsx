@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { Alert, Button, Card, Input, Space, Table, Tag, Typography, Upload, message } from 'antd';
+import { Alert, Button, Input, Space, Table, Tag, Typography, Upload, message } from 'antd';
 import { DownloadOutlined, UploadOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import dayjs from 'dayjs';
 import { useTranslation } from 'react-i18next';
+import SectionCard from '@/components/SectionCard';
+import { GAP } from '@/components/tokens';
 import { exportOpsBundle, importOpsBundle, OpsImportFailure, OpsImportResult } from '@/services/ops';
 
 // IaC 导入导出页（契约与后端 backend-complete 确认，见 services/ops.ts）：
@@ -111,15 +113,15 @@ const Iac: React.FC = () => {
 
   return (
     <PageContainer title={t('iac.title')} content={t('iac.description')}>
-      <Space direction="vertical" size={12} style={{ width: '100%' }}>
-        <Card title={t('iac.exportCard')}>
+      <Space direction="vertical" size={GAP} style={{ width: '100%' }}>
+        <SectionCard title={t('iac.exportCard')}>
           <Alert type="info" showIcon style={{ marginBottom: 16 }} message={t('iac.exportDesc')} />
           <Button type="primary" icon={<DownloadOutlined />} loading={exporting} onClick={doExport}>
             {t('iac.export')}
           </Button>
-        </Card>
+        </SectionCard>
 
-        <Card title={t('iac.importCard')}>
+        <SectionCard title={t('iac.importCard')}>
           <Alert type="info" showIcon style={{ marginBottom: 16 }} message={t('iac.importDesc')} />
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
             <Space wrap>
@@ -161,7 +163,7 @@ const Iac: React.FC = () => {
                   <Text strong>{t('iac.failedTitle')}</Text>
                   <Table
                     style={{ marginTop: 8 }}
-                    size="small"
+                    size="middle"
                     rowKey={(r, idx) => `${r.kind || ''}-${r.name || ''}-${idx}`}
                     columns={failedColumns}
                     dataSource={failedList}
@@ -171,16 +173,16 @@ const Iac: React.FC = () => {
               )}
             </div>
           )}
-        </Card>
+        </SectionCard>
 
-        <Card title={t('iac.noteTitle')}>
+        <SectionCard title={t('iac.noteTitle')}>
           <Space direction="vertical" size={6} style={{ width: '100%' }}>
             <Text>· {t('iac.note1')}</Text>
             <Text>· {t('iac.note2')}</Text>
             <Text>· {t('iac.note3')}</Text>
             <Text>· {t('iac.note4')}</Text>
           </Space>
-        </Card>
+        </SectionCard>
       </Space>
     </PageContainer>
   );

@@ -1,4 +1,6 @@
 import CodeEditor, { CodeEditorRef } from '@/components/CodeEditor';
+import SectionCard from '@/components/SectionCard';
+import { GAP } from '@/components/tokens';
 import { Mode } from '@/interfaces/config';
 import { AcmeCaOption, AcmeState, getAcmeState, setupAcme } from '@/services/acme';
 import { getHigressConfig, updateHigressConfig } from '@/services/system';
@@ -105,10 +107,8 @@ const AcmeSettingsPanel: React.FC = () => {
 
   return (
     <Spin spinning={loading}>
-      <Card
+      <SectionCard
         title="证书签发配置（ACME）"
-        style={{ borderRadius: 8 }}
-        styles={{ body: { padding: 16 } }}
         extra={(
           <Button
             shape="circle"
@@ -125,7 +125,7 @@ const AcmeSettingsPanel: React.FC = () => {
           <Alert
             type="warning"
             showIcon
-            style={{ marginBottom: 12 }}
+            style={{ marginBottom: GAP }}
             message="ACME 服务不可用"
             description={alertMessage}
           />
@@ -201,12 +201,12 @@ const AcmeSettingsPanel: React.FC = () => {
           </>
         )}
 
-        <div style={{ marginTop: 16 }}>
+        <div style={{ marginTop: GAP, paddingTop: GAP, borderTop: '1px solid #f0f0f0', display: 'flex', justifyContent: 'flex-end' }}>
           <Button type="primary" loading={saving} disabled={disabled} onClick={handleSave}>
             保存配置
           </Button>
         </div>
-      </Card>
+      </SectionCard>
     </Spin>
   );
 };
@@ -505,10 +505,8 @@ const SystemSettings: React.FC = () => {
             label: '网关配置',
             children: (
               <Form form={form} layout="vertical">
-                <Card
+                <SectionCard
                   title={t('system.higress-config.title')}
-                  style={{ borderRadius: 8 }}
-                  styles={{ body: { padding: 16 } }}
                   extra={(
                     <Segmented
                       value={editMode}
@@ -525,7 +523,7 @@ const SystemSettings: React.FC = () => {
                       <Alert
                         type="info"
                         showIcon
-                        style={{ marginBottom: 16 }}
+                        style={{ marginBottom: GAP }}
                         message="表单仅修改常用网关配置；higress-config 中的其它内容（mesh、meshNetworks 及未知字段）将原样保留，完整配置请切换「YAML 高级」。"
                       />
                       {formParseError ? (
@@ -547,10 +545,10 @@ const SystemSettings: React.FC = () => {
                           <Card
                             title="下游（客户端 → 网关）"
                             size="small"
-                            style={{ marginBottom: 12 }}
+                            style={{ marginBottom: GAP }}
                             styles={{ body: { padding: 16 } }}
                           >
-                            <Row gutter={16}>
+                            <Row gutter={GAP}>
                               <Col xs={24} md={8}>
                                 <Form.Item
                                   name={['downstream', 'connectionBufferLimits']}
@@ -582,7 +580,7 @@ const SystemSettings: React.FC = () => {
                                 </Form.Item>
                               </Col>
                             </Row>
-                            <Row gutter={16}>
+                            <Row gutter={GAP}>
                               <Col xs={24} md={8}>
                                 <Form.Item
                                   name={['downstream', 'http2', 'initialConnectionWindowSize']}
@@ -618,10 +616,10 @@ const SystemSettings: React.FC = () => {
                           <Card
                             title="上游（网关 → 后端服务）"
                             size="small"
-                            style={{ marginBottom: 12 }}
+                            style={{ marginBottom: GAP }}
                             styles={{ body: { padding: 16 } }}
                           >
-                            <Row gutter={16}>
+                            <Row gutter={GAP}>
                               <Col xs={24} md={8}>
                                 <Form.Item
                                   name={['upstream', 'connectionBufferLimits']}
@@ -647,10 +645,10 @@ const SystemSettings: React.FC = () => {
                           <Card
                             title="请求头"
                             size="small"
-                            style={{ marginBottom: 12 }}
+                            style={{ marginBottom: GAP }}
                             styles={{ body: { padding: 16 } }}
                           >
-                            <Row gutter={16}>
+                            <Row gutter={GAP}>
                               <Col xs={24} md={12}>
                                 <Form.Item
                                   name="addXRealIpHeader"
@@ -676,7 +674,7 @@ const SystemSettings: React.FC = () => {
                           <Card
                             title="Gzip 压缩"
                             size="small"
-                            style={{ marginBottom: 12 }}
+                            style={{ marginBottom: GAP }}
                             styles={{ body: { padding: 16 } }}
                           >
                             <Form.Item
@@ -694,7 +692,7 @@ const SystemSettings: React.FC = () => {
                             size="small"
                             styles={{ body: { padding: 16 } }}
                           >
-                            <Row gutter={16}>
+                            <Row gutter={GAP}>
                               <Col xs={24} md={12}>
                                 <Form.Item
                                   name={['tracing', 'enable']}
@@ -722,7 +720,7 @@ const SystemSettings: React.FC = () => {
                     </>
                   ) : (
                     <>
-                      <Form.Item style={{ marginBottom: 16 }}>
+                      <Form.Item style={{ marginBottom: GAP }}>
                         <CodeEditor
                           defaultValue={configYaml}
                           ref={codeEditorRef}
@@ -739,30 +737,25 @@ const SystemSettings: React.FC = () => {
                       />
                     </>
                   )}
-                </Card>
-                <div
-                  style={{
-                    position: 'sticky',
-                    bottom: 0,
-                    zIndex: 10,
-                    display: 'flex',
-                    justifyContent: 'flex-end',
-                    background: '#fff',
-                    borderTop: '1px solid #f0f0f0',
-                    borderRadius: 8,
-                    padding: '12px 16px',
-                    marginTop: 16,
-                  }}
-                >
-                  <Button
-                    type="primary"
-                    loading={submitting}
-                    disabled={!configYaml || (editMode === 'form' && !!formParseError)}
-                    onClick={editMode === 'form' ? handleFormSubmit : handleSubmit}
+                  <div
+                    style={{
+                      marginTop: GAP,
+                      paddingTop: GAP,
+                      borderTop: '1px solid #f0f0f0',
+                      display: 'flex',
+                      justifyContent: 'flex-end',
+                    }}
                   >
-                    {t('misc.submit')}
-                  </Button>
-                </div>
+                    <Button
+                      type="primary"
+                      loading={submitting}
+                      disabled={!configYaml || (editMode === 'form' && !!formParseError)}
+                      onClick={editMode === 'form' ? handleFormSubmit : handleSubmit}
+                    >
+                      {t('misc.submit')}
+                    </Button>
+                  </div>
+                </SectionCard>
               </Form>
             ),
           },

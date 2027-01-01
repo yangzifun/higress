@@ -2,9 +2,13 @@ import { SafetyOutlined, ThunderboltOutlined, FileProtectOutlined, StopOutlined,
 import { Alert, Button, Col, Divider, Empty, Input, InputNumber, message, Radio, Row, Select, Space, Switch, Table, Tag, Typography } from 'antd';
 import { Column } from '@ant-design/charts';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { PageContainer } from '@ant-design/pro-components';
+import { useTranslation } from 'react-i18next';
 import ChartCard from '@/components/ChartCard';
+import SectionCard from '@/components/SectionCard';
 import StatCard from '@/components/StatCard';
 import IconAction from '@/components/IconAction';
+import { GAP } from '@/components/tokens';
 import { getWafConfig, getWafLogs, getWafStats, getWafTop, putWafConfig, testWaf, WafConfig, WafLogEntry, WafScope, WafFailStrategy, WafTopEntry, WafTopWindow } from '@/services/waf';
 import { getGatewayDomains } from '@/services/domain';
 import { getGatewayRoutes } from '@/services/route';
@@ -76,6 +80,7 @@ const buildWhitelistRules = (entries: WhitelistEntry[], mainRules: string[]): st
 };
 
 const Waf: React.FC = () => {
+  const { t } = useTranslation();
   const [cfg, setCfg] = useState<WafConfig | null>(null);
   const [rules, setRules] = useState<string[]>([]);
   const [enabled, setEnabled] = useState(false);
@@ -273,13 +278,13 @@ const Waf: React.FC = () => {
   const modeTag = mode === 'on' ? <Tag color="green">拦截</Tag> : mode === 'detection' ? <Tag color="orange">观察</Tag> : <Tag>关闭</Tag>;
 
   return (
-    <div style={{ padding: 16 }}>
+    <PageContainer title={t('menu.waf')} content="WAF 引擎开关、模式与作用域配置，规则测试、自定义规则与白名单管理，拦截明细与 Top 服务排行。">
       {rateExceeded && (
-        <Alert type="error" showIcon style={{ marginBottom: 12 }}
+        <Alert type="error" showIcon style={{ marginBottom: GAP }}
           message="WAF 拦截速率超阈值"
           description={`当前拦截速率 ${(stats.rate ?? 0).toFixed(3)}/s，告警阈值 ${alertThreshold}/s，请关注下方拦截明细与 Top 服务。`} />
       )}
-      <Row gutter={[12, 12]}>
+      <Row gutter={[GAP, GAP]}>
         <Col xs={12} sm={8} lg={4}>
           <StatCard icon={<SafetyOutlined />} tone={enabled ? 'green' : 'red'} title="防护状态" value={enabled ? '开启' : '关闭'} subnote="WAF 引擎开关" />
         </Col>
@@ -306,14 +311,14 @@ const Waf: React.FC = () => {
         </Col>
       </Row>
 
-      <Space size={8} wrap style={{ marginTop: 12 }}>
+      <Space size={8} wrap style={{ marginTop: GAP }}>
         <Tag color="blue">作用域：{scope === 'global' ? '全局' : `${scope === 'domain' ? '域名' : '路由'} ${target || '（未选择）'}`}</Tag>
         <Tag color={failStrategy === 'FAIL_CLOSE' ? 'orange' : 'green'}>失败策略：{failStrategy === 'FAIL_CLOSE' ? 'FAIL_CLOSE（拦截）' : 'FAIL_OPEN（放行）'}</Tag>
       </Space>
 
-      <Row gutter={[12, 12]} style={{ marginTop: 12 }}>
+      <Row gutter={[GAP, GAP]} style={{ marginTop: GAP }}>
         <Col span={12}>
-          <ChartCard title="基础配置" description="引擎开关、模式、作用域与失败策略">
+          <SectionCard title="基础配置" description="引擎开关、模式、作用域与失败策略">
             <Space direction="vertical" size={12} style={{ width: '100%' }}>
               <Space><span>启用 WAF</span><Switch checked={enabled} onChange={setEnabled} /></Space>
               <Space><span>引擎模式</span>
@@ -355,10 +360,10 @@ const Waf: React.FC = () => {
               <Alert type="info" showIcon message="观察模式只记录不拦截，建议上线前先观察调误报。" />
               <Button type="primary" loading={saving} disabled={needTarget} onClick={save}>保存并下发</Button>
             </Space>
-          </ChartCard>
+          </SectionCard>
         </Col>
         <Col span={12}>
-          <ChartCard title="规则测试" description="发送探针请求验证规则拦截效果" extra={<ExperimentOutlined />}>
+          <SectionCard title="规则测试" description="发送探针请求验证规则拦截效果" extra={<ExperimentOutlined />}>
             <Space direction="vertical" size={8} style={{ width: '100%' }}>
               <Input addonBefore="Host" value={test.host} onChange={(e) => setTest({ ...test, host: e.target.value })} />
               <Space.Compact style={{ width: '100%' }}>
@@ -372,11 +377,11 @@ const Waf: React.FC = () => {
                   message={`状态码 ${testResult.status} · ${testResult.blocked ? '已被 WAF 拦截' : '未被拦截'}`} />
               )}
             </Space>
-          </ChartCard>
+          </SectionCard>
         </Col>
       </Row>
 
-      <ChartCard title="自定义规则（SecLang）" description="SecLang 规则，保存时与白名单一并下发" style={{ marginTop: 12 }}
+      <SectionCard title="自定义规则（SecLang）" description="SecLang 规则，保存时与白名单一并下发" style={{ marginTop: GAP }}
         extra={
           <Space>
             <Select placeholder="添加预置模板" style={{ width: 180 }} value={null}
@@ -396,9 +401,9 @@ const Waf: React.FC = () => {
         </Space>
         <Divider />
         <Button type="primary" loading={saving} disabled={needTarget} onClick={save}>保存并下发</Button>
-      </ChartCard>
+      </SectionCard>
 
-      <ChartCard title={`白名单 / 排除（${whitelist.length}）`} description="路径白名单与规则排除，自动转换为 SecLang 规则" style={{ marginTop: 12 }}
+      <SectionCard title={`白名单 / 排除（${whitelist.length}）`} description="路径白名单与规则排除，自动转换为 SecLang 规则" style={{ marginTop: GAP }}
         extra={
           <Space>
             <Button onClick={() => setWhitelist([...whitelist, { kind: 'path', value: '' }])}>新增路径白名单</Button>
@@ -424,9 +429,9 @@ const Waf: React.FC = () => {
         </Space>
         <Divider />
         <Button type="primary" loading={saving} disabled={needTarget} onClick={save}>保存并下发</Button>
-      </ChartCard>
+      </SectionCard>
 
-      <ChartCard title="拦截明细" description="近期 WAF 拦截日志明细" style={{ marginTop: 12 }}
+      <SectionCard title="拦截明细" description="近期 WAF 拦截日志明细" style={{ marginTop: GAP }}
         extra={<Button icon={<ReloadOutlined />} loading={logsLoading} onClick={loadLogs}>刷新</Button>}>
         <Table<WafLogEntry>
           rowKey={(r, i) => `${r.time || ''}-${r.path || ''}-${i}`}
@@ -452,9 +457,9 @@ const Waf: React.FC = () => {
             },
           ]}
         />
-      </ChartCard>
+      </SectionCard>
 
-      <ChartCard title="拦截 Top（按服务）" description="按服务聚合的拦截次数排行" style={{ marginTop: 12 }}
+      <ChartCard title="拦截 Top（按服务）" description="按服务聚合的拦截次数排行" style={{ marginTop: GAP }}
         extra={
           <Space>
             <Select value={topWindow} style={{ width: 120 }}
@@ -480,7 +485,7 @@ const Waf: React.FC = () => {
           />
         )}
       </ChartCard>
-    </div>
+    </PageContainer>
   );
 };
 

@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Card, Drawer, Form, Input, InputNumber, Select, Space, Switch, Table, Tag, Tooltip, message } from 'antd';
+import { Button, Drawer, Form, Input, InputNumber, Select, Space, Switch, Table, Tag, Tooltip, message } from 'antd';
 import { DeleteOutlined, EditOutlined, PlusOutlined, RedoOutlined } from '@ant-design/icons';
+import { PageContainer } from '@ant-design/pro-components';
 import IconAction, { IconConfirmAction } from '@/components/IconAction';
+import SectionCard from '@/components/SectionCard';
+import { DRAWER_W, GAP } from '@/components/tokens';
 import { BotDetectConfig, deleteSecurityInstance, getBotDetectInstance, putBotDetectInstance, BOT_DETECT_PLUGIN } from '@/services/security';
 import { getGatewayDomains } from '@/services/domain';
 
@@ -204,38 +207,36 @@ const Bot: React.FC = () => {
   ];
 
   return (
-    <div style={{ padding: 16 }}>
-      <Card
-        title="Bot 防护（bot-detect）· 按域名配置"
+    <PageContainer
+      title="Bot 防护（bot-detect）· 按域名配置"
+      content="以域名为作用域配置 bot-detect 插件：allow/deny 均为匹配 User-Agent 的正则（每行一条），allow 命中放行、deny 命中屏蔽，均留空时执行插件内置默认爬虫判断；blocked_code/blocked_message 控制屏蔽应答。列表仅展示已配置的域名。"
+    >
+      <SectionCard
+        style={{ marginBottom: GAP }}
         extra={(
           <Space>
-            <Button icon={<RedoOutlined />} onClick={load}>刷新</Button>
             <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新增域名配置</Button>
+            <Button icon={<RedoOutlined />} onClick={load}>刷新</Button>
           </Space>
         )}
       >
-        <Alert
-          type="info"
-          showIcon
-          style={{ marginBottom: 16 }}
-          message="以域名为作用域配置 bot-detect 插件：allow/deny 均为匹配 User-Agent 的正则（每行一条），allow 命中放行、deny 命中屏蔽，均留空时执行插件内置默认爬虫判断；blocked_code/blocked_message 控制屏蔽应答。列表仅展示已配置的域名。"
-        />
         <Table
           rowKey="domain"
           loading={loading}
           columns={columns}
           dataSource={rows}
+          size="middle"
           pagination={false}
           locale={{ emptyText: '暂无域名配置，点击「新增域名配置」开始' }}
         />
-      </Card>
+      </SectionCard>
       <Drawer
         title={editingDomain ? `配置 Bot 防护：${editingDomain}` : '新增域名 Bot 防护'}
-        width={560}
+        width={DRAWER_W.form}
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         footer={(
-          <Space style={{ float: 'right' }}>
+          <Space style={{ display: 'flex', justifyContent: 'flex-end' }}>
             <Button onClick={() => setDrawerOpen(false)}>取消</Button>
             <Button type="primary" loading={saving} onClick={save}>保存</Button>
           </Space>
@@ -284,7 +285,7 @@ const Bot: React.FC = () => {
           </Form.Item>
         </Form>
       </Drawer>
-    </div>
+    </PageContainer>
   );
 };
 

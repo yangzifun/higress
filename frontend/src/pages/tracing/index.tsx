@@ -1,8 +1,11 @@
 import { NodeIndexOutlined, PercentageOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Alert, Button, Col, InputNumber, Row, Space, Spin, Switch, Typography, message } from 'antd';
 import React, { useCallback, useEffect, useState } from 'react';
-import ChartCard from '@/components/ChartCard';
+import { PageContainer } from '@ant-design/pro-components';
+import { useTranslation } from 'react-i18next';
+import SectionCard from '@/components/SectionCard';
 import StatCard from '@/components/StatCard';
+import { GAP } from '@/components/tokens';
 import { getTracingConfig, putTracingConfig, TracingConfig } from '@/services/observability';
 
 const clampSampling = (v: any): number => {
@@ -12,6 +15,7 @@ const clampSampling = (v: any): number => {
 };
 
 const Tracing: React.FC = () => {
+  const { t } = useTranslation();
   const [enabled, setEnabled] = useState(false);
   const [sampling, setSampling] = useState(100);
   const [writable, setWritable] = useState(true);
@@ -58,8 +62,8 @@ const Tracing: React.FC = () => {
   const readonly = !writable;
 
   return (
-    <div style={{ padding: 16 }}>
-      <Row gutter={[12, 12]}>
+    <PageContainer title={t('menu.tracing')} content="启用网关链路追踪并设置采样率，保存后下发至网关。">
+      <Row gutter={[GAP, GAP]}>
         <Col xs={12} sm={8} lg={6}>
           <StatCard icon={<NodeIndexOutlined />} tone={enabled ? 'green' : 'red'} title="追踪状态" value={enabled ? '开启' : '关闭'} subnote="网关链路追踪开关" />
         </Col>
@@ -68,10 +72,10 @@ const Tracing: React.FC = () => {
         </Col>
       </Row>
 
-      <ChartCard
+      <SectionCard
         title="链路追踪配置"
         description="启用链路追踪并设置采样率，保存后下发至网关。"
-        style={{ marginTop: 12 }}
+        style={{ marginTop: GAP }}
         extra={<Button icon={<ReloadOutlined />} loading={loading} onClick={load}>刷新</Button>}
       >
         <Spin spinning={loading}>
@@ -112,11 +116,13 @@ const Tracing: React.FC = () => {
               <Typography.Text type="secondary">0~100 的百分比</Typography.Text>
             </Space>
             <Alert type="info" showIcon message="采样率表示被记录请求的百分比：100 为全量采样，0 为不采样；生产环境建议按流量规模适当降低采样率以控制开销。" />
-            <Button type="primary" loading={saving} disabled={readonly || loading || !loaded} onClick={save}>保存</Button>
           </Space>
         </Spin>
-      </ChartCard>
-    </div>
+        <div style={{ marginTop: GAP, paddingTop: GAP, borderTop: '1px solid #f0f0f0', display: 'flex', justifyContent: 'flex-end' }}>
+          <Button type="primary" loading={saving} disabled={readonly || loading || !loaded} onClick={save}>保存</Button>
+        </div>
+      </SectionCard>
+    </PageContainer>
   );
 };
 

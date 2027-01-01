@@ -1,14 +1,13 @@
+import SectionCard from '@/components/SectionCard';
 import { OptionItem } from '@/interfaces/common';
 import { Service, serviceToString } from '@/interfaces/service';
 import { getGatewayServices } from '@/services';
 import { RedoOutlined, SearchOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Button, Card, ConfigProvider, Form, Input, Select, Space, Table, Tag } from 'antd';
+import { Button, ConfigProvider, Empty, Form, Input, Select, Space, Table, Tag } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-
-const CARD_SHADOW = '0 1px 2px rgba(0,0,0,.04), 0 4px 12px rgba(0,0,0,.06)';
 
 const ServiceList: React.FC = () => {
   const { t } = useTranslation();
@@ -117,10 +116,8 @@ const ServiceList: React.FC = () => {
   return (
     <PageContainer>
       <ConfigProvider theme={{ components: { Table: { headerBg: '#f5f7fa', rowHoverBg: '#e6f4ff' } } }}>
-        <Card
-          variant="borderless"
-          style={{ borderRadius: 12, boxShadow: CARD_SHADOW }}
-          styles={{ body: { padding: 16 } }}
+        <SectionCard
+          title={t('menu.serviceList')}
           extra={
             <Button
               shape="circle"
@@ -136,6 +133,7 @@ const ServiceList: React.FC = () => {
             dataSource={dataSource}
             columns={columns}
             size="middle"
+            locale={{ emptyText: <Empty description="暂无服务" /> }}
             title={() => (
               <Form form={form} layout="inline">
                 <Space wrap size={8} style={{ padding: '8px 0' }}>
@@ -185,7 +183,7 @@ const ServiceList: React.FC = () => {
               showTotal: (total) => `${t('misc.total')} ${total}`,
             }}
           />
-        </Card>
+        </SectionCard>
       </ConfigProvider>
     </PageContainer>
   );

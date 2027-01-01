@@ -10,7 +10,9 @@ import {
 } from '@ant-design/icons';
 import { Alert, Button, Col, Empty, Form, Input, InputNumber, Modal, Row, Select, Space, Switch, Table, Tag, Typography, message } from 'antd';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import ChartCard from '@/components/ChartCard';
+import { PageContainer } from '@ant-design/pro-components';
+import SectionCard from '@/components/SectionCard';
+import { GAP, MODAL_W } from '@/components/tokens';
 import IconAction, { IconConfirmAction } from '@/components/IconAction';
 import StatCard from '@/components/StatCard';
 import { instant, scalar } from '@/services/metrics';
@@ -249,12 +251,15 @@ const Alerts: React.FC = () => {
   const valueText = (m: MetricKey) => (stats[m] === null ? '-' : fmtVal(m, stats[m] as number));
 
   return (
-    <div style={{ padding: 16 }}>
+    <PageContainer
+      title="告警规则"
+      content="Webhook 通知渠道已支持（见下方「通知渠道」），邮件 / 钉钉待接入。规则保存在浏览器 localStorage（alb-alert-rules），每 30 秒自动评估一次。"
+    >
       {triggeredRules.length > 0 && (
         <Alert
           type="error"
           showIcon
-          style={{ marginBottom: 12 }}
+          style={{ marginBottom: GAP }}
           message={`已触发 ${triggeredRules.length} 条告警规则`}
           description={
             <Space direction="vertical" size={2}>
@@ -267,14 +272,7 @@ const Alerts: React.FC = () => {
           }
         />
       )}
-      <Alert
-        type="info"
-        showIcon
-        style={{ marginBottom: 12 }}
-        message="Webhook 通知渠道已支持（见下方「通知渠道」），邮件 / 钉钉待接入。规则保存在浏览器 localStorage（alb-alert-rules），每 30 秒自动评估一次。"
-      />
-
-      <Row gutter={[12, 12]}>
+      <Row gutter={[GAP, GAP]} style={{ marginBottom: GAP }}>
         <Col xs={12} sm={8} lg={6}>
           <StatCard icon={<StopOutlined />} tone={metricTriggered('rate403') ? 'red' : 'blue'} title="403 速率" value={valueText('rate403')} subnote="次/秒" />
         </Col>
@@ -295,10 +293,9 @@ const Alerts: React.FC = () => {
         </Col>
       </Row>
 
-      <ChartCard
-        title="告警规则"
+      <SectionCard
         description="规则存储于浏览器本地（localStorage）；指标来源：内置统计接口 /v1/metrics/stats（若可用）或 Prometheus 即时查询。"
-        style={{ marginTop: 12 }}
+        style={{ marginBottom: GAP }}
         extra={
           <Space>
             <Button icon={<ReloadOutlined />} loading={evaluating} onClick={evaluate}>立即评估</Button>
@@ -308,7 +305,7 @@ const Alerts: React.FC = () => {
       >
         <Table<AlertRule>
           rowKey="id"
-          size="small"
+          size="middle"
           dataSource={rules}
           pagination={false}
           onRow={(r) => ({ style: triggeredIds.has(r.id) ? { background: '#fff1f0' } : {} })}
@@ -348,12 +345,12 @@ const Alerts: React.FC = () => {
             },
           ]}
         />
-      </ChartCard>
+      </SectionCard>
 
-      <ChartCard
+      <SectionCard
         title="通知渠道"
         description="告警新触发时经后端 /v1/observability/notify 转发至 Webhook；配置保存在浏览器 localStorage（alb-alert-webhook）。"
-        style={{ marginTop: 12 }}
+        style={{ marginBottom: GAP }}
       >
         <Space direction="vertical" size={8} style={{ width: '100%' }}>
           <Space wrap>
@@ -376,9 +373,9 @@ const Alerts: React.FC = () => {
           )}
           <Alert type="info" showIcon message="邮件 / 钉钉渠道待接入；当前支持通用 Webhook。通知失败不影响页内告警展示。" />
         </Space>
-      </ChartCard>
+      </SectionCard>
 
-      <Modal title={editing ? '编辑告警规则' : '新建告警规则'} open={open} onOk={submit} onCancel={() => setOpen(false)} forceRender>
+      <Modal title={editing ? '编辑告警规则' : '新建告警规则'} open={open} width={MODAL_W.form} onOk={submit} onCancel={() => setOpen(false)} forceRender>
         <Form form={form} layout="vertical" initialValues={{ metric: 'rate403', op: '>', enabled: true }}>
           <Form.Item name="name" label="规则名称" rules={[{ required: true, message: '请输入规则名称' }]}>
             <Input placeholder="如 403 拦截速率过高" maxLength={60} />
@@ -397,7 +394,7 @@ const Alerts: React.FC = () => {
           </Form.Item>
         </Form>
       </Modal>
-    </div>
+    </PageContainer>
   );
 };
 

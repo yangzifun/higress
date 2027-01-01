@@ -1,5 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Card, Divider, Form, Input, InputNumber, message, Select, Space, Switch, Tabs, Typography } from 'antd';
+import { Alert, Button, Divider, Form, Input, InputNumber, message, Select, Space, Switch, Tabs, Typography } from 'antd';
+import { PageContainer } from '@ant-design/pro-components';
+import { useTranslation } from 'react-i18next';
+import SectionCard from '@/components/SectionCard';
+import { GAP } from '@/components/tokens';
 import { AlbInstanceScope, getScopedInstance, putScopedInstance } from '@/services/alb';
 import { getGatewayDomains } from '@/services/domain';
 import { getGatewayRoutes } from '@/services/route';
@@ -68,6 +72,7 @@ const ScopePicker: React.FC<ScopePickerProps> = ({
 );
 
 const Cache: React.FC = () => {
+  const { t } = useTranslation();
   // ---- response-cache（通用响应缓存，全局/域名/路由多作用域） ----
   const [rcForm] = Form.useForm();
   const [rcLoading, setRcLoading] = useState(false);
@@ -262,7 +267,7 @@ const Cache: React.FC = () => {
 
   // ---- Tab 1：response-cache（通用响应缓存） ----
   const responseCacheTab = (
-    <Card title="通用响应缓存（response-cache）" loading={rcLoading}>
+    <SectionCard title="通用响应缓存（response-cache）" loading={rcLoading}>
       <Alert
         type="info"
         showIcon
@@ -424,26 +429,24 @@ const Cache: React.FC = () => {
           </Form.Item>
         </Space>
 
-        <Form.Item>
-          <Space>
-            <Button type="primary" loading={rcSaving} disabled={rcNeedTarget} onClick={saveResponseCache}>
-              保存
-            </Button>
-            <Button onClick={loadResponseCache}>重新加载</Button>
-          </Space>
-        </Form.Item>
       </Form>
       <Alert
         type="warning"
         showIcon
         message="schema 说明：cacheKeyFromHeader 与 cacheKeyFromBody 非空时只能配置一项，同时配置插件解析会报错；cacheKeyPrefix 位于 cache 对象内（默认 higress-resp-cache:，README 的顶层写法已过时）；路由作用域不下发 cache 段，复用全局缓存服务配置。域名/路由作用域分别读写 /v1/domains/{域名}/plugin-instances 与 /v1/routes/{路由}/plugin-instances。"
       />
-    </Card>
+      <Space style={{ display: 'flex', width: '100%', justifyContent: 'flex-end', marginTop: GAP }}>
+        <Button onClick={loadResponseCache}>重新加载</Button>
+        <Button type="primary" loading={rcSaving} disabled={rcNeedTarget} onClick={saveResponseCache}>
+          保存
+        </Button>
+      </Space>
+    </SectionCard>
   );
 
   // ---- Tab 2：cache-control（浏览器缓存控制） ----
   const cacheControlTab = (
-    <Card title="浏览器缓存控制（cache-control）" loading={ccLoading}>
+    <SectionCard title="浏览器缓存控制（cache-control）" loading={ccLoading}>
       <Alert
         type="info"
         showIcon
@@ -495,25 +498,23 @@ const Cache: React.FC = () => {
         >
           <Input placeholder="如 3600、epoch 或 max" style={{ width: 240 }} />
         </Form.Item>
-        <Form.Item>
-          <Space>
-            <Button type="primary" loading={ccSaving} disabled={ccNeedTarget} onClick={saveCacheControl}>
-              保存
-            </Button>
-            <Button onClick={loadCacheControl}>重新加载</Button>
-          </Space>
-        </Form.Item>
       </Form>
       <Alert
         type="warning"
         showIcon
         message="schema 说明：expires 必填，仅接受数字秒数或 epoch / max；suffix 选填，多后缀用 | 分割，留空匹配所有后缀。示例：suffix=jpg|png|jpeg、expires=3600 表示缓存图片文件 1 小时。"
       />
-    </Card>
+      <Space style={{ display: 'flex', width: '100%', justifyContent: 'flex-end', marginTop: GAP }}>
+        <Button onClick={loadCacheControl}>重新加载</Button>
+        <Button type="primary" loading={ccSaving} disabled={ccNeedTarget} onClick={saveCacheControl}>
+          保存
+        </Button>
+      </Space>
+    </SectionCard>
   );
 
   return (
-    <div style={{ padding: 16 }}>
+    <PageContainer title={t('menu.cache')}>
       <Tabs
         defaultActiveKey="response-cache"
         items={[
@@ -521,7 +522,7 @@ const Cache: React.FC = () => {
           { key: 'cache-control', label: '浏览器缓存控制（cache-control）', children: cacheControlTab },
         ]}
       />
-    </div>
+    </PageContainer>
   );
 };
 

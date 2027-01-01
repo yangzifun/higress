@@ -1,6 +1,8 @@
 /* eslint-disable */
 // @ts-nocheck
 import IconAction from '@/components/IconAction';
+import SectionCard from '@/components/SectionCard';
+import { DRAWER_W, MODAL_W } from '@/components/tokens';
 import { DEFAULT_DOMAIN, Domain, DomainResponse, EnableHttpsValue, Protocol } from '@/interfaces/domain';
 import {
   addGatewayDomain,
@@ -13,7 +15,7 @@ import {
 import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, RedoOutlined, SettingOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Button, Card, ConfigProvider, Drawer, Form, message, Modal, Space, Table, Tag, Typography } from 'antd';
+import { Button, ConfigProvider, Drawer, Empty, message, Modal, Space, Table, Tag, Typography } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation, Trans } from 'react-i18next';
 import DomainForm from './components/DomainForm';
@@ -21,8 +23,6 @@ import { history } from 'ice';
 import { getI18nValue } from "@/pages/plugin/utils";
 import i18n from '@/i18n';
 import { WasmPluginData } from "@/interfaces/wasm-plugin";
-
-const CARD_SHADOW = '0 1px 2px rgba(0,0,0,.04), 0 4px 12px rgba(0,0,0,.06)';
 
 interface DomainFormProps {
   name: string;
@@ -84,7 +84,6 @@ const DomainList: React.FC = () => {
     },
   ];
 
-  const [form] = Form.useForm();
   const formRef = useRef(null);
   const [dataSource, setDataSource] = useState<Domain[]>([]);
   const [currentDomain, setCurrentDomain] = useState<Domain | null>();
@@ -258,37 +257,31 @@ const DomainList: React.FC = () => {
 
   return (
     <PageContainer>
-      <Form
-        form={form}
-        style={{
-          background: '#fff',
-          borderRadius: 12,
-          boxShadow: CARD_SHADOW,
-          padding: 16,
-          marginBottom: 16,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
-          <Button type="primary" onClick={onShowDrawer}>
-            {t('domain.createDomain')}
-          </Button>
-          <Button
-            shape="circle"
-            icon={<RedoOutlined />}
-            onClick={refresh}
-            aria-label={t('misc.refresh', '刷新')}
-            title={t('misc.refresh', '刷新')}
-          />
-        </div>
-      </Form>
       <ConfigProvider theme={{ components: { Table: { headerBg: '#f5f7fa', rowHoverBg: '#e6f4ff' } } }}>
-        <Card variant="borderless" style={{ borderRadius: 12, boxShadow: CARD_SHADOW }} styles={{ body: { padding: 16 } }}>
+        <SectionCard
+          title={t('menu.domainManagement')}
+          extra={
+            <Space>
+              <Button type="primary" onClick={onShowDrawer}>
+                {t('domain.createDomain')}
+              </Button>
+              <Button
+                shape="circle"
+                icon={<RedoOutlined />}
+                onClick={refresh}
+                aria-label={t('misc.refresh', '刷新')}
+                title={t('misc.refresh', '刷新')}
+              />
+            </Space>
+          }
+        >
           <Table
             loading={loading}
             dataSource={dataSource}
             columns={columns}
             pagination={false}
             size="middle"
+            locale={{ emptyText: <Empty description="暂无域名" /> }}
             expandable={{
               expandedRowKeys: expandedKeys,
               onExpand: async (expanded, record) => {
@@ -326,12 +319,13 @@ const DomainList: React.FC = () => {
                     ]}
                     pagination={false}
                     rowKey={(plugin) => `${plugin.name}`}
+                    locale={{ emptyText: '暂无策略' }}
                   />
                 );
               },
             }}
           />
-        </Card>
+        </SectionCard>
       </ConfigProvider>
       <Modal
         title={
@@ -344,6 +338,9 @@ const DomainList: React.FC = () => {
         onOk={handleModalOk}
         confirmLoading={confirmLoading}
         onCancel={handleModalCancel}
+        width={MODAL_W.form}
+        cancelText={t('misc.cancel')}
+        okText={t('misc.confirm')}
       >
         <p>
           <Trans t={t} i18nKey="domain.deleteConfirmation">
@@ -358,17 +355,19 @@ const DomainList: React.FC = () => {
       <Drawer
         title={t(currentDomain ? 'domain.editDomain' : 'domain.createDomain')}
         placement="right"
-        width={660}
+        width={DRAWER_W.form}
         onClose={handleDrawerCancel}
         open={openDrawer}
         destroyOnClose={true}
-        extra={
-          <Space>
-            <Button onClick={handleDrawerCancel}>{t('misc.cancel')}</Button>
-            <Button type="primary" onClick={handleDrawerOK}>
-              {t('misc.confirm')}
-            </Button>
-          </Space>
+        footer={
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <Space>
+              <Button onClick={handleDrawerCancel}>{t('misc.cancel')}</Button>
+              <Button type="primary" onClick={handleDrawerOK}>
+                {t('misc.confirm')}
+              </Button>
+            </Space>
+          </div>
         }
       >
         <DomainForm ref={formRef} value={currentDomain} />

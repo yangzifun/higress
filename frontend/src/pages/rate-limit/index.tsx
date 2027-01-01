@@ -1,5 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Divider, Form, Input, InputNumber, message, Select, Space, Switch, Tabs, Typography } from 'antd';
+import { PageContainer } from '@ant-design/pro-components';
+import { useTranslation } from 'react-i18next';
+import SectionCard from '@/components/SectionCard';
+import { GAP } from '@/components/tokens';
 import { AlbInstanceScope, getScopedInstance, putScopedInstance } from '@/services/alb';
 import { getGatewayDomains } from '@/services/domain';
 import { getGatewayRoutes } from '@/services/route';
@@ -93,6 +97,7 @@ const pickThreshold = (obj: any): { unit: ClusterUnit; count: number | null; mul
 };
 
 const RateLimit: React.FC = () => {
+  const { t } = useTranslation();
   // ---- key-rate-limit（本地限流，全局/域名/路由多作用域） ----
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
@@ -375,7 +380,7 @@ const RateLimit: React.FC = () => {
 
   // ---- Tab 1：key-rate-limit（本地限流，多作用域） ----
   const keyTab = (
-    <Card title="Key 限流（key-rate-limit）" loading={loading}>
+    <SectionCard title="Key 限流（key-rate-limit）" loading={loading}>
       <Alert
         type="info"
         showIcon
@@ -483,26 +488,24 @@ const RateLimit: React.FC = () => {
           )}
         </Form.List>
 
-        <Form.Item>
-          <Space>
-            <Button type="primary" loading={saving} disabled={needTarget} onClick={save}>
-              保存
-            </Button>
-            <Button onClick={load}>重新加载</Button>
-          </Space>
-        </Form.Item>
       </Form>
       <Alert
         type="warning"
         showIcon
         message="schema 说明：key-rate-limit 仅支持 limit_by_header / limit_by_param 二选一，键值精确匹配；consumer、rule_items、规则名属于 cluster-key-rate-limit 插件（见「集群级限流」Tab），本页不下发这些字段。域名/路由作用域分别读写 /v1/domains/{域名}/plugin-instances 与 /v1/routes/{路由}/plugin-instances。"
       />
-    </Card>
+      <Space style={{ display: 'flex', width: '100%', justifyContent: 'flex-end', marginTop: GAP }}>
+        <Button onClick={load}>重新加载</Button>
+        <Button type="primary" loading={saving} disabled={needTarget} onClick={save}>
+          保存
+        </Button>
+      </Space>
+    </SectionCard>
   );
 
   // ---- Tab 2：cluster-key-rate-limit（集群级限流，仅全局） ----
   const clusterTab = (
-    <Card title="集群级限流（cluster-key-rate-limit）" loading={clusterLoading}>
+    <SectionCard title="集群级限流（cluster-key-rate-limit）" loading={clusterLoading}>
       <Alert
         type="info"
         showIcon
@@ -736,25 +739,23 @@ const RateLimit: React.FC = () => {
           </Form.Item>
         </Space>
 
-        <Form.Item>
-          <Space>
-            <Button type="primary" loading={clusterSaving} onClick={saveCluster}>
-              保存
-            </Button>
-            <Button onClick={loadCluster}>重新加载</Button>
-          </Space>
-        </Form.Item>
       </Form>
       <Alert
         type="warning"
         showIcon
         message="schema 说明：rule_items 最多 10 条，所有命中规则叠加生效（OR），任一触发即拒绝；per_header/per_param/per_consumer/per_cookie 的键值仅接受 * 或 regexp:...；per_ip 来源为 from-header-<header名> 或 from-remote-addr，IP/CIDR 写在 limit_keys。本插件依赖 Redis，请确保 redis 服务可达。"
       />
-    </Card>
+      <Space style={{ display: 'flex', width: '100%', justifyContent: 'flex-end', marginTop: GAP }}>
+        <Button onClick={loadCluster}>重新加载</Button>
+        <Button type="primary" loading={clusterSaving} onClick={saveCluster}>
+          保存
+        </Button>
+      </Space>
+    </SectionCard>
   );
 
   return (
-    <div style={{ padding: 16 }}>
+    <PageContainer title={t('menu.rateLimit')}>
       <Tabs
         defaultActiveKey="key"
         items={[
@@ -762,7 +763,7 @@ const RateLimit: React.FC = () => {
           { key: 'cluster', label: '集群级限流（Redis）', children: clusterTab },
         ]}
       />
-    </div>
+    </PageContainer>
   );
 };
 

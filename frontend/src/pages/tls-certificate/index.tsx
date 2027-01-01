@@ -1,19 +1,19 @@
 /* eslint-disable */
 // @ts-nocheck
 import IconAction, { IconConfirmAction } from '@/components/IconAction';
+import SectionCard from '@/components/SectionCard';
+import { DRAWER_W, MODAL_W } from '@/components/tokens';
 import { TlsCertificate, TlsCertificateResponse } from '@/interfaces/tls-certificate';
 import { addTlsCertificate, deleteTlsCertificate, getCertContent, getGatewayDomains, getTlsCertificates, updateTlsCertificate } from '@/services';
 import { AcmeCaOption, AcmeJob, AcmeState, deleteAcmeJob, getAcmeJobs, getAcmeState, issueAcme, refreshAcmeDns, setAcmeAuto, setAcmeAutoIssue, setupAcme, verifyAcmeDns } from '@/services/acme';
 import { DeleteOutlined, DownOutlined, EditOutlined, ExclamationCircleOutlined, EyeOutlined, RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Alert, AutoComplete, Button, Card, Collapse, ConfigProvider, Descriptions, Drawer, Dropdown, Form, Input, Modal, Select, Space, Spin, Steps, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
+import { Alert, AutoComplete, Button, Collapse, ConfigProvider, Descriptions, Drawer, Dropdown, Empty, Input, Modal, Select, Space, Spin, Steps, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
 import dayjs from 'dayjs';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation, Trans } from 'react-i18next';
 import TlsCertificateForm from './components/TlsCertificateForm';
-
-const CARD_SHADOW = '0 1px 2px rgba(0,0,0,.04), 0 4px 12px rgba(0,0,0,.06)';
 
 const DATE_TIME_FORMAT = 'YYYY-MM-DD HH:mm';
 
@@ -153,7 +153,6 @@ const getCertDomainList = (cert: TlsCertificate): string[] => (
 const TlsCertificateList: React.FC = () => {
   const { t } = useTranslation();
 
-  const [form] = Form.useForm();
   const formRef = useRef(null);
   const [dataSource, setDataSource] = useState<TlsCertificate[]>([]);
   const [currentTlsCertificate, setCurrentTlsCertificate] = useState<TlsCertificate | null>();
@@ -488,11 +487,12 @@ const TlsCertificateList: React.FC = () => {
   // 代签解析记录表：第一步「代签解析记录」面板与第二步共用；主机记录/记录值均为 Typography.Text copyable，可随时复制到 DNS 服务商。
   const acmeDnsRecordsTable = (
     <Table
-      size="small"
+      size="middle"
       pagination={false}
       columns={acmeDnsColumns}
       dataSource={acmeDnsRecords}
       rowKey={(record, index) => `${record.host}|${record.type}|${index}`}
+      locale={{ emptyText: '暂无代签解析记录' }}
     />
   );
 
@@ -817,11 +817,12 @@ const TlsCertificateList: React.FC = () => {
         />
         {records.length > 0 ? (
           <Table
-            size="small"
+            size="middle"
             pagination={false}
             columns={acmeDnsColumns}
             dataSource={records}
             rowKey={(record, index) => `${record.host}|${record.type}|${index}`}
+            locale={{ emptyText: '暂无代签解析记录' }}
           />
         ) : (
           <Space size={8}>
@@ -1287,47 +1288,36 @@ const TlsCertificateList: React.FC = () => {
 
   return (
     <PageContainer>
-      <Form
-        form={form}
-        style={{
-          background: '#fff',
-          borderRadius: 12,
-          boxShadow: CARD_SHADOW,
-          padding: 16,
-          marginBottom: 16,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            支持上传已有证书，或 ACME 自动签发（Worker 代签 DCV）；列表统一展示已上传、签发中与已签发的证书
-          </Typography.Text>
-          <Space>
-            <Dropdown
-              menu={{
-                items: [
-                  { key: 'upload', label: '上传证书' },
-                  { key: 'issue', label: '签发证书' },
-                ],
-                onClick: ({ key }) => onShowDrawer(key as 'upload' | 'issue'),
-              }}
-            >
-              <Button type="primary">
-                {t('tlsCertificate.createTlsCertificate')} <DownOutlined />
-              </Button>
-            </Dropdown>
-            <span style={{ fontSize: 12, color: '#8a94a6' }}>每 60 秒自动刷新</span>
-            <Button
-              shape="circle"
-              icon={<RedoOutlined />}
-              onClick={() => { refresh(); refreshAcmeJobs(); }}
-              aria-label={t('misc.refresh', '刷新')}
-              title={t('misc.refresh', '刷新')}
-            />
-          </Space>
-        </div>
-      </Form>
       <ConfigProvider theme={{ components: { Table: { headerBg: '#f5f7fa', rowHoverBg: '#e6f4ff' } } }}>
-        <Card variant="borderless" style={{ borderRadius: 12, boxShadow: CARD_SHADOW }} styles={{ body: { padding: 16 } }}>
+        <SectionCard
+          title={t('menu.certManagement')}
+          description="支持上传已有证书，或 ACME 自动签发（Worker 代签 DCV）；列表统一展示已上传、签发中与已签发的证书"
+          extra={
+            <Space>
+              <Dropdown
+                menu={{
+                  items: [
+                    { key: 'upload', label: '上传证书' },
+                    { key: 'issue', label: '签发证书' },
+                  ],
+                  onClick: ({ key }) => onShowDrawer(key as 'upload' | 'issue'),
+                }}
+              >
+                <Button type="primary">
+                  {t('tlsCertificate.createTlsCertificate')} <DownOutlined />
+                </Button>
+              </Dropdown>
+              <span style={{ fontSize: 12, color: '#8a94a6' }}>每 60 秒自动刷新</span>
+              <Button
+                shape="circle"
+                icon={<RedoOutlined />}
+                onClick={() => { refresh(); refreshAcmeJobs(); }}
+                aria-label={t('misc.refresh', '刷新')}
+                title={t('misc.refresh', '刷新')}
+              />
+            </Space>
+          }
+        >
           <Table
             loading={loading}
             dataSource={mergedCertRows}
@@ -1335,6 +1325,7 @@ const TlsCertificateList: React.FC = () => {
             pagination={false}
             rowKey="key"
             size="middle"
+            locale={{ emptyText: <Empty description="暂无证书" /> }}
             expandable={{
               expandedRowKeys,
               onExpand: (expanded, record) => setExpandedRowKeys((prev) => (expanded ? [...prev, record.key] : prev.filter((k) => k !== record.key))),
@@ -1343,7 +1334,7 @@ const TlsCertificateList: React.FC = () => {
               expandedRowRender: (record) => renderIssuingDnsGuide(record.job || record.issuingJob || record.okJob),
             }}
           />
-        </Card>
+        </SectionCard>
       </ConfigProvider>
       <Modal
         title={<div><ExclamationCircleOutlined style={{ color: '#ffde5c', marginRight: 8 }} />{t('misc.delete')}</div>}
@@ -1351,6 +1342,7 @@ const TlsCertificateList: React.FC = () => {
         onOk={handleModalOk}
         confirmLoading={confirmLoading}
         onCancel={handleModalCancel}
+        width={MODAL_W.form}
         cancelText={t('misc.cancel')}
         okText={t('misc.confirm')}
       >
@@ -1364,7 +1356,7 @@ const TlsCertificateList: React.FC = () => {
         title={`证书详情：${(detailRecord && detailRecord.name) || ''}`}
         open={!!detailRecord}
         onCancel={() => setDetailRecord(null)}
-        width={680}
+        width={MODAL_W.detail}
         footer={<Button onClick={() => setDetailRecord(null)}>关闭</Button>}
       >
         {detailRecord && (
@@ -1476,11 +1468,12 @@ const TlsCertificateList: React.FC = () => {
               <div style={{ marginTop: 12 }}>
                 <div style={ACME_SECTION_STYLE}>代签解析记录（可复制）</div>
                 <Table
-                  size="small"
+                  size="middle"
                   pagination={false}
                   columns={acmeDnsColumns}
                   dataSource={detailDnsRecords}
                   rowKey={(record, index) => `${record.host}|${record.type}|${index}`}
+                  locale={{ emptyText: '暂无代签解析记录' }}
                 />
               </div>
             )}
@@ -1492,7 +1485,7 @@ const TlsCertificateList: React.FC = () => {
           ? t('tlsCertificate.editTlsCertificate')
           : (drawerTab === 'issue' ? '签发证书（ACME 自动签发）' : t('tlsCertificate.createTlsCertificate'))}
         placement="right"
-        width={720}
+        width={DRAWER_W.complex}
         onClose={handleDrawerCancel}
         open={openDrawer}
         footer={drawerFooter}

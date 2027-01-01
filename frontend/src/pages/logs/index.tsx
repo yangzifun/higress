@@ -1,8 +1,10 @@
 import { DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { PageContainer } from '@ant-design/pro-components';
 import { Button, Empty, Form, Input, InputNumber, Space, Table, Tag } from 'antd';
 import dayjs from 'dayjs';
 import React, { useCallback, useEffect, useState } from 'react';
-import ChartCard from '@/components/ChartCard';
+import SectionCard from '@/components/SectionCard';
+import { GAP } from '@/components/tokens';
 import { AccessLogEntry, getObservabilityLogs } from '@/services/observability';
 
 // ISO-8601（带时区偏移）→ 本地时间展示；解析失败时原样展示
@@ -81,10 +83,12 @@ const Logs: React.FC = () => {
   };
 
   return (
-    <div style={{ padding: 16 }}>
-      <ChartCard
-        title="访问日志"
-        description="网关访问日志明细（最新在前），支持按 Host / 路径 / 状态码 / 路由过滤；下载为当前查询结果的客户端导出。"
+    <PageContainer
+      title="访问日志"
+      content="网关访问日志明细（最新在前），支持按 Host / 路径 / 状态码 / 路由过滤；下载为当前查询结果的客户端导出。"
+    >
+      <SectionCard
+        style={{ marginBottom: GAP }}
         extra={
           <Space>
             <Button icon={<ReloadOutlined />} loading={loading} onClick={load}>刷新</Button>
@@ -123,7 +127,7 @@ const Logs: React.FC = () => {
             </Form>
           )}
           rowKey={(r, i) => `${r.time || ''}-${r.path || ''}-${i}`}
-          size="small"
+          size="middle"
           loading={loading}
           dataSource={logs}
           pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t) => `共 ${t} 条` }}
@@ -141,8 +145,8 @@ const Logs: React.FC = () => {
             { title: '标志', dataIndex: 'flags', key: 'flags', width: 90, render: (v: string) => v || '-' },
           ]}
         />
-      </ChartCard>
-    </div>
+      </SectionCard>
+    </PageContainer>
   );
 };
 

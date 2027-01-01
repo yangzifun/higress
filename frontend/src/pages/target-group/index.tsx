@@ -1,5 +1,6 @@
-import ChartCard from '@/components/ChartCard';
 import IconAction, { IconConfirmAction } from '@/components/IconAction';
+import SectionCard from '@/components/SectionCard';
+import { GAP, MODAL_W } from '@/components/tokens';
 import { ServiceSource, ServiceSourceTypes } from '@/interfaces/service-source';
 import { Service } from '@/interfaces/service';
 import { AlbTargetGroupPolicy, getTargetGroupPolicy, putTargetGroupPolicy } from '@/services/alb';
@@ -350,8 +351,9 @@ const TargetGroup: React.FC = () => {
 
   return (
     <PageContainer content={t('targetGroup.description')}>
-      <ChartCard
+      <SectionCard
         title={t('targetGroup.cardTitle')}
+        style={{ marginBottom: GAP }}
         extra={
           <Space>
             <a onClick={() => history?.push('/route')}>{t('targetGroup.configureRoutes')}</a>
@@ -360,10 +362,10 @@ const TargetGroup: React.FC = () => {
           </Space>
         }
       >
-        <Table loading={loading} dataSource={sources || []} rowKey="name" columns={columns} size="middle" pagination={false} />
-      </ChartCard>
+        <Table loading={loading} dataSource={sources || []} rowKey="name" columns={columns} size="middle" pagination={false} locale={{ emptyText: '暂无数据' }} />
+      </SectionCard>
 
-      <Modal title={editing ? t('targetGroup.editTitle') : t('targetGroup.createTitle')} open={open} onOk={submit} onCancel={() => setOpen(false)} destroyOnHidden>
+      <Modal title={editing ? t('targetGroup.editTitle') : t('targetGroup.createTitle')} open={open} width={MODAL_W.form} onOk={submit} onCancel={() => setOpen(false)} destroyOnHidden>
         <Form form={form} layout="vertical">
           <Form.Item name="name" label={t('targetGroup.form.name')} rules={[{ required: true }]}>
             <Input disabled={!!editing} placeholder="my-backend" />
@@ -390,7 +392,7 @@ const TargetGroup: React.FC = () => {
         onCancel={() => setPolicyOpen(false)}
         okText="保存"
         cancelText="取消"
-        width={640}
+        width={MODAL_W.complex}
         forceRender
         loading={policyLoading}
         confirmLoading={policySaving}

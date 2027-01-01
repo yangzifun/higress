@@ -1,5 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Collapse, Divider, Form, Input, InputNumber, message, Select, Space, Switch, Tabs, Typography } from 'antd';
+import { PageContainer } from '@ant-design/pro-components';
+import { useTranslation } from 'react-i18next';
+import SectionCard from '@/components/SectionCard';
+import { GAP } from '@/components/tokens';
 import {
   SecurityScope,
   TrafficTagCondition,
@@ -239,6 +243,7 @@ const FG_INITIAL = {
 };
 
 const Gray: React.FC = () => {
+  const { t } = useTranslation();
   // 域名/路由目标选项（两 Tab 共用，复用 getGatewayDomains / getGatewayRoutes）
   const [domainOptions, setDomainOptions] = useState<{ value: string; label: string }[]>([]);
   const [routeOptions, setRouteOptions] = useState<{ value: string; label: string }[]>([]);
@@ -675,7 +680,7 @@ const Gray: React.FC = () => {
 
   // ---- Tab 1 渲染：traffic-tag ----
   const trafficTagTab = (
-    <Card title="流量染色（traffic-tag）" loading={ttLoading}>
+    <SectionCard title="流量染色（traffic-tag）" loading={ttLoading}>
       <Alert
         type="info"
         showIcon
@@ -945,26 +950,24 @@ const Gray: React.FC = () => {
           )}
         </Form.List>
 
-        <Form.Item>
-          <Space>
-            <Button type="primary" loading={ttSaving} disabled={ttNeedTarget} onClick={saveTt}>
-              保存
-            </Button>
-            <Button onClick={loadTt}>重新加载</Button>
-          </Space>
-        </Form.Item>
       </Form>
       <Alert
         type="warning"
         showIcon
         message="schema 说明：operator 支持 equal/not_equal/prefix/in/not_in/regex/percentage，仅 in/not_in 支持多值；regex 使用 RE2 引擎；percentage 基于 key 值哈希（幂等），weight 为随机分配比例（总和 ≤100，剩余权重不打标，同一请求多次匹配可能命中不同组）。defaultTagKey/defaultTagVal 需成对配置。灰度分流需配合转发规则权重，本插件仅打标。域名/路由作用域分别读写 /v1/domains/{域名}/plugin-instances 与 /v1/routes/{路由}/plugin-instances。"
       />
-    </Card>
+      <Space style={{ display: 'flex', width: '100%', justifyContent: 'flex-end', marginTop: GAP }}>
+        <Button onClick={loadTt}>重新加载</Button>
+        <Button type="primary" loading={ttSaving} disabled={ttNeedTarget} onClick={saveTt}>
+          保存
+        </Button>
+      </Space>
+    </SectionCard>
   );
 
   // ---- Tab 2 渲染：frontend-gray ----
   const frontendGrayTab = (
-    <Card title="前端灰度（frontend-gray）" loading={fgLoading}>
+    <SectionCard title="前端灰度（frontend-gray）" loading={fgLoading}>
       <Alert
         type="info"
         showIcon
@@ -1350,25 +1353,23 @@ const Gray: React.FC = () => {
           ]}
         />
 
-        <Form.Item>
-          <Space>
-            <Button type="primary" loading={fgSaving} disabled={fgNeedTarget} onClick={saveFg}>
-              保存
-            </Button>
-            <Button onClick={loadFg}>重新加载</Button>
-          </Space>
-        </Form.Item>
       </Form>
       <Alert
         type="warning"
         showIcon
         message="schema 说明：rules[].name 与 grayDeployments[].name 关联；未配置 weight 的启用灰度版本必须存在同名规则，否则插件拒绝加载。同时配置按用户与按比例灰度时，按比例灰度优先生效（仅第一个正权重部署生效）。rewrite 的 {version} 运行时替换为生效版本号。injection.globalConfig.key/featureKey 仅允许字母、数字、下划线。前端灰度面向静态资源版本；后端流量灰度需配合「流量染色」Tab 与转发规则权重。域名/路由作用域分别读写 /v1/domains/{域名}/plugin-instances 与 /v1/routes/{路由}/plugin-instances。"
       />
-    </Card>
+      <Space style={{ display: 'flex', width: '100%', justifyContent: 'flex-end', marginTop: GAP }}>
+        <Button onClick={loadFg}>重新加载</Button>
+        <Button type="primary" loading={fgSaving} disabled={fgNeedTarget} onClick={saveFg}>
+          保存
+        </Button>
+      </Space>
+    </SectionCard>
   );
 
   return (
-    <div style={{ padding: 16 }}>
+    <PageContainer title={t('menu.gray')}>
       <Tabs
         defaultActiveKey="traffic-tag"
         items={[
@@ -1376,7 +1377,7 @@ const Gray: React.FC = () => {
           { key: 'frontend-gray', label: '前端灰度（frontend-gray）', children: frontendGrayTab },
         ]}
       />
-    </div>
+    </PageContainer>
   );
 };
 

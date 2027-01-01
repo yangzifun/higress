@@ -2,13 +2,15 @@
 // @ts-nocheck
 import CreatedSecretModal, { SecretEntry } from '@/components/CreatedSecretModal';
 import IconAction from '@/components/IconAction';
+import SectionCard from '@/components/SectionCard';
+import { DRAWER_W, MODAL_W } from '@/components/tokens';
 import { Consumer, CredentialType, ServiceSourceFormProps as FormProps } from '@/interfaces/consumer';
 import { addConsumer, deleteConsumer, getConsumers, updateConsumer } from '@/services/consumer';
 import { redactForLog } from '@/utils/redact-secrets';
 import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, RedoOutlined, SearchOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Button, Card, ConfigProvider, Drawer, Empty, Input, message, Modal, Space, Table, Tag } from 'antd';
+import { Button, ConfigProvider, Drawer, Empty, Input, message, Modal, Space, Table, Tag } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import ConsumerForm from './components/ConsumerForm';
@@ -17,8 +19,6 @@ interface FormRef {
   reset: () => void;
   handleSubmit: () => Promise<FormProps>;
 }
-
-const CARD_SHADOW = '0 1px 2px rgba(0,0,0,.04), 0 4px 12px rgba(0,0,0,.06)';
 
 const ConsumerList: React.FC = () => {
   const { t } = useTranslation();
@@ -211,10 +211,8 @@ const ConsumerList: React.FC = () => {
   return (
     <PageContainer>
       <ConfigProvider theme={{ components: { Table: { headerBg: '#f5f7fa', rowHoverBg: '#e6f4ff' } } }}>
-        <Card
-          variant="borderless"
-          style={{ borderRadius: 12, boxShadow: CARD_SHADOW }}
-          styles={{ body: { padding: 16 } }}
+        <SectionCard
+          title={t('menu.consumerManagement')}
           extra={
             <Space>
               <Button
@@ -275,21 +273,23 @@ const ConsumerList: React.FC = () => {
               showTotal: (total) => `${t('misc.total')} ${total}`,
             }}
           />
-        </Card>
+        </SectionCard>
       </ConfigProvider>
       <Drawer
         title={t(currentConsumer ? "consumer.edit" : "consumer.create")}
         placement="right"
-        width={660}
+        width={DRAWER_W.complex}
         onClose={handleDrawerCancel}
         open={openDrawer}
-        extra={
-          <Space>
-            <Button onClick={handleDrawerCancel}>{t('misc.cancel')}</Button>
-            <Button type="primary" onClick={handleDrawerOK}>
-              {t('misc.confirm')}
-            </Button>
-          </Space>
+        footer={
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <Space>
+              <Button onClick={handleDrawerCancel}>{t('misc.cancel')}</Button>
+              <Button type="primary" onClick={handleDrawerOK}>
+                {t('misc.confirm')}
+              </Button>
+            </Space>
+          </div>
         }
       >
         <ConsumerForm ref={formRef} value={currentConsumer} />
@@ -300,6 +300,7 @@ const ConsumerList: React.FC = () => {
         onOk={handleModalOk}
         confirmLoading={confirmLoading}
         onCancel={handleModalCancel}
+        width={MODAL_W.form}
         cancelText={t('misc.cancel')}
         okText={t('misc.confirm')}
       >
