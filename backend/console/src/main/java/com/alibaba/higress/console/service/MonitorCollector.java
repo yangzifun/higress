@@ -54,7 +54,7 @@ import lombok.extern.slf4j.Slf4j;
  * snapshots into per-second rates (gauges keep the last value, histogram buckets yield p50/p90/p99 estimates) and
  * upserts minute buckets into {@link MonitorStore}. Every 5s it incrementally tails the gateway access log (offset
  * persisted in meta), inserts access rows and derives connection open/close/fail/tls_fail events. Every hour it
- * prunes expired data according to the configured retention and truncates the WAL.
+ * prunes expired data according to the configured retention.
  */
 @Slf4j
 @Service

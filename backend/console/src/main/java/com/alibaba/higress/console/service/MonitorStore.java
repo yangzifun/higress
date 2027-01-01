@@ -12,7 +12,6 @@
  */
 package com.alibaba.higress.console.service;
 
-import java.io.File;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -39,10 +38,10 @@ import org.springframework.stereotype.Service;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Embedded SQLite store for native monitoring: minute-bucket metrics, access logs, connection events, alert state
+ * PostgreSQL store for native monitoring: minute-bucket metrics, access logs, connection events, alert state
  * and a meta key/value table (collector offset, retention settings, source switch). A single JDBC connection guarded
- * by synchronized methods keeps writes serialized (WAL mode, busy_timeout=5000). All queries use prepared statements.
- * When the database cannot be opened the store degrades to an unavailable no-op so callers can fall back to the
+ * by synchronized methods keeps writes serialized. All queries use prepared statements.
+ * When the database cannot be reached the store degrades to an unavailable no-op so callers can fall back to the
  * legacy Prometheus / log-file logic.
  */
 @Slf4j
@@ -69,13 +68,13 @@ public class MonitorStore {
     private static final String[] SCHEMA_DDL = {
         "CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT)",
         "CREATE TABLE IF NOT EXISTS metrics_minute("
-            + "ts_min INTEGER NOT NULL, metric TEXT NOT NULL, labels TEXT NOT NULL DEFAULT '', "
-            + "value REAL NOT NULL, PRIMARY KEY(ts_min, metric, labels))",
+            + "ts_min BIGINT NOT NULL, metric TEXT NOT NULL, labels TEXT NOT NULL DEFAULT '', "
+            + "value DOUBLE PRECISION NOT NULL, PRIMARY KEY(ts_min, metric, labels))",
         "CREATE INDEX IF NOT EXISTS idx_mm_ts ON metrics_minute(ts_min)",
         "CREATE INDEX IF NOT EXISTS idx_mm_metric_ts ON metrics_minute(metric, ts_min)",
         "CREATE TABLE IF NOT EXISTS access_log("
-            + "id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, host TEXT, path TEXT, method TEXT, "
-            + "status INTEGER, route TEXT, duration_ms INTEGER, bytes_sent INTEGER, bytes_received INTEGER, "
+            + "id BIGSERIAL PRIMARY KEY, ts BIGINT NOT NULL, host TEXT, path TEXT, method TEXT, "
+            + "status BIGINT, route TEXT, duration_ms BIGINT, bytes_sent BIGINT, bytes_received BIGINT, "
             + "downstream_remote TEXT, upstream_host TEXT, connection_id TEXT, sni TEXT, protocol TEXT, "
             + "response_flags TEXT, termination_details TEXT, geo_country TEXT, geo_province TEXT, geo_city TEXT, "
             + "user_agent TEXT)",
@@ -83,11 +82,11 @@ public class MonitorStore {
         "CREATE INDEX IF NOT EXISTS idx_al_host ON access_log(host, ts)",
         "CREATE INDEX IF NOT EXISTS idx_al_status ON access_log(status, ts)",
         "CREATE TABLE IF NOT EXISTS connection_event("
-            + "id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, connection_id TEXT, "
+            + "id BIGSERIAL PRIMARY KEY, ts BIGINT NOT NULL, connection_id TEXT, "
             + "downstream_remote TEXT, sni TEXT, protocol TEXT, event TEXT, reason TEXT)",
         "CREATE INDEX IF NOT EXISTS idx_ce_ts ON connection_event(ts)",
-        "CREATE TABLE IF NOT EXISTS alert_state(rule_id TEXT PRIMARY KEY, last_eval INTEGER, firing INTEGER, "
-            + "value REAL)"
+        "CREATE TABLE IF NOT EXISTS alert_state(rule_id TEXT PRIMARY KEY, last_eval BIGINT, firing BIGINT, "
+            + "value DOUBLE PRECISION)"
     };
 
     private static final String ACCESS_COLUMNS = "ts, host, path, method, status, route, duration_ms, bytes_sent, "
@@ -97,35 +96,39 @@ public class MonitorStore {
     private static final String CONNECTION_COLUMNS = "ts, connection_id, downstream_remote, sni, protocol, event, "
         + "reason";
 
-    @Value("${higress-console.monitor.db-path:/data/monitor/higress-monitor.db}")
-    private String dbPath;
+    @Value("${higress-console.monitor.pg.host:172.17.0.1}")
+    private String pgHost;
+
+    @Value("${higress-console.monitor.pg.port:5432}")
+    private int pgPort;
+
+    @Value("${higress-console.monitor.pg.db:higress_monitor}")
+    private String pgDatabase;
+
+    @Value("${higress-console.monitor.pg.user:higress}")
+    private String pgUser;
+
+    @Value("${higress-console.monitor.pg.password:}")
+    private String pgPassword;
 
     @Value("${higress-console.monitor.source:native}")
     private String defaultSource;
 
     private Connection connection;
-    private File dbFile;
 
     @PostConstruct
     public synchronized void init() {
+        String url = jdbcUrl();
         try {
-            dbFile = new File(dbPath).getAbsoluteFile();
-            File parent = dbFile.getParentFile();
-            if (parent != null && !parent.exists() && !parent.mkdirs()) {
-                log.warn("Failed to create monitor store directory: {}", parent.getAbsolutePath());
-            }
-            connection = DriverManager.getConnection("jdbc:sqlite:" + dbFile.getAbsolutePath());
+            connection = DriverManager.getConnection(url, pgUser, pgPassword);
             try (Statement statement = connection.createStatement()) {
-                statement.execute("PRAGMA journal_mode=WAL");
-                statement.execute("PRAGMA synchronous=NORMAL");
-                statement.execute("PRAGMA busy_timeout=5000");
                 for (String ddl : SCHEMA_DDL) {
                     statement.execute(ddl);
                 }
             }
-            log.info("Native monitor store initialized at {}", dbFile.getAbsolutePath());
+            log.info("Native monitor store initialized at {}", url);
         } catch (Exception e) {
-            log.error("Failed to initialize native monitor store at {}: {}", dbPath, e.getMessage());
+            log.error("Failed to initialize native monitor store at {}: {}", url, e.getMessage());
             closeQuietly();
         }
     }
@@ -179,7 +182,7 @@ public class MonitorStore {
             return;
         }
         String sql = "INSERT INTO metrics_minute(ts_min, metric, labels, value) VALUES(?,?,?,?) "
-            + "ON CONFLICT(ts_min, metric, labels) DO UPDATE SET value = excluded.value";
+            + "ON CONFLICT(ts_min, metric, labels) DO UPDATE SET value = EXCLUDED.value";
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setLong(1, tsMin);
             ps.setString(2, metric);
@@ -290,7 +293,7 @@ public class MonitorStore {
         }
         long stepMs = Math.max(stepSeconds, 1L) * 1000L;
         String sql = "SELECT (ts_min / ?) * ? AS bucket, labels, AVG(value) AS v FROM metrics_minute "
-            + "WHERE metric = ? AND ts_min >= ? AND ts_min <= ? AND labels LIKE ? "
+            + "WHERE metric = ? AND ts_min >= ? AND ts_min <= ? AND labels ILIKE ? "
             + "GROUP BY bucket, labels ORDER BY bucket, labels";
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setLong(1, stepMs);
@@ -343,8 +346,8 @@ public class MonitorStore {
             return values;
         }
         String prefix = labelKey + "=";
-        String sql = "SELECT labels, value FROM metrics_minute WHERE metric = ? AND labels LIKE ? "
-            + "AND ts_min = (SELECT MAX(ts_min) FROM metrics_minute WHERE metric = ? AND labels LIKE ?)";
+        String sql = "SELECT labels, value FROM metrics_minute WHERE metric = ? AND labels ILIKE ? "
+            + "AND ts_min = (SELECT MAX(ts_min) FROM metrics_minute WHERE metric = ? AND labels ILIKE ?)";
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, metric);
             ps.setString(2, prefix + "%");
@@ -416,7 +419,7 @@ public class MonitorStore {
             return values;
         }
         String prefix = labelKey + "=";
-        String sql = "SELECT labels, SUM(value) FROM metrics_minute WHERE metric = ? AND labels LIKE ? "
+        String sql = "SELECT labels, SUM(value) FROM metrics_minute WHERE metric = ? AND labels ILIKE ? "
             + "AND ts_min >= ? AND ts_min <= ? GROUP BY labels";
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, metric);
@@ -450,15 +453,15 @@ public class MonitorStore {
         StringBuilder sql = new StringBuilder("SELECT " + ACCESS_COLUMNS + " FROM access_log WHERE 1=1");
         List<Object> params = new ArrayList<>();
         if (StringUtils.isNotBlank(host)) {
-            sql.append(" AND host LIKE ?");
+            sql.append(" AND host ILIKE ?");
             params.add("%" + host.trim() + "%");
         }
         if (StringUtils.isNotBlank(path)) {
-            sql.append(" AND path LIKE ?");
+            sql.append(" AND path ILIKE ?");
             params.add("%" + path.trim() + "%");
         }
         if (StringUtils.isNotBlank(route)) {
-            sql.append(" AND route LIKE ?");
+            sql.append(" AND route ILIKE ?");
             params.add("%" + route.trim() + "%");
         }
         String statusFilter = StringUtils.trimToNull(status);
@@ -720,13 +723,13 @@ public class MonitorStore {
     }
 
     /**
-     * Read-only store status for the system settings card: availability, file path/size, row counts and the last
-     * successful collector scrape timestamp.
+     * Read-only store status for the system settings card: availability, connection URL/size, row counts and the
+     * last successful collector scrape timestamp.
      */
     public synchronized Map<String, Object> dbStatus() {
         Map<String, Object> status = new LinkedHashMap<>();
         status.put("dbAvailable", connection != null);
-        status.put("dbPath", dbFile == null ? dbPath : dbFile.getAbsolutePath());
+        status.put("dbPath", jdbcUrl());
         status.put("dbSizeBytes", dbSizeBytes());
         status.put("metricsRows", countRows("metrics_minute"));
         status.put("accessLogRows", countRows("access_log"));
@@ -736,7 +739,7 @@ public class MonitorStore {
     }
 
     /**
-     * Delete expired minute metrics / access logs / connection events and truncate the WAL. Returns deleted rows.
+     * Delete expired minute metrics / access logs / connection events. Returns deleted rows.
      */
     public synchronized int prune(int metricsDays, int logDays) {
         if (connection == null) {
@@ -762,11 +765,6 @@ public class MonitorStore {
         } catch (SQLException e) {
             log.warn("Failed to prune connection events: {}", e.getMessage());
         }
-        try (Statement statement = connection.createStatement()) {
-            statement.execute("PRAGMA wal_checkpoint(TRUNCATE)");
-        } catch (SQLException e) {
-            log.warn("Failed to checkpoint monitor store WAL: {}", e.getMessage());
-        }
         return deleted;
     }
 
@@ -790,7 +788,7 @@ public class MonitorStore {
         if (connection == null || StringUtils.isBlank(key)) {
             return;
         }
-        String sql = "INSERT INTO meta(k, v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v = excluded.v";
+        String sql = "INSERT INTO meta(k, v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v = EXCLUDED.v";
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, key);
             ps.setString(2, value);
@@ -878,19 +876,21 @@ public class MonitorStore {
         return out;
     }
 
+    private String jdbcUrl() {
+        return "jdbc:postgresql://" + pgHost + ":" + pgPort + "/" + pgDatabase;
+    }
+
     private Long dbSizeBytes() {
-        if (dbFile == null) {
+        if (connection == null) {
             return null;
         }
-        long size = 0L;
-        String base = dbFile.getAbsolutePath();
-        for (String suffix : new String[] {"", "-wal", "-shm"}) {
-            File file = new File(base + suffix);
-            if (file.isFile()) {
-                size += file.length();
-            }
+        String sql = "SELECT pg_database_size(current_database())";
+        try (PreparedStatement ps = connection.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
+            return rs.next() ? rs.getLong(1) : null;
+        } catch (SQLException e) {
+            log.warn("Failed to query monitor database size: {}", e.getMessage());
+            return null;
         }
-        return size;
     }
 
     private Long countRows(String table) {

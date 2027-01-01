@@ -29,6 +29,9 @@ docker run -d --name higress-ai-gateway --restart always --network bridge \
   -e 'OLLAMA_MODELS=llama*,codellama*' -e 'SPARK_MODELS=*' -e 'STEPFUN_MODELS=step-*' -e 'HUNYUAN_MODELS=hunyuan-*' \
   -e 'TOGETHERAI_MODELS=*' \
   -p 53:5353/udp -p 53:5353/tcp \
+  -e HIGRESS_MONITOR_PG_HOST=172.17.0.1 -e HIGRESS_MONITOR_PG_PORT=5432 \
+  -e HIGRESS_MONITOR_PG_DB=higress_monitor -e HIGRESS_MONITOR_PG_USER=higress \
+  -e HIGRESS_MONITOR_PG_PASSWORD="$(cat /opt/higress-ops/.pgpass 2>/dev/null)" \
   -e JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true" \
   --shm-size 67108864 --memory "$MEM" --memory-swap "$MEM" -e GATEWAY_CONCURRENCY=8 "$IMG"
 echo "gateway recreated from $IMG (mem=$MEM)"

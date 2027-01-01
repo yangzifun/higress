@@ -36,7 +36,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
- * Native monitoring query APIs backed by the embedded SQLite store ({@link MonitorStore}). All endpoints reuse the
+ * Native monitoring query APIs backed by the PostgreSQL store ({@link MonitorStore}). All endpoints reuse the
  * standard Response envelope and the existing session authentication. Settings (source switch and retention days)
  * are persisted in the meta table and take effect immediately, including for the legacy metrics / WAF /
  * observability endpoints that route to the native store when it holds data.
