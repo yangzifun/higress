@@ -50,6 +50,15 @@ export const putSecurityInstance = <T = Record<string, any>>(
   return request.put<any, SecurityPluginInstance>(scopedInstancePath(scope, target, name), payload);
 };
 
+// 删除指定作用域的插件实例（用于按域名移除 Bot 防护等配置）。
+export const deleteSecurityInstance = (
+  name: string,
+  scope: SecurityScope,
+  target?: string | null,
+): Promise<any> => {
+  return request.delete<any, any>(scopedInstancePath(scope, target, name));
+};
+
 // ---------------------------------------------------------------------------
 // bot-detect（Bot 拦截，授权阶段，优先级 310）
 // README 真实字段：allow / deny（匹配 User-Agent 的正则表达式数组，均选填）、
