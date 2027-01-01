@@ -54,6 +54,7 @@ import lombok.extern.slf4j.Slf4j;
 public class DcvWorkerService {
 
     private static final int HTTP_TIMEOUT_MILLIS = 10000;
+    private static final int HTTP_MAX_ATTEMPTS = 3;
     private static final String KEY_HEADER = "x-dcv-key";
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
 
@@ -159,21 +160,47 @@ public class DcvWorkerService {
             throw new BusinessException("DCV worker key (dcvWorkerKey) is not configured.");
         }
         String url = StringUtils.stripEnd(AcmeStateService.dcvWorkerUrl(state), "/") + path;
-        HttpResponse response;
-        try {
-            response = httpPost(url, workerKey, toJson(payload));
-        } catch (IOException e) {
-            throw new BusinessException("DCV worker request failed (" + action + "): " + e.getMessage(), e);
-        }
-        Map<String, Object> body = parseJsonObject(response.body);
-        boolean success = response.status == HttpURLConnection.HTTP_OK && body != null
-            && Boolean.TRUE.equals(body.get("success"));
-        if (!success) {
+        String json = toJson(payload);
+        // The Worker route occasionally returns an empty body / reset connection; retry transient failures.
+        BusinessException last = null;
+        for (int attempt = 1; attempt <= HTTP_MAX_ATTEMPTS; attempt++) {
+            HttpResponse response;
+            try {
+                response = httpPost(url, workerKey, json);
+            } catch (IOException e) {
+                last = new BusinessException("DCV worker request failed (" + action + "): " + e.getMessage(), e);
+                if (attempt < HTTP_MAX_ATTEMPTS) {
+                    sleepQuietly(attempt);
+                    continue;
+                }
+                throw last;
+            }
+            Map<String, Object> body = parseJsonObject(response.body);
+            boolean success = response.status == HttpURLConnection.HTTP_OK && body != null
+                && Boolean.TRUE.equals(body.get("success"));
+            if (success) {
+                return body;
+            }
             String detail = body != null ? errorSummary(body) : StringUtils.abbreviate(response.body, 300);
-            throw new BusinessException("DCV worker failed to " + action + ": HTTP " + response.status
+            last = new BusinessException("DCV worker failed to " + action + ": HTTP " + response.status
                 + (StringUtils.isNotBlank(detail) ? ", " + detail : ""));
+            boolean transient = response.status >= HttpURLConnection.HTTP_INTERNAL_ERROR
+                || StringUtils.isBlank(response.body);
+            if (transient && attempt < HTTP_MAX_ATTEMPTS) {
+                sleepQuietly(attempt);
+                continue;
+            }
+            throw last;
         }
-        return body;
+        throw last;
+    }
+
+    private static void sleepQuietly(int attempt) {
+        try {
+            Thread.sleep(500L * attempt);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private static HttpResponse httpPost(String url, String workerKey, String jsonBody) throws IOException {
