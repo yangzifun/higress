@@ -89,7 +89,7 @@ public class AcmeStateService {
     private static final String[] PUBLIC_RESOLVERS = {"223.5.5.5", "8.8.8.8"};
     private static final int DNS_TIMEOUT_MILLIS = 5000;
     private static final int HTTP_TIMEOUT_MILLIS = 5000;
-    private static final String CHALLENGE_PREFIX = "_acme-challenge.";
+    public static final String CHALLENGE_PREFIX = "_acme-challenge.";
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -708,6 +708,39 @@ public class AcmeStateService {
     /**
      * Query every public resolver until one answers with a record of the given type whose value matches.
      */
+    /**
+     * Read the observed CNAME target of a name from public resolvers (lowercase, trailing dot stripped).
+     * Returns null when no resolver answers with a CNAME. Used to align the delegation with the record the
+     * user actually configured at their DNS provider.
+     */
+    public String observedCname(String name) {
+        for (String resolver : PUBLIC_RESOLVERS) {
+            try (DatagramSocket socket = new DatagramSocket()) {
+                socket.setSoTimeout(DNS_TIMEOUT_MILLIS);
+                byte[] query = AcmeDnsServer.buildQuery(RANDOM.nextInt(0xFFFF), name, AcmeDnsServer.TYPE_CNAME);
+                InetAddress address = InetAddress.getByName(resolver);
+                socket.send(new DatagramPacket(query, query.length, address, 53));
+                byte[] buffer = new byte[4096];
+                DatagramPacket response = new DatagramPacket(buffer, buffer.length);
+                socket.receive(response);
+                AcmeDnsServer.DnsMessage message =
+                    AcmeDnsServer.parseMessage(response.getData(), response.getLength());
+                if (message == null) {
+                    continue;
+                }
+                for (AcmeDnsServer.DnsAnswer answer : message.answers) {
+                    if (answer.type == AcmeDnsServer.TYPE_CNAME && StringUtils.isNotBlank(answer.value)) {
+                        String value = StringUtils.lowerCase(answer.value.trim());
+                        return StringUtils.stripEnd(value, ".");
+                    }
+                }
+            } catch (IOException e) {
+                log.warn("ACME observedCname: resolver {} failed for {}: {}", resolver, name, e.getMessage());
+            }
+        }
+        return null;
+    }
+
     private boolean queryResolvers(String name, int type, String expectedValue) {
         for (String resolver : PUBLIC_RESOLVERS) {
             try (DatagramSocket socket = new DatagramSocket()) {

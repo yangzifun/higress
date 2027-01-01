@@ -216,19 +216,7 @@ public class AcmeController {
      * have one yet, so the wizard can render the CNAME records immediately.
      */
     private void registerWorkerSubdomains(List<String> domains) {
-        Map<String, String> subdomains = acmeStateService.getDcvSubdomains();
-        for (String primary : AcmeStateService.distinctPrimaryDomains(domains)) {
-            // Always align state with the live DCV registration; re-register only when DCV has none
-            // (e.g. record deleted), so D1 / home / wizard agree on the server-generated value.
-            String subdomain = dcvWorkerService.lookup(primary);
-            if (StringUtils.isBlank(subdomain)) {
-                subdomain = dcvWorkerService.register(primary);
-            }
-            if (StringUtils.isNotBlank(subdomain) && !subdomain.equals(subdomains.get(primary))) {
-                acmeStateService.registerSubdomain(primary, subdomain);
-                log.info("ACME setup: aligned DCV worker subdomain {} for {}.", subdomain, primary);
-            }
-        }
+        acmeSyncService.reconcileWorkerSubdomains(domains);
     }
 
     /**
@@ -288,20 +276,9 @@ public class AcmeController {
         }
         try {
             Map<String, Object> raw = acmeStateService.readState();
-            int updated = 0;
-            for (String primary : AcmeStateService.distinctPrimaryDomains(AcmeStateService.domains(raw))) {
-                String subdomain = dcvWorkerService.lookup(primary);
-                if (StringUtils.isBlank(subdomain)) {
-                    // DCV lost the registration (record deleted): regenerate so the value always originates from DCV.
-                    subdomain = dcvWorkerService.register(primary);
-                }
-                if (StringUtils.isNotBlank(subdomain)) {
-                    acmeStateService.registerSubdomain(primary, subdomain);
-                    updated++;
-                }
-            }
+            acmeSyncService.reconcileWorkerSubdomains(AcmeStateService.domains(raw));
             Map<String, Object> result = buildState();
-            appendMessage(result, "Refreshed " + updated + " delegation record(s) from the DCV worker.");
+            appendMessage(result, "Refreshed delegation records from the DCV worker.");
             return ResponseEntity.ok(Response.success(result));
         } catch (Exception e) {
             log.warn("ACME refresh-dns failed.", e);

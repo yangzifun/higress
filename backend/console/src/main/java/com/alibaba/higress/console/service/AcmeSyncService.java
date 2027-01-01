@@ -13,6 +13,7 @@
 package com.alibaba.higress.console.service;
 
 import java.time.ZoneId;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.LinkedHashMap;
@@ -21,6 +22,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 
 import javax.annotation.PreDestroy;
 import javax.annotation.Resource;
@@ -403,15 +405,40 @@ public class AcmeSyncService {
      * distinct primary domain, re-register when the Worker has no live registration, and persist the value
      * so D1, the DNS records and the wizard stay consistent.
      */
-    private void reconcileWorkerSubdomains(List<String> domains) {
+    public void reconcileWorkerSubdomains(List<String> domains) {
+        Map<String, String> subs = acmeStateService.getDcvSubdomains();
+        String base = dcvBase();
         for (String primary : AcmeStateService.distinctPrimaryDomains(domains)) {
-            String subdomain = dcvWorkerService.lookup(primary);
-            if (StringUtils.isBlank(subdomain)) {
-                subdomain = dcvWorkerService.register(primary);
+            // Prefer the CNAME the user actually configured at their DNS provider, so reconciliation never
+            // drifts away from a live delegation; restore its D1 row instead of minting a new random label.
+            String target = null;
+            String observed = acmeStateService.observedCname(AcmeStateService.CHALLENGE_PREFIX + primary);
+            if (StringUtils.isNotBlank(observed)
+                && observed.matches(Pattern.quote(primary) + "\\.[0-9a-f]{8}\\." + Pattern.quote(base))) {
+                target = observed;
             }
-            if (StringUtils.isNotBlank(subdomain)) {
-                acmeStateService.registerSubdomain(primary, subdomain);
+            if (target == null) {
+                target = dcvWorkerService.lookup(primary);
             }
+            if (StringUtils.isBlank(target)) {
+                target = subs.get(primary);
+            }
+            if (StringUtils.isBlank(target)) {
+                target = dcvWorkerService.register(primary);
+            } else {
+                dcvWorkerService.restore(primary, target);
+            }
+            if (StringUtils.isNotBlank(target) && !target.equals(subs.get(primary))) {
+                acmeStateService.registerSubdomain(primary, target);
+            }
+        }
+    }
+
+    private String dcvBase() {
+        try {
+            return new URL(AcmeStateService.dcvWorkerUrl(acmeStateService.readState())).getHost();
+        } catch (Exception e) {
+            return "dcv.yangzifun.org";
         }
     }
 

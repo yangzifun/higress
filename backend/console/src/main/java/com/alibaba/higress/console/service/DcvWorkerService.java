@@ -105,6 +105,20 @@ public class DcvWorkerService {
     }
 
     /**
+     * Idempotently restore the D1 registration of a previously generated delegation name via POST /v1/restore
+     * (recovery after the record row was removed). Never invents a new random label.
+     */
+    public void restore(String domain, String subdomain) {
+        if (StringUtils.isBlank(domain) || StringUtils.isBlank(subdomain)) {
+            return;
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("domain", StringUtils.lowerCase(domain.trim()));
+        payload.put("subdomain", StringUtils.lowerCase(subdomain.trim()));
+        callAndParse("/v1/restore", payload, "restore " + subdomain);
+    }
+
+    /**
      * Replace the DNS-01 TXT records of the given delegation name via POST /v1/txt (the Worker clears any
      * existing TXT records of that name first, then creates one TXT record per value).
      */
