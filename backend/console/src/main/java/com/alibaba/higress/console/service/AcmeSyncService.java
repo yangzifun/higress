@@ -47,7 +47,9 @@ import lombok.extern.slf4j.Slf4j;
  * the serving target TLS Secret via {@link TlsCertificateService}, also creates/updates a list-visible
  * {@code acme-<primary-domain>} certificate Secret, ensures HTTPS domain listeners when autoListen is on, and
  * records status ok/error plus lastCert in {@link AcmeStateService}. Every run is also tracked as an issuance
- * job (state.jobs, listed by GET /v1/tls-certificates/acme/jobs). Shared by POST /issue and the scheduler.</li>
+ * job (state.jobs, listed by GET /v1/tls-certificates/acme/jobs): a manual issue reuses the pending job
+ * recorded by setup when present, while automatic renewals always add a new job. Shared by POST /issue and
+ * the scheduler.</li>
  * <li>Every 10 minutes: when enabled and the target Secret's certificate is missing or expires within
  * renewDays (30), trigger the same asynchronous issuance path.</li>
  * <li>Cleanup: delete only already-expired ACME-managed console certificates (Secrets whose name carries the
@@ -115,11 +117,21 @@ public class AcmeSyncService {
     }
 
     /**
-     * Start an asynchronous issuance using the persisted configuration. Returns false when ACME is not set up
-     * or another issuance is already running; the caller surfaces that through the status message. Each
-     * started run is recorded as an issuance job (status issuing) in {@link AcmeStateService}.
+     * Start an asynchronous issuance using the persisted configuration, reusing the pending job recorded by
+     * setup for the same domains when present. Returns false when ACME is not set up or another issuance is
+     * already running; the caller surfaces that through the status message.
      */
     public boolean issueAsync() {
+        return issueAsync(true);
+    }
+
+    /**
+     * As {@link #issueAsync()} but with explicit pending-job reuse: when reusePendingJob is true the pending
+     * job created by setup for the current domains becomes issuing and is updated to ok/error by this run;
+     * otherwise (automatic renewal) a new issuing job is always added. Each started run is recorded as an
+     * issuance job (status issuing) in {@link AcmeStateService}.
+     */
+    public boolean issueAsync(boolean reusePendingJob) {
         Map<String, Object> saved = acmeStateService.readState();
         List<String> domains = AcmeStateService.domains(saved);
         if (domains.isEmpty()) {
@@ -133,7 +145,14 @@ public class AcmeSyncService {
         boolean autoListen = AcmeStateService.isAutoListen(saved);
         String jobId = null;
         try {
-            jobId = acmeStateService.addJob(domains, ca, AcmeStateService.STATUS_ISSUING);
+            if (reusePendingJob) {
+                jobId = acmeStateService.findPendingJobId(domains);
+            }
+            if (jobId != null) {
+                acmeStateService.updateJob(jobId, AcmeStateService.STATUS_ISSUING, null, null);
+            } else {
+                jobId = acmeStateService.addJob(domains, ca, AcmeStateService.STATUS_ISSUING);
+            }
             acmeStateService.setStatus(AcmeStateService.STATUS_ISSUING, null);
         } catch (Exception e) {
             issuing.set(false);
@@ -325,7 +344,8 @@ public class AcmeSyncService {
             log.debug("ACME sync: issuance already running; skipping this round.");
             return;
         }
-        boolean started = issueAsync();
+        // Automatic renewals always track a fresh job; only the manual issue path reuses the setup pending job.
+        boolean started = issueAsync(false);
         if (started) {
             log.info("ACME sync: secret {} certificate is missing or expires within {} days; started automatic "
                 + "issuance.", servingSecret, AcmeStateService.DEFAULT_RENEW_DAYS);

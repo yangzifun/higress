@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import javax.annotation.PostConstruct;
@@ -77,6 +78,7 @@ public class AcmeStateService {
     public static final String DEFAULT_DCV_WORKER_URL = "https://dcv.yangzifun.org";
     public static final int DEFAULT_RENEW_DAYS = 30;
     public static final String STATUS_IDLE = "idle";
+    public static final String STATUS_PENDING = "pending";
     public static final String STATUS_ISSUING = "issuing";
     public static final String STATUS_OK = "ok";
     public static final String STATUS_ERROR = "error";
@@ -386,8 +388,9 @@ public class AcmeStateService {
 
     /**
      * Record a new issuance job at the head of the persisted job list ({@code state.jobs}, newest first, at
-     * most 50 entries). The job carries id (8 random hex chars), domains, ca, status (idle/issuing/ok/error),
-     * createdAt/updatedAt (epoch millis), error and certName. Returns the generated job id.
+     * most 50 entries). The job carries id (8 random hex chars), domains, ca, status
+     * (pending/idle/issuing/ok/error), createdAt/updatedAt (epoch millis), error and certName. Returns the
+     * generated job id.
      */
     public synchronized String addJob(List<String> domains, String ca, String status) {
         String id = randomJobId();
@@ -410,6 +413,84 @@ public class AcmeStateService {
             state.put("jobs", jobs);
         });
         return id;
+    }
+
+    /**
+     * Record a pending issuance job once setup has generated the delegation DNS records, so the certificate
+     * list shows the issuance before POST /issue. An existing job with the same domain set (sorted comparison)
+     * and a status of pending/issuing/error is reused: its status becomes pending, its error is cleared and
+     * ca/keyType/updatedAt are refreshed. Otherwise a new pending job (certName=null) is inserted at the head
+     * of the job list. Returns the job id.
+     */
+    public synchronized String upsertPendingJob(List<String> domains, String ca, String keyType) {
+        List<String> sorted = sortedDomains(domains);
+        AtomicReference<String> jobId = new AtomicReference<>();
+        mutate(state -> {
+            List<Map<String, Object>> jobs = jobs(state);
+            Map<String, Object> job = null;
+            for (Map<String, Object> candidate : jobs) {
+                Object status = candidate.get("status");
+                boolean reusable = STATUS_PENDING.equals(status) || STATUS_ISSUING.equals(status)
+                    || STATUS_ERROR.equals(status);
+                if (reusable && sorted.equals(sortedDomains(jobDomains(candidate)))) {
+                    job = candidate;
+                    break;
+                }
+            }
+            long now = System.currentTimeMillis();
+            if (job == null) {
+                job = new LinkedHashMap<>();
+                job.put("id", randomJobId());
+                job.put("domains", domains != null ? new ArrayList<>(domains) : Collections.<String>emptyList());
+                job.put("createdAt", now);
+                job.put("certName", null);
+                jobs.add(0, job);
+                while (jobs.size() > MAX_JOBS) {
+                    jobs.remove(jobs.size() - 1);
+                }
+            }
+            job.put("status", STATUS_PENDING);
+            job.put("ca", ca);
+            job.put("keyType", keyType);
+            job.put("error", null);
+            job.put("updatedAt", now);
+            jobId.set((String)job.get("id"));
+            state.put("jobs", jobs);
+        });
+        return jobId.get();
+    }
+
+    /**
+     * The id of the newest pending job whose domain set matches the given domains (sorted comparison), or
+     * null when no such job exists. Issuance reuses that job instead of creating a new one.
+     */
+    public String findPendingJobId(List<String> domains) {
+        List<String> sorted = sortedDomains(domains);
+        for (Map<String, Object> job : getJobs()) {
+            if (STATUS_PENDING.equals(job.get("status")) && sorted.equals(sortedDomains(jobDomains(job)))) {
+                Object id = job.get("id");
+                return id instanceof String ? (String)id : null;
+            }
+        }
+        return null;
+    }
+
+    private static List<String> sortedDomains(List<String> domains) {
+        List<String> sorted = domains != null ? new ArrayList<>(domains) : new ArrayList<>();
+        Collections.sort(sorted);
+        return sorted;
+    }
+
+    private static List<String> jobDomains(Map<String, Object> job) {
+        List<String> domains = new ArrayList<>();
+        if (job != null && job.get("domains") instanceof List) {
+            for (Object item : (List<?>)job.get("domains")) {
+                if (item instanceof String) {
+                    domains.add((String)item);
+                }
+            }
+        }
+        return domains;
     }
 
     /**

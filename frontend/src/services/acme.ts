@@ -8,7 +8,7 @@ import request from './request';
 // requiresEab=true 的机构需随 setup 提交 eabKid / eabHmac（已配置时留空保持不变）。
 // GET "" / POST "/setup" / POST "/verify" / POST "/issue" / PUT "/auto" 均返回同一状态结构 AcmeState；
 // POST "/issue" 为异步：立即返回 status='issuing'，前端需轮询 GET（每 3s，至 status=ok/error，超时 180s）；
-// GET "/jobs" 返回签发任务列表 AcmeJob[]（issuing/ok/error），证书列表页每 60s 轮询展示；
+// GET "/jobs" 返回签发任务列表 AcmeJob[]（pending/issuing/ok/error），证书列表页每 60s 轮询展示；
 // DELETE "/jobs/{id}" 删除单条签发任务（证书列表页删除仅任务行：签发中 / 失败 / 证书不在列表的成功记录）；
 // writable=false 或请求失败表示 ACME 服务未配置 / 不可达，前端应禁用面板操作并以 Alert 展示 message。
 // 请求风格与 services/alb.ts 一致：复用 request 实例，错误由响应拦截器统一弹窗提示。
@@ -111,13 +111,13 @@ export interface AcmeCert {
   domains?: string[];
 }
 
-// 签发任务（GET /jobs 列表项）：每次异步签发一条记录，覆盖进行中 / 成功 / 失败。
+// 签发任务（GET /jobs 列表项）：setup 成功生成代签记录后即产生 status='pending' 的任务，issue 复用该任务转 issuing→ok/error。
 export interface AcmeJob {
   id: string; // 任务 ID
   domains: string[]; // 证书域名
   ca: AcmeCa; // CA 机构
   keyType?: string; // 证书密钥类型（RSA-2048 / RSA-4096 / ECC-P256 / ECC-P384；后端返回时优先展示）
-  status: AcmeStatus; // issuing 签发中 / ok 成功 / error 失败
+  status: AcmeStatus | 'pending'; // pending 待签发（setup 已生成代签记录）/ issuing 签发中 / ok 成功 / error 失败
   createdAt?: string | number; // 创建时间（后端返回 epoch 毫秒；兼容 ISO 字符串）
   updatedAt?: string | number; // 更新时间（同上）
   error?: string; // status=error 时的失败原因
@@ -142,6 +142,11 @@ export const verifyAcmeDns = (): Promise<AcmeState> => {
   return request.post<any, AcmeState>(`${ACME_BASE}/verify`);
 };
 
+// 从 DCV Worker 回读（/v1/lookup）服务端生成的委托子域并刷新 dnsRecords；解析值始终由 DCV 生成。
+export const refreshAcmeDns = (): Promise<AcmeState> => {
+  return request.post<any, AcmeState>(`${ACME_BASE}/refresh-dns`);
+};
+
 // 立即签发证书（异步）：返回 status='issuing'，需轮询 getAcmeState 至 ok/error（见 lastCert / lastError）。
 export const issueAcme = (): Promise<AcmeState> => {
   return request.post<any, AcmeState>(`${ACME_BASE}/issue`);
@@ -157,7 +162,7 @@ export const getAcmeCert = (): Promise<AcmeCert> => {
   return request.get<any, AcmeCert>(`${ACME_BASE}/cert`);
 };
 
-// 获取签发任务列表（异步签发记录：issuing/ok/error），供证书列表页「签发任务」表格轮询展示。
+// 获取签发任务列表（签发记录：pending/issuing/ok/error），供证书列表页统一证书列表轮询展示。
 export const getAcmeJobs = (): Promise<AcmeJob[]> => {
   return request.get<any, AcmeJob[]>(`${ACME_BASE}/jobs`);
 };

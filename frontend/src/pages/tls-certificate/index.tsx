@@ -2,7 +2,7 @@
 // @ts-nocheck
 import { TlsCertificate, TlsCertificateResponse } from '@/interfaces/tls-certificate';
 import { addTlsCertificate, deleteTlsCertificate, getCertContent, getGatewayDomains, getTlsCertificates, updateTlsCertificate } from '@/services';
-import { AcmeCaOption, AcmeJob, AcmeState, deleteAcmeJob, getAcmeJobs, getAcmeState, issueAcme, setAcmeAuto, setupAcme, verifyAcmeDns } from '@/services/acme';
+import { AcmeCaOption, AcmeJob, AcmeState, deleteAcmeJob, getAcmeJobs, getAcmeState, issueAcme, refreshAcmeDns, setAcmeAuto, setupAcme, verifyAcmeDns } from '@/services/acme';
 import { DownOutlined, ExclamationCircleOutlined, RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
@@ -52,9 +52,10 @@ const ACME_POLL_TIMEOUT_MS = 180000;
 // 签发任务轮询：每 60s 查询一次 GET /jobs；签发后 / 手动刷新时立即刷新；任务合并进统一证书列表展示（无独立任务表）。
 const ACME_JOBS_POLL_INTERVAL_MS = 60000;
 
-// 签发任务状态 Tag：issuing 蓝 / ok 绿 / error 红。
+// 签发任务状态 Tag：pending/issuing 蓝（签发中）/ ok 绿 / error 红。
 const ACME_JOB_STATUS_TAGS: Record<string, { color: string; label: string }> = {
   idle: { color: 'default', label: '未签发' },
+  pending: { color: 'blue', label: '签发中' },
   issuing: { color: 'blue', label: '签发中' },
   ok: { color: 'green', label: '成功' },
   error: { color: 'red', label: '失败' },
@@ -328,6 +329,19 @@ const TlsCertificateList: React.FC = () => {
     ? !!acmeSelectedCaOption.requiresEab
     : !!(acmeState?.caRequiresEab && acmeState?.ca === acmeCa);
 
+  // 第三步解析值始终由 DCV 生成：进入该步时从 Worker /v1/lookup 回读委托子域刷新 dnsRecords。
+  const handleAcmeRefreshDns = async (silent?: boolean) => {
+    setAcmeAction('refresh');
+    try {
+      const res = await refreshAcmeDns();
+      applyAcmeState(res);
+      if (!silent) {
+        message.success('已从 DCV 刷新代签解析记录');
+      }
+    } catch (e) { /* 错误已由 request 拦截器统一弹窗提示 */ }
+    setAcmeAction('');
+  };
+
   const handleAcmeSetup = async () => {
     const domains = buildAcmeDomains(acmeDomainInput);
     if (domains.length === 0) {
@@ -365,6 +379,7 @@ const TlsCertificateList: React.FC = () => {
       setAcmeEabKid(''); // EAB 凭据不回显：保存成功后清空输入
       setAcmeEabHmac('');
       setAcmeStep(2); // 保存成功进入第三步：解析 DNS（展示后端自动生成的代签记录）
+      await handleAcmeRefreshDns(true); // 第三步解析值从 DCV 回读（服务端生成的随机子域）
       message.success('域名已保存，请按 CNAME 记录完成 DNS 解析');
     } catch (e) { /* 错误已由 request 拦截器统一弹窗提示 */ }
     setAcmeAction('');
@@ -519,6 +534,27 @@ const TlsCertificateList: React.FC = () => {
     setOpenDrawer(true);
   };
 
+  // ACME 行「编辑」：打开创建证书抽屉的签发 tab 并续走向导（不重置到第 0 步）：
+  // 域名（优先泛域名，含 *. 则保留）/CA/密钥类型按任务回填；步骤按当前 ACME 状态推导：
+  // CNAME 已验证→3（签发）；已生成代签记录→2（解析 DNS）；否则→1（域名）。
+  const openIssueResume = (job: AcmeJob) => {
+    setCurrentTlsCertificate(null);
+    setDrawerTab('issue');
+    const domains = Array.isArray(job.domains) ? job.domains : [];
+    setAcmeDomainInput(domains.find((d) => d.startsWith('*.')) || domains[0] || DEFAULT_ACME_DOMAIN);
+    setAcmeCa(job.ca || acmeState?.ca || 'letsencrypt');
+    setAcmeKeyType(job.keyType || acmeState?.keyType || DEFAULT_ACME_KEY_TYPE);
+    setAcmeEabKid('');
+    setAcmeEabHmac('');
+    setAcmeIssueTimeout(false);
+    const resumeStep = acmeState?.cnameVerified ? 3 : ((acmeState?.dnsRecords || []).length > 0 ? 2 : 1);
+    setAcmeStep(resumeStep);
+    if (resumeStep === 2) {
+      handleAcmeRefreshDns(true); // 续走进入第三步时同样从 DCV 回读解析值
+    }
+    setOpenDrawer(true);
+  };
+
   const handleDrawerOK = async () => {
     try {
       const values: TlsCertificate = formRef.current && await formRef.current.handleSubmit();
@@ -570,7 +606,7 @@ const TlsCertificateList: React.FC = () => {
         description: '将删除该已签发证书及其签发记录，删除后不可恢复。',
       };
     }
-    if (record.kind === 'issuing') {
+    if (record.kind === 'issuing' || record.kind === 'pending') {
       return { title: '确定删除该签发任务吗？', description: '任务正在签发中，删除后不可恢复。' };
     }
     if (record.kind === 'error') {
@@ -612,7 +648,7 @@ const TlsCertificateList: React.FC = () => {
   const onShowDetail = (record: any) => setDetailRecord(record);
 
   // ---- 统一证书列表：上传证书 + ACME 签发任务合并为一张表（不再单独展示「签发任务」表） ----
-  // issuing/error 任务补行（名称 acme-<主域名>，状态 签发中/失败；CA 机构列展示，创建/更新时间见「查看」详情）；
+  // pending/issuing/error 任务补行（名称 acme-<主域名>，状态 签发中/失败；CA/类型/创建时间来自任务，更新时间见「查看」详情）；
   // ok 任务按 certName 与证书列表去重（证书行标「已签发」），证书不在列表时才补行；同名任务仅保留最新一条。
   const mergedCertRows = (() => {
     const certNames = dataSource.map((c) => c.name);
@@ -624,8 +660,8 @@ const TlsCertificateList: React.FC = () => {
     const rows: any[] = [];
     dataSource.forEach((cert) => {
       const okJob = acmeJobs.find((j) => j.status === 'ok' && j.certName === cert.name);
-      // 签发中任务关联到已有证书行（续期场景）：certName 一致或域名集合完全一致
-      const issuingJob = acmeJobs.find((j) => j.status === 'issuing'
+      // 签发中（pending/issuing）任务关联到已有证书行（续期场景）：certName 一致或域名集合完全一致
+      const issuingJob = acmeJobs.find((j) => (j.status === 'issuing' || j.status === 'pending')
         && ((j.certName && j.certName === cert.name) || isSameDomainSet(j.domains, getCertDomainList(cert))));
       rows.push({
         key: `cert:${cert.name}`,
@@ -639,14 +675,14 @@ const TlsCertificateList: React.FC = () => {
         okJob,
       });
     });
-    // 已关联到证书行的签发中任务（续期）不再补行，避免同一任务出现两行
+    // 已关联到证书行的签发中（pending/issuing）任务（续期）不再补行，避免同一任务出现两行
     const attachedIssuingIds = rows.filter((r) => r.issuingJob).map((r) => r.issuingJob.id);
     const usedJobNames: Record<string, boolean> = {};
     sortedJobs.forEach((job) => {
-      if (job.status !== 'issuing' && job.status !== 'error' && job.status !== 'ok') {
+      if (job.status !== 'pending' && job.status !== 'issuing' && job.status !== 'error' && job.status !== 'ok') {
         return;
       }
-      if (job.status === 'issuing' && attachedIssuingIds.indexOf(job.id) !== -1) {
+      if ((job.status === 'issuing' || job.status === 'pending') && attachedIssuingIds.indexOf(job.id) !== -1) {
         return;
       }
       const rowName = getAcmeJobRowName(job);
@@ -687,9 +723,9 @@ const TlsCertificateList: React.FC = () => {
     return job ? getJobDnsRecords(job) : [];
   };
 
-  // 行状态：任务行 签发中/失败；证书行按有效期 有效/即将过期/已过期；ok 补行 已签发。状态列与详情弹窗共用。
+  // 行状态：任务行 签发中（pending/issuing）/失败；证书行按有效期 有效/即将过期/已过期；ok 补行 已签发。状态列与详情弹窗共用。
   const getRowStatus = (record: any): { color: string; label: string } => {
-    if (record.kind === 'issuing' || record.kind === 'error') {
+    if (record.kind === 'pending' || record.kind === 'issuing' || record.kind === 'error') {
       const tag = ACME_JOB_STATUS_TAGS[record.kind] || { color: 'default', label: record.kind };
       return { color: tag.color, label: tag.label };
     }
@@ -749,16 +785,19 @@ const TlsCertificateList: React.FC = () => {
     return certCa || '-';
   };
 
-  // 签发中行展开内容：代签 CNAME 解析引导（主机记录/记录值可复制），引导用户去 DNS 服务商添加。
+  // 签发中（pending/issuing）行展开内容：代签 CNAME 解析引导（主机记录/记录值可复制），引导用户去 DNS 服务商添加。
   const renderIssuingDnsGuide = (job?: AcmeJob) => {
     const records = getJobDnsRecords(job);
+    const isPending = job?.status === 'pending';
     return (
       <div style={{ padding: '4px 0' }}>
         <Alert
           type="info"
           showIcon
           style={{ marginBottom: 8 }}
-          message="该证书正在签发：请在 DNS 服务商添加下列 CNAME 代签记录（_acme-challenge.<域名> → DCV Worker 托管子域），TXT 由 Worker 自动应答，添加后签发自动继续"
+          message={isPending
+            ? '该证书签发中（待签发）：请在 DNS 服务商添加下列 CNAME 代签记录（_acme-challenge.<域名> → DCV Worker 托管子域），TXT 由 Worker 自动应答；添加后点击「编辑」续走签发向导，完成验证与签发'
+            : '该证书正在签发：请在 DNS 服务商添加下列 CNAME 代签记录（_acme-challenge.<域名> → DCV Worker 托管子域），TXT 由 Worker 自动应答，添加后签发自动继续'}
         />
         {records.length > 0 ? (
           <Table
@@ -771,14 +810,14 @@ const TlsCertificateList: React.FC = () => {
         ) : (
           <Space size={8}>
             <span style={{ fontSize: 12, color: '#8a94a6' }}>当前 ACME 状态未包含该任务的代签解析记录</span>
-            <a onClick={() => onShowDrawer('issue')}>打开签发向导查看/生成</a>
+            <a onClick={() => (job ? openIssueResume(job) : onShowDrawer('issue'))}>打开签发向导查看/生成</a>
           </Space>
         )}
       </div>
     );
   };
 
-  // 统一证书列表列：证书名称 / 关联域名 / 类型 / CA / 创建时间 / 有效期（开始上/截止下两行）/ 状态 / 操作（查看/编辑/删除；编辑仅上传，上传删除走确认弹窗，ACME 行删除走 Popconfirm）。
+  // 统一证书列表列：证书名称 / 关联域名 / 类型 / CA / 创建时间 / 有效期（开始上/截止下两行）/ 状态 / 操作（查看/编辑/删除；上传行编辑走证书表单，ACME 行编辑续走签发向导；上传删除走确认弹窗，ACME 行删除走 Popconfirm）。
   const certColumns = [
     {
       title: t('tlsCertificate.columns.name'),
@@ -878,6 +917,9 @@ const TlsCertificateList: React.FC = () => {
           <Space size="small">
             <a onClick={() => onShowDetail(record)}>查看</a>
             {record.cert && record.kind === 'upload' && <a onClick={() => onEditDrawer(record.cert)}>{t('misc.edit')}</a>}
+            {record.kind !== 'upload' && (record.job || record.issuingJob || record.okJob) && (
+              <a onClick={() => openIssueResume(record.job || record.issuingJob || record.okJob)}>编辑</a>
+            )}
             {record.kind === 'upload' ? (
               <a onClick={() => onShowModal(record.cert)}>{t('misc.delete')}</a>
             ) : (
@@ -897,8 +939,8 @@ const TlsCertificateList: React.FC = () => {
     },
   ];
 
-  // 签发中行（含关联签发中任务的证书行）自动展开解析引导：新出现的签发中行自动展开；用户手动收起后不强制重开。
-  const issuingRowKeys = mergedCertRows.filter((r) => r.kind === 'issuing' || r.issuingJob).map((r) => r.key);
+  // 签发中（pending/issuing）行（含关联签发中任务的证书行）自动展开解析引导：新出现的签发中行自动展开；用户手动收起后不强制重开。
+  const issuingRowKeys = mergedCertRows.filter((r) => r.kind === 'pending' || r.kind === 'issuing' || r.issuingJob).map((r) => r.key);
   const issuingKeysSignature = issuingRowKeys.join('|');
   useEffect(() => {
     const added = issuingRowKeys.filter((k) => knownIssuingKeys.current.indexOf(k) === -1);
@@ -1173,6 +1215,9 @@ const TlsCertificateList: React.FC = () => {
             )}
             {acmeStep === 2 && (
               <>
+                <Button loading={acmeAction === 'refresh'} disabled={acmeDisabled} onClick={() => handleAcmeRefreshDns(false)}>
+                  刷新解析
+                </Button>
                 <Button loading={acmeAction === 'verify'} disabled={acmeDisabled} onClick={handleAcmeVerify}>
                   验证解析
                 </Button>
@@ -1249,7 +1294,7 @@ const TlsCertificateList: React.FC = () => {
             expandable={{
               expandedRowKeys,
               onExpand: (expanded, record) => setExpandedRowKeys((prev) => (expanded ? [...prev, record.key] : prev.filter((k) => k !== record.key))),
-              rowExpandable: (record) => record.kind === 'issuing' || !!record.issuingJob,
+              rowExpandable: (record) => record.kind === 'pending' || record.kind === 'issuing' || !!record.issuingJob,
               expandedRowRender: (record) => renderIssuingDnsGuide(record.job || record.issuingJob),
             }}
           />
@@ -1369,14 +1414,16 @@ const TlsCertificateList: React.FC = () => {
             {detailRecord.kind === 'error' && detailJob && detailJob.error && (
               <Alert type="error" showIcon style={{ marginTop: 12 }} message="签发失败" description={detailJob.error} />
             )}
-            {detailRecord.kind === 'issuing' && (
+            {(detailRecord.kind === 'issuing' || detailRecord.kind === 'pending') && (
               <>
                 <Steps current={acmeStepFromState(acmeState)} size="small" items={ACME_STEPS} style={{ marginTop: 12, marginBottom: 12 }} />
                 <Alert
                   type="info"
                   showIcon
                   style={{ marginBottom: 12 }}
-                  message="该证书正在签发：请在 DNS 服务商添加下列 CNAME 代签记录（_acme-challenge.<域名> → DCV Worker 托管子域），TXT 由 Worker 自动应答，添加后签发自动继续"
+                  message={detailRecord.kind === 'pending'
+                    ? '该证书签发中（待签发）：请在 DNS 服务商添加下列 CNAME 代签记录（_acme-challenge.<域名> → DCV Worker 托管子域），TXT 由 Worker 自动应答；添加后点击「编辑」续走签发向导，完成验证与签发'
+                    : '该证书正在签发：请在 DNS 服务商添加下列 CNAME 代签记录（_acme-challenge.<域名> → DCV Worker 托管子域），TXT 由 Worker 自动应答，添加后签发自动继续'}
                 />
               </>
             )}

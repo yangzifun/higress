@@ -59,8 +59,9 @@ import lombok.extern.slf4j.Slf4j;
  * domain listeners (see {@link AcmeSyncService}). DNS-01 challenges are served by the built-in DNS server
  * Only DCV Worker delegated issuance (dnsProvider=worker) is supported: DNS-01 challenges are CNAME-delegated
  * to per-domain Worker names. The legacy self/cloudflare code paths are retained but unreachable. Every
- * issuance (manual or automatic renewal) is tracked as a job listed by GET /jobs. Setup is a partial update:
- * omitted fields keep their values.
+ * issuance (manual or automatic renewal) is tracked as a job listed by GET /jobs; a successful setup also
+ * records a pending job so the certificate list shows the issuance before POST /issue. Setup is a partial
+ * update: omitted fields keep their values.
  *
  * <p>
  * Backend failures never surface as HTTP 500: responses carry {@code writable=false} plus a human-readable
@@ -122,7 +123,7 @@ public class AcmeController {
     @Operation(summary = "Get ACME status: configured/enabled/autoListen/domains/ca/keyType/caOptions/"
         + "caRequiresEab/eabConfigured/delegationZone/publicIp/dnsProvider/cfProxyDomain/cfTokenConfigured/"
         + "dnsRecords/dcvWorkerUrl/dcvWorkerConfigured/cnameVerified/nsVerified/status/lastError/lastCert/"
-        + "lastJob/targetSecret, plus writable/message")
+        + "lastJob/pendingJobId/targetSecret, plus writable/message")
     public ResponseEntity<Response<Map<String, Object>>> status() {
         return ResponseEntity.ok(Response.success(buildState()));
     }
@@ -132,7 +133,8 @@ public class AcmeController {
         + "keyType/delegationZone/publicIp/dnsProvider/cfProxyDomain/cfApiToken/dcvWorkerUrl/dcvWorkerKey/eabKid/"
         + "eabHmac) keep their current values; keyType only accepts RSA-2048 (default)/RSA-4096/ECC-P256/ECC-P384, "
         + "dnsProvider only accepts worker (the default), registers DCV Worker subdomains and ensures the ACME "
-        + "account Secret for the chosen CA/key type. Returns the GET structure")
+        + "account Secret for the chosen CA/key type; when the delegation DNS records are generated, records a "
+        + "pending issuance job (GET /jobs). Returns the GET structure")
     public ResponseEntity<Response<Map<String, Object>>> setup(@RequestBody Map<String, Object> body) {
         if (body == null) {
             throw new ValidationException("Request body is required.");
@@ -192,6 +194,7 @@ public class AcmeController {
                 registerWorkerSubdomains(effectiveDomains);
             }
             acmeClientService.ensureAccount(effectiveCa);
+            recordPendingJob();
             return ResponseEntity.ok(Response.success(buildState()));
         } catch (Exception e) {
             log.warn("ACME setup failed.", e);
@@ -218,6 +221,27 @@ public class AcmeController {
         }
     }
 
+    /**
+     * After a successful setup the delegation DNS records exist, so record a pending issuance job (shown as
+     * issuing by the wizard) that POST /issue reuses. Uses the merged final domains/CA/key type from the
+     * persisted state because setup is a partial update. Skipped when no DNS records can be built.
+     */
+    private void recordPendingJob() {
+        List<Map<String, Object>> records;
+        try {
+            records = acmeStateService.dnsRecords();
+        } catch (Exception e) {
+            log.warn("ACME setup: skipped the pending job because DNS records are unavailable: {}", e.getMessage());
+            return;
+        }
+        if (records.isEmpty()) {
+            return;
+        }
+        Map<String, Object> state = acmeStateService.readState();
+        acmeStateService.upsertPendingJob(AcmeStateService.domains(state), AcmeStateService.ca(state),
+            AcmeStateService.keyType(state));
+    }
+
     @PostMapping("/verify")
     @Operation(summary = "Verify the user-configured DNS records through public resolvers (challenge CNAME, "
         + "plus NS delegation in self mode); returns the GET structure with cnameVerified/nsVerified")
@@ -239,6 +263,36 @@ public class AcmeController {
             log.warn("ACME DNS verification failed.", e);
             state.put("writable", false);
             appendMessage(state, "Verification failed: " + e.getMessage());
+            return ResponseEntity.ok(Response.success(state));
+        }
+    }
+
+    @PostMapping("/refresh-dns")
+    @Operation(summary = "Re-read the DCV-generated delegation subdomains from the Worker (/v1/lookup) for every "
+        + "primary domain and refresh the stored dnsRecords; the random label always originates from DCV. "
+        + "Returns the GET structure")
+    public ResponseEntity<Response<Map<String, Object>>> refreshDns() {
+        Map<String, Object> state = buildState();
+        if (!Boolean.TRUE.equals(state.get("configured"))) {
+            return ResponseEntity.ok(Response.success(withMessage(state, NOT_SET_UP_MESSAGE)));
+        }
+        try {
+            Map<String, Object> raw = acmeStateService.readState();
+            int updated = 0;
+            for (String primary : AcmeStateService.distinctPrimaryDomains(AcmeStateService.domains(raw))) {
+                String subdomain = dcvWorkerService.lookup(primary);
+                if (StringUtils.isNotBlank(subdomain)) {
+                    acmeStateService.registerSubdomain(primary, subdomain);
+                    updated++;
+                }
+            }
+            Map<String, Object> result = buildState();
+            appendMessage(result, "Refreshed " + updated + " delegation record(s) from the DCV worker.");
+            return ResponseEntity.ok(Response.success(result));
+        } catch (Exception e) {
+            log.warn("ACME refresh-dns failed.", e);
+            state.put("writable", false);
+            appendMessage(state, "Failed to refresh DNS records from DCV: " + e.getMessage());
             return ResponseEntity.ok(Response.success(state));
         }
     }
@@ -279,7 +333,7 @@ public class AcmeController {
 
     @GetMapping("/jobs")
     @Operation(summary = "List the ACME issuance jobs, newest first (at most 50): id/domains/ca/status"
-        + "(idle/issuing/ok/error)/createdAt/updatedAt/error/certName; timestamps are epoch millis")
+        + "(pending/idle/issuing/ok/error)/createdAt/updatedAt/error/certName; timestamps are epoch millis")
     public ResponseEntity<Response<List<Map<String, Object>>>> jobs() {
         return ResponseEntity.ok(Response.success(acmeStateService.getJobs()));
     }
@@ -407,6 +461,14 @@ public class AcmeController {
             state.put("lastCert", AcmeStateService.lastCert(saved));
             List<Map<String, Object>> jobs = AcmeStateService.jobs(saved);
             state.put("lastJob", jobs.isEmpty() ? null : jobs.get(0));
+            String pendingJobId = null;
+            for (Map<String, Object> job : jobs) {
+                if (AcmeStateService.STATUS_PENDING.equals(job.get("status"))) {
+                    pendingJobId = job.get("id") instanceof String ? (String)job.get("id") : null;
+                    break;
+                }
+            }
+            state.put("pendingJobId", pendingJobId);
             state.put("targetSecret", targetSecret);
             boolean writable = acmeStateService.isConfigAccessible();
             state.put("writable", writable);
@@ -449,6 +511,7 @@ public class AcmeController {
             state.put("lastError", null);
             state.put("lastCert", null);
             state.put("lastJob", null);
+            state.put("pendingJobId", null);
             state.put("targetSecret", targetSecret);
             state.put("writable", false);
             appendMessage(state, "Failed to read ACME state: " + e.getMessage());
