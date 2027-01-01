@@ -827,6 +827,7 @@ const TlsCertificateList: React.FC = () => {
       title: t('tlsCertificate.columns.name'),
       dataIndex: 'name',
       key: 'name',
+      width: 180,
       ellipsis: { showTitle: false },
       render: (value: string) => (value ? (
         <Tooltip placement="topLeft" title={value}>
@@ -838,6 +839,7 @@ const TlsCertificateList: React.FC = () => {
       title: t('tlsCertificate.columns.domains'),
       dataIndex: 'domains',
       key: 'domains',
+      width: 220,
       ellipsis: { showTitle: false },
       render: (value: string) => (value ? (
         <Tooltip placement="topLeft" title={value}>
@@ -848,7 +850,7 @@ const TlsCertificateList: React.FC = () => {
     {
       title: '类型',
       key: 'keyType',
-      width: 110,
+      width: 90,
       render: (_: any, record: any) => {
         const kt = getRowKeyType(record);
         if (!kt) {
@@ -863,7 +865,7 @@ const TlsCertificateList: React.FC = () => {
     {
       title: 'CA',
       key: 'ca',
-      width: 150,
+      width: 120,
       ellipsis: { showTitle: false },
       render: (_: any, record: any) => {
         const ca = getRowCa(record);
@@ -907,13 +909,13 @@ const TlsCertificateList: React.FC = () => {
     {
       title: '状态',
       key: 'status',
-      width: 130,
+      width: 90,
       render: (_: any, record: any) => renderRowStatusTags(record),
     },
     {
       title: t('tlsCertificate.columns.action'),
       key: 'action',
-      width: 100,
+      width: 90,
       align: 'center',
       render: (_: any, record: any) => {
         const deleteConfirm = getAcmeRowDeleteConfirm(record);
