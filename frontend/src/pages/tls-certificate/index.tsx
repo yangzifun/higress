@@ -1,12 +1,12 @@
 /* eslint-disable */
 // @ts-nocheck
 import { TlsCertificate, TlsCertificateResponse } from '@/interfaces/tls-certificate';
-import { addTlsCertificate, deleteTlsCertificate, getCertContent, getTlsCertificates, updateTlsCertificate } from '@/services';
+import { addTlsCertificate, deleteTlsCertificate, getCertContent, getGatewayDomains, getTlsCertificates, updateTlsCertificate } from '@/services';
 import { AcmeCaOption, AcmeJob, AcmeState, deleteAcmeJob, getAcmeJobs, getAcmeState, issueAcme, setAcmeAuto, setupAcme, verifyAcmeDns } from '@/services/acme';
 import { DownOutlined, ExclamationCircleOutlined, RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Alert, Button, Card, Collapse, ConfigProvider, Descriptions, Drawer, Dropdown, Form, Input, Modal, Popconfirm, Select, Space, Spin, Steps, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
+import { Alert, AutoComplete, Button, Card, Collapse, ConfigProvider, Descriptions, Drawer, Dropdown, Form, Input, Modal, Popconfirm, Select, Space, Spin, Steps, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
 import dayjs from 'dayjs';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation, Trans } from 'react-i18next';
@@ -199,6 +199,8 @@ const TlsCertificateList: React.FC = () => {
   // ---- ACME 自动签发（Let's Encrypt）四步向导：后端契约见 services/acme.ts（原生 ACME，零第三方） ----
   const [acmeStep, setAcmeStep] = useState(0);
   const [acmeDomainInput, setAcmeDomainInput] = useState(DEFAULT_ACME_DOMAIN);
+  // 域名候选：来自域名管理（/v1/domains），供第二步 AutoComplete 选择；亦可自由填写。
+  const [acmeDomainOptions, setAcmeDomainOptions] = useState<string[]>([]);
   const [acmeCa, setAcmeCa] = useState('letsencrypt'); // 本次签发所选 CA 机构：回填已保存 CA，缺省 letsencrypt（每次签发仅单个机构）
   const [acmeKeyType, setAcmeKeyType] = useState(DEFAULT_ACME_KEY_TYPE); // 证书密钥类型：随 setup 提交 keyType（后端当前固定 RSA-2048）
   const [acmeEabKid, setAcmeEabKid] = useState(''); // EAB Key ID（requiresEab=true 的机构；留空省略，后端保留已配置值）
@@ -489,6 +491,10 @@ const TlsCertificateList: React.FC = () => {
     run();
     runAcmeState();
     runAcmeJobs(); // 签发任务：首次加载 + 每 60s 轮询，合并进证书列表（useRequest 卸载时自动停止）
+    // 加载域名管理列表供签发向导第二步选择（失败静默，仍可自由填写）。
+    getGatewayDomains()
+      .then((list) => setAcmeDomainOptions((list || []).map((d) => d.name).filter(Boolean)))
+      .catch(() => setAcmeDomainOptions([]));
     return () => stopAcmePolling(); // 卸载时停止签发轮询
   }, []);
 
@@ -1023,11 +1029,13 @@ const TlsCertificateList: React.FC = () => {
       {acmeStep === 1 && (
         <div>
           <div style={ACME_LABEL_STYLE}>通配域名</div>
-          <Input
+          <AutoComplete
             value={acmeDomainInput}
-            onChange={(e) => setAcmeDomainInput(e.target.value)}
+            onChange={(value) => setAcmeDomainInput(value)}
+            options={acmeDomainOptions.map((d) => ({ value: d }))}
+            filterOption={(input, option) => (option?.value || '').toLowerCase().includes((input || '').toLowerCase())}
             disabled={acmeDisabled}
-            placeholder="*.sunglowsec.com"
+            placeholder="填写 *.example.com，或从域名管理中选择"
             style={{ maxWidth: 420 }}
           />
           <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
@@ -1040,32 +1048,10 @@ const TlsCertificateList: React.FC = () => {
             <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
               DNS 验证固定 Worker 代签（DCV），Worker URL 与共享密钥请在「系统设置 → 证书签发」中维护
             </div>
+            <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
+              点击「下一步」后才生成代签解析记录，并在第三步展示供复制添加
+            </div>
           </div>
-          {acmeDnsRecords.length > 0 && (
-            <Collapse
-              style={{ marginTop: 16 }}
-              defaultActiveKey={['acmeDnsRecords']}
-              items={[
-                {
-                  key: 'acmeDnsRecords',
-                  label: (
-                    <Space size={8}>
-                      <span style={{ fontSize: 13, fontWeight: 600, color: '#1f2733' }}>代签解析记录</span>
-                      <Tag color="cyan">{acmeDnsRecords.length} 条</Tag>
-                    </Space>
-                  ),
-                  children: (
-                    <>
-                      <div style={{ fontSize: 12, color: '#8a94a6', marginBottom: 8 }}>
-                        记录已生成，可随时复制主机记录与记录值到 DNS 服务商添加 CNAME；添加完成后进入第三步点击「验证解析」
-                      </div>
-                      {acmeDnsRecordsTable}
-                    </>
-                  ),
-                },
-              ]}
-            />
-          )}
         </div>
       )}
       {acmeStep === 2 && (
@@ -1177,7 +1163,7 @@ const TlsCertificateList: React.FC = () => {
             )}
             {acmeStep === 1 && (
               <Button type="primary" loading={acmeAction === 'setup'} disabled={acmeDisabled} onClick={handleAcmeSetup}>
-                生成代签记录
+                下一步
               </Button>
             )}
             {acmeStep === 2 && (
