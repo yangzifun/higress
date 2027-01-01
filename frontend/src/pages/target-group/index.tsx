@@ -8,7 +8,7 @@ import { getGatewayServices } from '@/services';
 import { DeleteOutlined, EditOutlined, PlusOutlined, RedoOutlined, SettingOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Alert, Button, Col, Divider, Form, Input, InputNumber, Modal, Row, Select, Space, Switch, Table, Tag, message } from 'antd';
+import { Alert, Button, Col, Divider, Form, Input, InputNumber, Modal, Row, Select, Space, Switch, Table, Tag, Typography, message } from 'antd';
 import { history } from 'ice';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -297,6 +297,12 @@ const TargetGroup: React.FC = () => {
     {
       title: t('targetGroup.columns.type'), dataIndex: 'type', key: 'type', width: 120,
       render: (v) => <Tag>{ServiceSourceTypes[v]?.i18n ? t(ServiceSourceTypes[v].name) : (ServiceSourceTypes[v]?.name || v)}</Tag>,
+    },
+    {
+      title: '域名/地址', dataIndex: 'domain', key: 'domain', width: 200,
+      render: (v: string, src: ServiceSource) => (v
+        ? <Typography.Text code copyable={{ text: v }}>{v}</Typography.Text>
+        : <Typography.Text type="secondary">-</Typography.Text>),
     },
     {
       title: t('targetGroup.columns.members'), key: 'members',
