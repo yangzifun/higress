@@ -463,12 +463,6 @@ const TlsCertificateList: React.FC = () => {
         <Typography.Text code copyable={value ? { text: value } : false}>{value || '-'}</Typography.Text>
       ),
     },
-    {
-      title: '用途',
-      dataIndex: 'purpose',
-      key: 'purpose',
-      render: (value: string) => value || '-',
-    },
   ];
 
   // 代签解析记录表：第一步「代签解析记录」面板与第二步共用；主机记录/记录值均为 Typography.Text copyable，可随时复制到 DNS 服务商。
