@@ -827,7 +827,6 @@ const TlsCertificateList: React.FC = () => {
       title: t('tlsCertificate.columns.name'),
       dataIndex: 'name',
       key: 'name',
-      width: 160,
       ellipsis: { showTitle: false },
       render: (value: string) => (value ? (
         <Tooltip placement="topLeft" title={value}>
@@ -839,7 +838,6 @@ const TlsCertificateList: React.FC = () => {
       title: t('tlsCertificate.columns.domains'),
       dataIndex: 'domains',
       key: 'domains',
-      width: 180,
       ellipsis: { showTitle: false },
       render: (value: string) => (value ? (
         <Tooltip placement="topLeft" title={value}>
@@ -850,7 +848,7 @@ const TlsCertificateList: React.FC = () => {
     {
       title: '类型',
       key: 'keyType',
-      width: 80,
+      width: 70,
       render: (_: any, record: any) => {
         const kt = getRowKeyType(record);
         if (!kt) {
@@ -865,7 +863,7 @@ const TlsCertificateList: React.FC = () => {
     {
       title: 'CA',
       key: 'ca',
-      width: 110,
+      width: 90,
       ellipsis: { showTitle: false },
       render: (_: any, record: any) => {
         const ca = getRowCa(record);
@@ -878,7 +876,7 @@ const TlsCertificateList: React.FC = () => {
     {
       title: '创建时间',
       key: 'createdAt',
-      width: 130,
+      width: 120,
       render: (_: any, record: any) => {
         if (record.job) {
           return formatDateTime(record.job.createdAt);
@@ -893,7 +891,7 @@ const TlsCertificateList: React.FC = () => {
     {
       title: '有效期',
       key: 'validity',
-      width: 140,
+      width: 130,
       render: (_: any, record: any) => {
         if (!record.validityStart && !record.validityEnd) {
           return '-';
@@ -909,7 +907,7 @@ const TlsCertificateList: React.FC = () => {
     {
       title: '状态',
       key: 'status',
-      width: 80,
+      width: 70,
       render: (_: any, record: any) => renderRowStatusTags(record),
     },
     {
