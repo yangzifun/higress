@@ -212,7 +212,9 @@ public class AcmeController {
     private void registerWorkerSubdomains(List<String> domains) {
         Map<String, String> subdomains = acmeStateService.getDcvSubdomains();
         for (String primary : AcmeStateService.distinctPrimaryDomains(domains)) {
-            if (StringUtils.isNotBlank(subdomains.get(primary))) {
+            // Re-register when DCV has no live registration (e.g. record deleted), so D1 / home / wizard agree.
+            if (StringUtils.isNotBlank(subdomains.get(primary))
+                && StringUtils.isNotBlank(dcvWorkerService.lookup(primary))) {
                 continue;
             }
             String subdomain = dcvWorkerService.register(primary);
@@ -281,6 +283,10 @@ public class AcmeController {
             int updated = 0;
             for (String primary : AcmeStateService.distinctPrimaryDomains(AcmeStateService.domains(raw))) {
                 String subdomain = dcvWorkerService.lookup(primary);
+                if (StringUtils.isBlank(subdomain)) {
+                    // DCV lost the registration (record deleted): regenerate so the value always originates from DCV.
+                    subdomain = dcvWorkerService.register(primary);
+                }
                 if (StringUtils.isNotBlank(subdomain)) {
                     acmeStateService.registerSubdomain(primary, subdomain);
                     updated++;
