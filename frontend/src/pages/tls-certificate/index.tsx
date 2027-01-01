@@ -660,9 +660,10 @@ const TlsCertificateList: React.FC = () => {
     const rows: any[] = [];
     dataSource.forEach((cert) => {
       const okJob = acmeJobs.find((j) => j.status === 'ok' && j.certName === cert.name);
-      // 签发中（pending/issuing）任务关联到已有证书行（续期场景）：certName 一致或域名集合完全一致
+      // 仅「续期」任务（certName 指向该证书）挂到证书行；pending/新签发（certName 为空）始终独立「签发中」行，
+      // 即使已有同域名上传证书，也保证关闭向导后列表能看到本次签发请求。
       const issuingJob = acmeJobs.find((j) => (j.status === 'issuing' || j.status === 'pending')
-        && ((j.certName && j.certName === cert.name) || isSameDomainSet(j.domains, getCertDomainList(cert))));
+        && j.certName && j.certName === cert.name);
       rows.push({
         key: `cert:${cert.name}`,
         kind: okJob ? 'acme-ok' : 'upload',
