@@ -209,6 +209,16 @@ public class AcmeSyncService {
             acmeStateService.setLastCert(lastCert);
             acmeStateService.setStatus(AcmeStateService.STATUS_OK, null);
             updateJobQuietly(jobId, AcmeStateService.STATUS_OK, null, certName);
+            // Freeze the delegation DNS values used for this issuance on the job (fixed per certificate).
+            Map<String, String> liveSubs = acmeStateService.getDcvSubdomains();
+            Map<String, String> snapshot = new LinkedHashMap<>();
+            for (String primary : AcmeStateService.distinctPrimaryDomains(domains)) {
+                String value = liveSubs.get(primary);
+                if (StringUtils.isNotBlank(value)) {
+                    snapshot.put(primary, value);
+                }
+            }
+            acmeStateService.setJobDcvSubdomains(jobId, snapshot);
             log.info("ACME issuance completed and deployed to secret {} (notAfter={}).", servingSecret,
                 result.get("notAfter"));
         } catch (Exception e) {

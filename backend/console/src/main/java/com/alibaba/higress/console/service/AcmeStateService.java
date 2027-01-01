@@ -536,6 +536,27 @@ public class AcmeStateService {
     }
 
     /**
+     * Freeze the delegation subdomains used for an issuance onto the job, so each issued certificate keeps a
+     * fixed, viewable DNS delegation value even if the live state is later re-configured.
+     */
+    public synchronized void setJobDcvSubdomains(String id, Map<String, String> subdomains) {
+        if (StringUtils.isBlank(id) || subdomains == null || subdomains.isEmpty()) {
+            return;
+        }
+        mutate(state -> {
+            List<Map<String, Object>> jobs = jobs(state);
+            for (Map<String, Object> job : jobs) {
+                if (id.equals(job.get("id"))) {
+                    job.put("dcvSubdomains", new LinkedHashMap<>(subdomains));
+                    job.put("updatedAt", System.currentTimeMillis());
+                    state.put("jobs", jobs);
+                    break;
+                }
+            }
+        });
+    }
+
+    /**
      * The persisted issuance jobs, newest first (at most 50 entries).
      */
     public List<Map<String, Object>> getJobs() {

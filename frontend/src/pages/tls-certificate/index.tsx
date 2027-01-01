@@ -713,6 +713,15 @@ const TlsCertificateList: React.FC = () => {
 
   // 取签发中任务对应的代签解析记录：按任务域名匹配 state.dnsRecords（主机记录归属任务域名之一）。
   const getJobDnsRecords = (job?: AcmeJob) => {
+    // 已签发任务优先使用签发时固化的代签值快照（每个签发证书的代签 DNS 值固定）。
+    const snap = (job as any)?.dcvSubdomains;
+    if (snap && typeof snap === 'object') {
+      const ds = (job?.domains || []).map((d) => (d.startsWith('*.') ? d.slice(2) : d));
+      const keys = Object.keys(snap).filter((p) => ds.some((d) => p === d));
+      if (keys.length > 0) {
+        return keys.map((p) => ({ host: `_acme-challenge.${p}`, type: 'CNAME', value: snap[p] }));
+      }
+    }
     const records = acmeState?.dnsRecords || [];
     const domains = (job?.domains || []).map((d) => (d.startsWith('*.') ? d.slice(2) : d));
     if (records.length === 0 || domains.length === 0) {
@@ -793,13 +802,16 @@ const TlsCertificateList: React.FC = () => {
   const renderIssuingDnsGuide = (job?: AcmeJob) => {
     const records = getJobDnsRecords(job);
     const isPending = job?.status === 'pending';
+    const isOk = job?.status === 'ok';
     return (
       <div style={{ padding: '4px 0' }}>
         <Alert
           type="info"
           showIcon
           style={{ marginBottom: 8 }}
-          message={isPending
+          message={isOk
+            ? '该证书已签发：下列 CNAME 代签记录为固定值（续期复用），TXT 由 Worker 自动应答；可在 DNS 服务商核对。'
+            : isPending
             ? '该证书签发中（待签发）：请在 DNS 服务商添加下列 CNAME 代签记录（_acme-challenge.<域名> → DCV Worker 托管子域），TXT 由 Worker 自动应答；添加后点击「编辑」续走签发向导，完成验证与签发。系统每 60 秒自动验证 DNS 解析，验证通过后自动签发，无需手动点击验证/签发。'
             : '该证书正在签发：请在 DNS 服务商添加下列 CNAME 代签记录（_acme-challenge.<域名> → DCV Worker 托管子域），TXT 由 Worker 自动应答，添加后签发自动继续'}
         />
@@ -828,11 +840,20 @@ const TlsCertificateList: React.FC = () => {
       dataIndex: 'name',
       key: 'name',
       ellipsis: { showTitle: false },
-      render: (value: string) => (value ? (
-        <Tooltip placement="topLeft" title={value}>
-          {value}
-        </Tooltip>
-      ) : '-'),
+      render: (value: string, record: any) => (
+        <div>
+          {value ? (
+            <Tooltip placement="topLeft" title={value}>
+              {value}
+            </Tooltip>
+          ) : '-'}
+          <div>
+            <Tag color={record.kind === 'upload' ? 'blue' : 'purple'} style={{ marginTop: 2 }}>
+              {record.kind === 'upload' ? '上传' : '自动签发'}
+            </Tag>
+          </div>
+        </div>
+      ),
     },
     {
       title: t('tlsCertificate.columns.domains'),
@@ -1317,8 +1338,9 @@ const TlsCertificateList: React.FC = () => {
             expandable={{
               expandedRowKeys,
               onExpand: (expanded, record) => setExpandedRowKeys((prev) => (expanded ? [...prev, record.key] : prev.filter((k) => k !== record.key))),
-              rowExpandable: (record) => record.kind === 'pending' || record.kind === 'issuing' || !!record.issuingJob,
-              expandedRowRender: (record) => renderIssuingDnsGuide(record.job || record.issuingJob),
+              rowExpandable: (record) => record.kind === 'pending' || record.kind === 'issuing'
+                || record.kind === 'acme-ok' || !!record.issuingJob || !!record.okJob,
+              expandedRowRender: (record) => renderIssuingDnsGuide(record.job || record.issuingJob || record.okJob),
             }}
           />
         </Card>
