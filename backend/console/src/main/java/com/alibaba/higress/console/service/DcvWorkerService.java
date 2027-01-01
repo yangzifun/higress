@@ -184,9 +184,9 @@ public class DcvWorkerService {
             String detail = body != null ? errorSummary(body) : StringUtils.abbreviate(response.body, 300);
             last = new BusinessException("DCV worker failed to " + action + ": HTTP " + response.status
                 + (StringUtils.isNotBlank(detail) ? ", " + detail : ""));
-            boolean transient = response.status >= HttpURLConnection.HTTP_INTERNAL_ERROR
+            boolean transientFailure = response.status >= HttpURLConnection.HTTP_INTERNAL_ERROR
                 || StringUtils.isBlank(response.body);
-            if (transient && attempt < HTTP_MAX_ATTEMPTS) {
+            if (transientFailure && attempt < HTTP_MAX_ATTEMPTS) {
                 sleepQuietly(attempt);
                 continue;
             }
