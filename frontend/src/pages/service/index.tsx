@@ -1,7 +1,7 @@
 import { OptionItem } from '@/interfaces/common';
 import { Service, serviceToString } from '@/interfaces/service';
 import { getGatewayServices } from '@/services';
-import { RedoOutlined } from '@ant-design/icons';
+import { RedoOutlined, SearchOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
 import { Button, Card, ConfigProvider, Form, Input, Select, Space, Table, Tag } from 'antd';
@@ -116,53 +116,12 @@ const ServiceList: React.FC = () => {
 
   return (
     <PageContainer>
-      <Form
-        form={form}
-        style={{
-          background: '#fff',
-          borderRadius: 12,
-          boxShadow: CARD_SHADOW,
-          padding: 16,
-          marginBottom: 16,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-          <Space wrap size={12}>
-            <Form.Item
-              label={t('service.name')}
-              name="name"
-              style={{ marginBottom: 0 }}
-            >
-              <Input
-                allowClear
-                placeholder={t('service.namePlaceholder') || ''}
-                style={{ width: 200 }}
-              />
-            </Form.Item>
-            <Form.Item
-              label={t('service.columns.namespace')}
-              name="namespace"
-              style={{ marginBottom: 0 }}
-            >
-              <Select
-                showSearch
-                allowClear
-                placeholder={t('service.namespacePlaceholder')}
-                options={namespaces}
-                style={{ minWidth: 160 }}
-              />
-            </Form.Item>
-          </Space>
-          <Space wrap size={8}>
-            <Button
-              type="primary"
-              onClick={onSearch}
-            >
-              {t('misc.search')}
-            </Button>
-            <Button onClick={onReset}>
-              {t('misc.reset')}
-            </Button>
+      <ConfigProvider theme={{ components: { Table: { headerBg: '#f5f7fa', rowHoverBg: '#e6f4ff' } } }}>
+        <Card
+          variant="borderless"
+          style={{ borderRadius: 12, boxShadow: CARD_SHADOW }}
+          styles={{ body: { padding: 16 } }}
+          extra={
             <Button
               shape="circle"
               icon={<RedoOutlined />}
@@ -170,16 +129,56 @@ const ServiceList: React.FC = () => {
               aria-label={t('misc.refresh', '刷新')}
               title={t('misc.refresh', '刷新')}
             />
-          </Space>
-        </div>
-      </Form>
-      <ConfigProvider theme={{ components: { Table: { headerBg: '#f5f7fa', rowHoverBg: '#e6f4ff' } } }}>
-        <Card variant="borderless" style={{ borderRadius: 12, boxShadow: CARD_SHADOW }} styles={{ body: { padding: 16 } }}>
+          }
+        >
           <Table
             loading={loading || isLoading}
             dataSource={dataSource}
             columns={columns}
             size="middle"
+            title={() => (
+              <Form form={form} layout="inline">
+                <Space wrap size={8} style={{ padding: '8px 0' }}>
+                  <Form.Item
+                    label={t('service.name')}
+                    name="name"
+                    style={{ marginBottom: 0, marginInlineEnd: 0 }}
+                  >
+                    <Input
+                      size="small"
+                      allowClear
+                      prefix={<SearchOutlined />}
+                      placeholder={t('service.namePlaceholder') || ''}
+                      style={{ width: 200 }}
+                    />
+                  </Form.Item>
+                  <Form.Item
+                    label={t('service.columns.namespace')}
+                    name="namespace"
+                    style={{ marginBottom: 0, marginInlineEnd: 0 }}
+                  >
+                    <Select
+                      size="small"
+                      showSearch
+                      allowClear
+                      placeholder={t('service.namespacePlaceholder')}
+                      options={namespaces}
+                      style={{ minWidth: 160 }}
+                    />
+                  </Form.Item>
+                  <Button
+                    size="small"
+                    type="primary"
+                    onClick={onSearch}
+                  >
+                    {t('misc.search')}
+                  </Button>
+                  <Button size="small" onClick={onReset}>
+                    {t('misc.reset')}
+                  </Button>
+                </Space>
+              </Form>
+            )}
             pagination={{
               defaultPageSize: 10,
               showSizeChanger: true,

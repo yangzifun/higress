@@ -93,36 +93,35 @@ const Logs: React.FC = () => {
           </Space>
         }
       >
-        <Form
-          form={form}
-          layout="inline"
-          initialValues={{ limit: 100 }}
-          onFinish={() => load()}
-          style={{ marginBottom: 12, rowGap: 8, flexWrap: 'wrap' }}
-        >
-          <Form.Item name="host" label="Host">
-            <Input placeholder="如 www.example.com" allowClear style={{ width: 180 }} />
-          </Form.Item>
-          <Form.Item name="path" label="路径">
-            <Input placeholder="如 /api" allowClear style={{ width: 160 }} />
-          </Form.Item>
-          <Form.Item name="status" label="状态码">
-            <InputNumber placeholder="如 403" min={100} max={599} precision={0} style={{ width: 110 }} />
-          </Form.Item>
-          <Form.Item name="route" label="路由">
-            <Input placeholder="路由名称" allowClear style={{ width: 150 }} />
-          </Form.Item>
-          <Form.Item name="limit" label="条数">
-            <InputNumber min={1} max={1000} precision={0} style={{ width: 100 }} />
-          </Form.Item>
-          <Form.Item>
-            <Space>
-              <Button type="primary" htmlType="submit" icon={<SearchOutlined />} loading={loading}>查询</Button>
-              <Button onClick={() => { form.resetFields(); load(); }}>重置</Button>
-            </Space>
-          </Form.Item>
-        </Form>
         <Table<AccessLogEntry>
+          title={() => (
+            <Form
+              form={form}
+              layout="inline"
+              initialValues={{ limit: 100 }}
+              onFinish={() => load()}
+            >
+              <Space wrap size={8} style={{ padding: '8px 0' }}>
+                <Form.Item name="host" label="Host" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
+                  <Input size="small" placeholder="如 www.example.com" allowClear style={{ width: 160 }} />
+                </Form.Item>
+                <Form.Item name="path" label="路径" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
+                  <Input size="small" placeholder="如 /api" allowClear style={{ width: 140 }} />
+                </Form.Item>
+                <Form.Item name="status" label="状态码" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
+                  <InputNumber size="small" placeholder="如 403" min={100} max={599} precision={0} style={{ width: 100 }} />
+                </Form.Item>
+                <Form.Item name="route" label="路由" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
+                  <Input size="small" placeholder="路由名称" allowClear style={{ width: 130 }} />
+                </Form.Item>
+                <Form.Item name="limit" label="条数" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
+                  <InputNumber size="small" min={1} max={1000} precision={0} style={{ width: 90 }} />
+                </Form.Item>
+                <Button size="small" type="primary" htmlType="submit" icon={<SearchOutlined />} loading={loading}>查询</Button>
+                <Button size="small" onClick={() => { form.resetFields(); load(); }}>重置</Button>
+              </Space>
+            </Form>
+          )}
           rowKey={(r, i) => `${r.time || ''}-${r.path || ''}-${i}`}
           size="small"
           loading={loading}

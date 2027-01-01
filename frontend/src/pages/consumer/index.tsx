@@ -5,10 +5,10 @@ import IconAction from '@/components/IconAction';
 import { Consumer, CredentialType, ServiceSourceFormProps as FormProps } from '@/interfaces/consumer';
 import { addConsumer, deleteConsumer, getConsumers, updateConsumer } from '@/services/consumer';
 import { redactForLog } from '@/utils/redact-secrets';
-import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, RedoOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, RedoOutlined, SearchOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Button, Card, ConfigProvider, Drawer, Empty, Form, Input, message, Modal, Space, Table, Tag } from 'antd';
+import { Button, Card, ConfigProvider, Drawer, Empty, Input, message, Modal, Space, Table, Tag } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import ConsumerForm from './components/ConsumerForm';
@@ -75,7 +75,6 @@ const ConsumerList: React.FC = () => {
     },
   ];
 
-  const [form] = Form.useForm();
   const formRef = useRef<FormRef>(null);
   const [allConsumers, setAllConsumers] = useState<Consumer[]>([]);
   const [keyword, setKeyword] = useState('');
@@ -195,7 +194,6 @@ const ConsumerList: React.FC = () => {
   const handleReset = () => {
     setKeyword('');
     setKeySearch('');
-    form.resetFields();
   };
 
   const dataSource = React.useMemo(() => {
@@ -212,61 +210,59 @@ const ConsumerList: React.FC = () => {
 
   return (
     <PageContainer>
-      <Form
-        form={form}
-        style={{
-          background: '#fff',
-          borderRadius: 12,
-          boxShadow: CARD_SHADOW,
-          padding: 16,
-          marginBottom: 16,
-        }}
-        layout="inline"
-      >
-        <Space wrap style={{ width: '100%', justifyContent: 'space-between' }}>
-          <Space wrap size={24}>
-            <Form.Item name="keyword" label={t('consumer.columns.name')} style={{ marginBottom: 0 }}>
-              <Input
-                placeholder={t('consumer.columns.name')}
-                value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-                allowClear
-              />
-            </Form.Item>
-            <Form.Item name="keySearch" label={t('consumer.key')} style={{ marginBottom: 0 }}>
-              <Input
-                placeholder={t('consumer.key')}
-                value={keySearch}
-                onChange={(e) => setKeySearch(e.target.value)}
-                allowClear
-              />
-            </Form.Item>
-          </Space>
-          <Space>
-            <Button
-              type="primary"
-              onClick={onShowDrawer}
-            >
-              {t('consumer.create')}
-            </Button>
-            <Button onClick={handleReset}>{t('misc.reset')}</Button>
-            <Button
-              shape="circle"
-              icon={<RedoOutlined />}
-              onClick={refresh}
-              aria-label={t('misc.refresh', '刷新')}
-              title={t('misc.refresh', '刷新')}
-            />
-          </Space>
-        </Space>
-      </Form>
       <ConfigProvider theme={{ components: { Table: { headerBg: '#f5f7fa', rowHoverBg: '#e6f4ff' } } }}>
-        <Card variant="borderless" style={{ borderRadius: 12, boxShadow: CARD_SHADOW }} styles={{ body: { padding: 16 } }}>
+        <Card
+          variant="borderless"
+          style={{ borderRadius: 12, boxShadow: CARD_SHADOW }}
+          styles={{ body: { padding: 16 } }}
+          extra={
+            <Space>
+              <Button
+                type="primary"
+                onClick={onShowDrawer}
+              >
+                {t('consumer.create')}
+              </Button>
+              <Button
+                shape="circle"
+                icon={<RedoOutlined />}
+                onClick={refresh}
+                aria-label={t('misc.refresh', '刷新')}
+                title={t('misc.refresh', '刷新')}
+              />
+            </Space>
+          }
+        >
           <Table
             loading={loading}
             dataSource={dataSource}
             columns={columns}
             size="middle"
+            title={() => (
+              <Space wrap size={8} style={{ padding: '8px 0' }}>
+                <Input
+                  size="small"
+                  placeholder={t('consumer.columns.name')}
+                  aria-label={t('consumer.columns.name')}
+                  value={keyword}
+                  onChange={(e) => setKeyword(e.target.value)}
+                  allowClear
+                  prefix={<SearchOutlined />}
+                  style={{ width: 200 }}
+                />
+                <Input
+                  size="small"
+                  placeholder={t('consumer.key')}
+                  aria-label={t('consumer.key')}
+                  value={keySearch}
+                  onChange={(e) => setKeySearch(e.target.value)}
+                  allowClear
+                  prefix={<SearchOutlined />}
+                  style={{ width: 200 }}
+                />
+                <Button size="small" onClick={handleReset}>{t('misc.reset')}</Button>
+              </Space>
+            )}
             locale={{
               emptyText: (
                 <Empty description="暂无消费者">

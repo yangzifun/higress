@@ -8,7 +8,7 @@ import { addProxyServer, getProxyServers, deleteProxyServer as doDeleteProxyServ
 import { addServiceSource, deleteServiceSource, getServiceSources, updateServiceSource } from '@/services/service-source';
 import store from '@/store';
 import { isInternalResource } from '@/utils';
-import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, PlusOutlined, RedoOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, PlusOutlined, RedoOutlined, SearchOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
 import { Button, Card, Col, ConfigProvider, Divider, Drawer, Form, Input, InputNumber, Tabs, Modal, Row, Select, Space, Table, Tag, Typography } from 'antd';
@@ -131,7 +131,6 @@ const SourceList: React.FC = () => {
     },
   ];
 
-  const [form] = Form.useForm();
   // 页面级 vport（自定义端口映射）编辑：defaultValue + vportServices name/value 增删。
   // SourceForm 内部已有一套 vport 编辑（提交 servicesVport），此处编辑被触碰后优先生效，
   // 未触碰时沿用 SourceForm 输出并规范化为 interfaces 的 vportServices 结构。
@@ -436,59 +435,55 @@ const SourceList: React.FC = () => {
 
   return (
     <PageContainer>
-      <Form
-        form={form}
-        style={{
-          background: '#fff',
-          borderRadius: 12,
-          boxShadow: CARD_SHADOW,
-          padding: 16,
-          marginBottom: 16,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-          <Space wrap size={12}>
-            <Form.Item name="keyword" style={{ marginBottom: 0 }}>
-              <Input
-                placeholder={t('serviceSource.columns.name')}
-                value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-                allowClear
-                style={{ width: 280 }}
-              />
-            </Form.Item>
-          </Space>
-          <Space wrap size={8}>
-            <Button
-              type="primary"
-              onClick={onShowDrawer}
-            >
-              {t('serviceSource.createServiceSource')}
-            </Button>
-            <Button
-              onClick={openProxyServerModal}
-              disabled={loadingProxyServers}
-            >
-              {t('serviceSource.manageProxyServers')}
-            </Button>
-            <Button
-              shape="circle"
-              icon={<RedoOutlined />}
-              onClick={refresh}
-              aria-label={t('misc.refresh', '刷新')}
-              title={t('misc.refresh', '刷新')}
-            />
-          </Space>
-        </div>
-      </Form>
       <ConfigProvider theme={{ components: { Table: { headerBg: '#f5f7fa', rowHoverBg: '#e6f4ff' } } }}>
-        <Card variant="borderless" style={{ borderRadius: 12, boxShadow: CARD_SHADOW }} styles={{ body: { padding: 16 } }}>
+        <Card
+          variant="borderless"
+          style={{ borderRadius: 12, boxShadow: CARD_SHADOW }}
+          styles={{ body: { padding: 16 } }}
+          extra={
+            <Space wrap size={8}>
+              <Button
+                type="primary"
+                onClick={onShowDrawer}
+              >
+                {t('serviceSource.createServiceSource')}
+              </Button>
+              <Button
+                onClick={openProxyServerModal}
+                disabled={loadingProxyServers}
+              >
+                {t('serviceSource.manageProxyServers')}
+              </Button>
+              <Button
+                shape="circle"
+                icon={<RedoOutlined />}
+                onClick={refresh}
+                aria-label={t('misc.refresh', '刷新')}
+                title={t('misc.refresh', '刷新')}
+              />
+            </Space>
+          }
+        >
           <Table
             loading={loading}
             dataSource={filteredDataSource}
             columns={columns}
             size="middle"
             pagination={false}
+            title={() => (
+              <Space wrap size={8} style={{ padding: '8px 0' }}>
+                <Input
+                  size="small"
+                  placeholder={t('serviceSource.columns.name')}
+                  aria-label={t('serviceSource.columns.name')}
+                  value={keyword}
+                  onChange={(e) => setKeyword(e.target.value)}
+                  allowClear
+                  prefix={<SearchOutlined />}
+                  style={{ width: 240 }}
+                />
+              </Space>
+            )}
           />
         </Card>
       </ConfigProvider>

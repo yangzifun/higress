@@ -122,32 +122,36 @@ const Audit: React.FC = () => {
           </Button>
         }
       >
-        <Space wrap style={{ marginBottom: 16 }}>
-          <Text>{t('audit.methodFilter')}</Text>
-          <Select
-            allowClear
-            style={{ width: 150 }}
-            placeholder={t('audit.allMethods')}
-            options={methodOptions}
-            value={methodFilter}
-            onChange={(v) => setMethodFilter(v)}
-          />
-          <Text>{t('audit.userFilter')}</Text>
-          <Select
-            allowClear
-            showSearch
-            style={{ width: 200 }}
-            placeholder={t('audit.allUsers')}
-            options={userOptions}
-            value={userFilter}
-            onChange={(v) => setUserFilter(v)}
-          />
-        </Space>
         <Table
           rowKey={(r, idx) => [r.time, r.user, r.method, r.path, idx].join('|')}
           loading={loading}
           columns={columns}
           dataSource={filtered}
+          title={() => (
+            <Space wrap size={8} style={{ padding: '8px 0' }}>
+              <Text>{t('audit.methodFilter')}</Text>
+              <Select
+                size="small"
+                allowClear
+                style={{ width: 140 }}
+                placeholder={t('audit.allMethods')}
+                options={methodOptions}
+                value={methodFilter}
+                onChange={(v) => setMethodFilter(v)}
+              />
+              <Text>{t('audit.userFilter')}</Text>
+              <Select
+                size="small"
+                allowClear
+                showSearch
+                style={{ width: 180 }}
+                placeholder={t('audit.allUsers')}
+                options={userOptions}
+                value={userFilter}
+                onChange={(v) => setUserFilter(v)}
+              />
+            </Space>
+          )}
           scroll={{ x: 760 }}
           locale={{
             emptyText: (
