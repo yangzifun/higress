@@ -9,6 +9,7 @@ import request from './request';
 // GET "" / POST "/setup" / POST "/verify" / POST "/issue" / PUT "/auto" 均返回同一状态结构 AcmeState；
 // POST "/issue" 为异步：立即返回 status='issuing'，前端需轮询 GET（每 3s，至 status=ok/error，超时 180s）；
 // GET "/jobs" 返回签发任务列表 AcmeJob[]（issuing/ok/error），证书列表页每 60s 轮询展示；
+// DELETE "/jobs/{id}" 删除单条签发任务（证书列表页删除仅任务行：签发中 / 失败 / 证书不在列表的成功记录）；
 // writable=false 或请求失败表示 ACME 服务未配置 / 不可达，前端应禁用面板操作并以 Alert 展示 message。
 // 请求风格与 services/alb.ts 一致：复用 request 实例，错误由响应拦截器统一弹窗提示。
 
@@ -51,6 +52,7 @@ export interface AcmeState {
   autoListen?: boolean; // 签发后自动监听域名（为域名启用 HTTPS 并绑定证书）
   domains: string[];
   ca: AcmeCa;
+  keyType?: string; // 已保存的证书密钥类型（setup 提交；后端返回时向导回填，缺省 RSA-2048）
   caOptions?: AcmeCaOption[]; // 支持的 CA 机构列表（后端驱动）；未返回时前端回落内置生产/测试两项
   caRequiresEab?: boolean; // 当前已保存 CA 是否需 EAB
   eabConfigured?: boolean; // EAB 凭据是否已配置（true 时 setup 的 eabKid/eabHmac 留空保持不变）
@@ -114,6 +116,7 @@ export interface AcmeJob {
   id: string; // 任务 ID
   domains: string[]; // 证书域名
   ca: AcmeCa; // CA 机构
+  keyType?: string; // 证书密钥类型（RSA-2048 / RSA-4096 / ECC-P256 / ECC-P384；后端返回时优先展示）
   status: AcmeStatus; // issuing 签发中 / ok 成功 / error 失败
   createdAt?: string | number; // 创建时间（后端返回 epoch 毫秒；兼容 ISO 字符串）
   updatedAt?: string | number; // 更新时间（同上）
@@ -157,4 +160,10 @@ export const getAcmeCert = (): Promise<AcmeCert> => {
 // 获取签发任务列表（异步签发记录：issuing/ok/error），供证书列表页「签发任务」表格轮询展示。
 export const getAcmeJobs = (): Promise<AcmeJob[]> => {
   return request.get<any, AcmeJob[]>(`${ACME_BASE}/jobs`);
+};
+
+// 删除单条签发任务（DELETE /jobs/{id}）：证书列表页删除仅任务行（签发中 / 失败 / 证书不在列表的成功记录）。
+// 已生成真实证书的行应优先 deleteTlsCertificate(certName)，再按需清理本任务。
+export const deleteAcmeJob = (id: string): Promise<any> => {
+  return request.delete<any, any>(`${ACME_BASE}/jobs/${id}`);
 };

@@ -52,4 +52,12 @@ public class TlsCertificate implements VersionedDto {
     @Schema(description = "Validity end time")
     @JsonFormat(pattern = "yyyy/MM/dd HH:mm:ss'Z'")
     private LocalDateTime validityEnd;
+
+    @Schema(description = "Issuer (CA) display name derived from the certificate PEM, e.g. Let's Encrypt; "
+        + "read-only, null when the certificate cannot be parsed")
+    private String ca;
+
+    @Schema(description = "Public key algorithm and size derived from the certificate PEM, e.g. RSA-2048, "
+        + "RSA-4096, ECC-P256, ECC-P384; read-only, null when the certificate cannot be parsed")
+    private String keyType;
 }

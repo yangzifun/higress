@@ -29,6 +29,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 import javax.annotation.PostConstruct;
@@ -449,6 +450,25 @@ public class AcmeStateService {
      */
     public List<Map<String, Object>> getJobs() {
         return jobs(readState());
+    }
+
+    /**
+     * Remove the job with the given id from the persisted job list. Unknown or blank ids are ignored, so the
+     * operation is idempotent. Returns whether a job was actually removed.
+     */
+    public synchronized boolean removeJob(String id) {
+        if (StringUtils.isBlank(id)) {
+            return false;
+        }
+        AtomicBoolean removed = new AtomicBoolean(false);
+        mutate(state -> {
+            List<Map<String, Object>> jobs = jobs(state);
+            if (jobs.removeIf(job -> id.equals(job.get("id")))) {
+                removed.set(true);
+                state.put("jobs", jobs);
+            }
+        });
+        return removed.get();
     }
 
     public synchronized void setVerification(boolean cnameVerified, boolean nsVerified) {

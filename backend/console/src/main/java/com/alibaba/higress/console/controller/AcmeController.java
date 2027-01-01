@@ -29,7 +29,9 @@ import javax.annotation.Resource;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -280,6 +282,24 @@ public class AcmeController {
         + "(idle/issuing/ok/error)/createdAt/updatedAt/error/certName; timestamps are epoch millis")
     public ResponseEntity<Response<List<Map<String, Object>>>> jobs() {
         return ResponseEntity.ok(Response.success(acmeStateService.getJobs()));
+    }
+
+    @DeleteMapping("/jobs/{id}")
+    @Operation(summary = "Delete an ACME issuance job by id; unknown ids succeed idempotently. "
+        + "Returns removed/writable")
+    public ResponseEntity<Response<Map<String, Object>>> deleteJob(@PathVariable("id") String id) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        try {
+            result.put("removed", acmeStateService.removeJob(id));
+            result.put("writable", true);
+            return ResponseEntity.ok(Response.success(result));
+        } catch (Exception e) {
+            log.warn("Failed to delete ACME issuance job {}.", id, e);
+            result.put("removed", false);
+            result.put("writable", false);
+            result.put("message", "Failed to delete job: " + e.getMessage());
+            return ResponseEntity.ok(Response.success(result));
+        }
     }
 
     @PutMapping("/auto")

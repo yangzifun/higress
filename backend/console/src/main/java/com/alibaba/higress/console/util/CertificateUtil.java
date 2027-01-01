@@ -20,9 +20,12 @@ import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
+import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
+import java.security.interfaces.ECPublicKey;
+import java.security.interfaces.RSAPublicKey;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.time.Instant;
@@ -41,6 +44,7 @@ import java.util.List;
 import java.util.Set;
 
 import javax.naming.ldap.LdapName;
+import javax.naming.ldap.Rdn;
 import javax.security.auth.x500.X500Principal;
 
 import org.apache.commons.lang3.StringUtils;
@@ -165,6 +169,79 @@ public class CertificateUtil {
             log.debug("Failed to parse certificate subject alternative names: {}", e.getMessage());
         }
         return new ArrayList<>(domains);
+    }
+
+    /**
+     * Extract the issuer (CA) display name of a certificate: the organization (O) of the issuer DN, falling
+     * back to its common name (CN), e.g. "Let's Encrypt" for a certificate issued by R3. Returns null when
+     * the issuer cannot be parsed.
+     */
+    public static String extractIssuer(X509Certificate certificate) {
+        if (certificate == null) {
+            return null;
+        }
+        try {
+            LdapName issuer = new LdapName(certificate.getIssuerX500Principal().getName());
+            String organization = null;
+            String commonName = null;
+            for (Rdn rdn : issuer.getRdns()) {
+                if (rdn.getValue() == null) {
+                    continue;
+                }
+                String value = rdn.getValue().toString();
+                if ("O".equalsIgnoreCase(rdn.getType()) && organization == null) {
+                    organization = value;
+                } else if ("CN".equalsIgnoreCase(rdn.getType()) && commonName == null) {
+                    commonName = value;
+                }
+            }
+            return StringUtils.isNotBlank(organization) ? organization : StringUtils.trimToNull(commonName);
+        } catch (Exception e) {
+            log.debug("Failed to parse certificate issuer: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Describe the public key algorithm and size of a certificate: RSA-2048/RSA-4096 for RSA keys of those
+     * sizes, ECC-P256/ECC-P384 for EC keys on the P-256/P-384 curves, and the plain algorithm name for any
+     * other key. Returns null when the public key cannot be read.
+     */
+    public static String extractKeyType(X509Certificate certificate) {
+        if (certificate == null) {
+            return null;
+        }
+        try {
+            PublicKey publicKey = certificate.getPublicKey();
+            if (publicKey == null) {
+                return null;
+            }
+            String algorithm = publicKey.getAlgorithm();
+            if (publicKey instanceof RSAPublicKey) {
+                int bits = ((RSAPublicKey)publicKey).getModulus().bitLength();
+                if (bits == 2048 || bits == 4096) {
+                    return "RSA-" + bits;
+                }
+                return algorithm;
+            }
+            if (publicKey instanceof ECPublicKey) {
+                ECPublicKey ecPublicKey = (ECPublicKey)publicKey;
+                if (ecPublicKey.getParams() != null && ecPublicKey.getParams().getCurve() != null) {
+                    int fieldSize = ecPublicKey.getParams().getCurve().getField().getFieldSize();
+                    if (fieldSize == 256) {
+                        return "ECC-P256";
+                    }
+                    if (fieldSize == 384) {
+                        return "ECC-P384";
+                    }
+                }
+                return algorithm;
+            }
+            return algorithm;
+        } catch (Exception e) {
+            log.debug("Failed to read certificate public key: {}", e.getMessage());
+            return null;
+        }
     }
 
     /**

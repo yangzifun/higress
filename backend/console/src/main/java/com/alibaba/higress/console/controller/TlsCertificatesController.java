@@ -24,6 +24,7 @@ import java.util.Map;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springdoc.api.annotations.ParameterObject;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -112,7 +113,10 @@ public class TlsCertificatesController {
     public ResponseEntity<PaginatedResponse<TlsCertificate>> list(@ParameterObject CommonPageQuery query) {
         PaginatedResult<TlsCertificate> certificates = tlsCertificateService.list(query);
         if (CollectionUtils.isNotEmpty(certificates.getData())) {
-            certificates.getData().forEach(TlsCertificatesController::stripSensitiveInfo);
+            certificates.getData().forEach(certificate -> {
+                fillCertificateMeta(certificate);
+                stripSensitiveInfo(certificate);
+            });
         }
         return ControllerUtil.buildResponseEntity(certificates);
     }
@@ -138,6 +142,24 @@ public class TlsCertificatesController {
         TlsCertificate certificate = tlsCertificateService.query(name);
         stripSensitiveInfo(certificate);
         return ControllerUtil.buildResponseEntity(certificate);
+    }
+
+    @GetMapping("/{name}/content")
+    @Operation(summary = "Get the raw PEM content (cert and key) of a TLS certificate for viewing; login required")
+    @ApiResponses(value = {@ApiResponse(responseCode = "200", description = "TLS certificate content found"),
+        @ApiResponse(responseCode = "401", description = "Login required"),
+        @ApiResponse(responseCode = "404", description = "TLS certificate not found"),
+        @ApiResponse(responseCode = "500", description = "Internal server error")})
+    public ResponseEntity<Response<Map<String, Object>>> content(@PathVariable("name") @NotBlank String name) {
+        TlsCertificate certificate = tlsCertificateService.query(name);
+        if (certificate == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(Response.failure("TLS certificate not found: " + name));
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("cert", certificate.getCert());
+        data.put("key", certificate.getKey());
+        return ResponseEntity.ok(Response.success(data));
     }
 
     @PutMapping("/{name}")
@@ -167,6 +189,22 @@ public class TlsCertificatesController {
     public ResponseEntity<Response<TlsCertificate>> delete(@PathVariable("name") @NotBlank String name) {
         tlsCertificateService.delete(name);
         return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * Derive the issuer (CA) and public key type from the certificate PEM. Must run before
+     * {@link #stripSensitiveInfo(TlsCertificate)} clears the PEM; parse failures leave both fields null.
+     */
+    private static void fillCertificateMeta(TlsCertificate certificate) {
+        if (certificate == null) {
+            return;
+        }
+        X509Certificate parsed = CertificateUtil.parsePem(certificate.getCert());
+        if (parsed == null) {
+            return;
+        }
+        certificate.setCa(CertificateUtil.extractIssuer(parsed));
+        certificate.setKeyType(CertificateUtil.extractKeyType(parsed));
     }
 
     private static void stripSensitiveInfo(TlsCertificate certificate) {

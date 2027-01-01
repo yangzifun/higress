@@ -43,3 +43,11 @@ export const updateTlsCertificate = (payload: TlsCertificate): Promise<any> => {
 export const suggestCertName = (cert: string): Promise<{ name: string; domains?: string[] }> => {
   return request.post<any, { name: string; domains?: string[] }>('/v1/tls-certificates/suggest-name', { cert });
 };
+
+/**
+ * Get certificate file content (PEM) by certificate name.
+ * Backend returns { cert, key }; used by the detail modal "证书文件" section.
+ */
+export const getCertContent = (name: string): Promise<{ cert: string; key: string }> => {
+  return request.get<any, { cert: string; key: string }>(`/v1/tls-certificates/${name}/content`);
+};

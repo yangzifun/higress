@@ -1,12 +1,12 @@
 /* eslint-disable */
 // @ts-nocheck
 import { TlsCertificate, TlsCertificateResponse } from '@/interfaces/tls-certificate';
-import { addTlsCertificate, deleteTlsCertificate, getTlsCertificates, updateTlsCertificate } from '@/services';
-import { AcmeCaOption, AcmeJob, AcmeState, getAcmeJobs, getAcmeState, issueAcme, setAcmeAuto, setupAcme, verifyAcmeDns } from '@/services/acme';
+import { addTlsCertificate, deleteTlsCertificate, getCertContent, getTlsCertificates, updateTlsCertificate } from '@/services';
+import { AcmeCaOption, AcmeJob, AcmeState, deleteAcmeJob, getAcmeJobs, getAcmeState, issueAcme, setAcmeAuto, setupAcme, verifyAcmeDns } from '@/services/acme';
 import { DownOutlined, ExclamationCircleOutlined, RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Alert, Button, Card, Collapse, ConfigProvider, Descriptions, Drawer, Dropdown, Form, Input, Modal, Select, Space, Spin, Steps, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
+import { Alert, Button, Card, Collapse, ConfigProvider, Descriptions, Drawer, Dropdown, Form, Input, Modal, Popconfirm, Select, Space, Spin, Steps, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
 import dayjs from 'dayjs';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation, Trans } from 'react-i18next';
@@ -165,6 +165,10 @@ const TlsCertificateList: React.FC = () => {
   const knownIssuingKeys = useRef<string[]>([]); // 已自动展开过的签发中行 key，避免轮询刷新时重复强制展开
   // 「查看」详情弹窗当前行（证书行或任务行）：展示元信息 + 代签解析记录（可复制）。
   const [detailRecord, setDetailRecord] = useState<any>(null);
+  // 详情弹窗「证书文件」：仅有效/已签发证书懒加载 GET content；cert PEM 可折叠复制，key 默认折叠（敏感）。
+  const [certContent, setCertContent] = useState<{ cert: string; key: string } | null>(null);
+  const [certContentLoading, setCertContentLoading] = useState(false);
+  const [certContentError, setCertContentError] = useState('');
 
   const getTlsCertificateList = async (): Promise<TlsCertificateResponse> => (getTlsCertificates());
   const { loading, run, refresh } = useRequest(getTlsCertificateList, {
@@ -558,6 +562,52 @@ const TlsCertificateList: React.FC = () => {
     setCurrentTlsCertificate(null);
   };
 
+  // ACME 行删除确认文案：证书行提示删除证书文件；纯任务行按状态提示（签发中/失败/已签发记录）。
+  const getAcmeRowDeleteConfirm = (record: any): { title: string; description: string } => {
+    if (record.cert) {
+      return {
+        title: `确定删除证书 ${record.name} 吗？`,
+        description: '将删除该已签发证书及其签发记录，删除后不可恢复。',
+      };
+    }
+    if (record.kind === 'issuing') {
+      return { title: '确定删除该签发任务吗？', description: '任务正在签发中，删除后不可恢复。' };
+    }
+    if (record.kind === 'error') {
+      return { title: '确定删除该失败任务吗？', description: '删除后不可恢复。' };
+    }
+    return { title: '确定删除该签发记录吗？', description: '删除后不可恢复。' };
+  };
+
+  // ACME 行删除：对应真实证书（certName 在证书列表）→ deleteTlsCertificate(certName)，并尽力清理关联 ok 任务，
+  // 避免刷新后出现无证书的「已签发」补行；仅任务行 → deleteAcmeJob(id)。成功后刷新证书 + 任务。
+  // 上传证书仍走原确认弹窗（handleModalOk），编辑入口不变。
+  const handleDeleteAcmeRow = async (record: any) => {
+    const job = record.job || record.issuingJob || record.okJob;
+    const certName = (record.cert && record.cert.name) || (job && job.certName);
+    const hasCert = !!certName && dataSource.some((c) => c.name === certName);
+    try {
+      if (hasCert) {
+        await deleteTlsCertificate(certName);
+        const relatedJob = record.okJob || record.job;
+        if (relatedJob) {
+          try {
+            await deleteAcmeJob(relatedJob.id);
+          } catch (e) { /* 任务清理失败不阻断证书删除；错误已由 request 拦截器统一弹窗提示 */ }
+        }
+      } else if (job) {
+        await deleteAcmeJob(job.id);
+      } else {
+        return;
+      }
+    } catch (e) {
+      return; // 错误已由 request 拦截器统一弹窗提示
+    }
+    message.success('删除成功');
+    refresh();
+    refreshAcmeJobs();
+  };
+
   // 「查看」：打开证书/任务详情弹窗（元信息 + 代签解析记录，可复制）。
   const onShowDetail = (record: any) => setDetailRecord(record);
 
@@ -669,11 +719,34 @@ const TlsCertificateList: React.FC = () => {
     );
   };
 
-  // 行证书类型：后端 job/state 返回 keyType 时优先；ACME 行回落后端当前固定 RSA-2048；上传证书接口不返回密钥信息，类型未知。
+  // 行证书类型：上传证书优先后端自动识别的 cert.keyType；ACME 行优先 job.keyType / state.keyType，
+  // 有证书时回落证书识别值，纯任务行回落后端当前固定 RSA-2048。
   const getRowKeyType = (record: any): string => {
+    const certKeyType = record.cert && record.cert.keyType;
+    if (record.kind === 'upload') {
+      return certKeyType || '';
+    }
     const job = record.job || record.issuingJob || record.okJob;
-    return (job && job.keyType) || (record.kind !== 'upload' && acmeState?.keyType)
-      || (record.kind === 'upload' ? '' : ACME_BACKEND_KEY_TYPE);
+    return (job && job.keyType) || acmeState?.keyType || certKeyType || ACME_BACKEND_KEY_TYPE;
+  };
+
+  // 行 CA 展示：上传证书用后端返回的颁发者 cert.ca；ACME 行优先 job.ca 映射 caOptions 展示名，回落证书颁发者。
+  const getRowCa = (record: any): string => {
+    const certCa = record.cert && record.cert.ca;
+    if (record.kind === 'upload') {
+      return certCa || '-';
+    }
+    const job = record.job || record.issuingJob || record.okJob;
+    if (job) {
+      const opt = acmeCaOptions.find((o) => o.value === job.ca);
+      if (opt) {
+        return opt.label;
+      }
+      if (job.ca) {
+        return job.ca;
+      }
+    }
+    return certCa || '-';
   };
 
   // 签发中行展开内容：代签 CNAME 解析引导（主机记录/记录值可复制），引导用户去 DNS 服务商添加。
@@ -705,7 +778,7 @@ const TlsCertificateList: React.FC = () => {
     );
   };
 
-  // 统一证书列表列：证书名称 / 关联域名 / 类型 / CA / 创建时间 / 有效期（开始上/截止下两行）/ 状态 / 操作（查看/编辑/删除，编辑仅上传）。
+  // 统一证书列表列：证书名称 / 关联域名 / 类型 / CA / 创建时间 / 有效期（开始上/截止下两行）/ 状态 / 操作（查看/编辑/删除；编辑仅上传，上传删除走确认弹窗，ACME 行删除走 Popconfirm）。
   const certColumns = [
     {
       title: t('tlsCertificate.columns.name'),
@@ -736,22 +809,25 @@ const TlsCertificateList: React.FC = () => {
       render: (_: any, record: any) => {
         const kt = getRowKeyType(record);
         if (!kt) {
-          return <Tooltip title="上传证书接口不返回密钥信息，类型未知">-</Tooltip>;
+          return <Tooltip title="后端未返回该证书的密钥类型">-</Tooltip>;
         }
-        return <Tooltip title="当前后端固定 RSA-2048 签发；后端返回 keyType 时优先展示">{kt}</Tooltip>;
+        const tip = record.kind === 'upload'
+          ? '后端上传时自动识别的密钥类型'
+          : '优先展示后端返回的 keyType；未返回时回落 RSA-2048';
+        return <Tooltip title={tip}>{kt}</Tooltip>;
       },
     },
     {
       title: 'CA',
       key: 'ca',
       width: 150,
+      ellipsis: { showTitle: false },
       render: (_: any, record: any) => {
-        const job = record.job || record.issuingJob || record.okJob;
-        if (!job) {
+        const ca = getRowCa(record);
+        if (ca === '-') {
           return '-';
         }
-        const opt = acmeCaOptions.find((o) => o.value === job.ca);
-        return opt ? opt.label : (job.ca || '-');
+        return <Tooltip placement="topLeft" title={ca}>{ca}</Tooltip>;
       },
     },
     {
@@ -796,13 +872,28 @@ const TlsCertificateList: React.FC = () => {
       key: 'action',
       width: 150,
       align: 'center',
-      render: (_: any, record: any) => (
-        <Space size="small">
-          <a onClick={() => onShowDetail(record)}>查看</a>
-          {record.cert && record.kind === 'upload' && <a onClick={() => onEditDrawer(record.cert)}>{t('misc.edit')}</a>}
-          {record.cert && <a onClick={() => onShowModal(record.cert)}>{t('misc.delete')}</a>}
-        </Space>
-      ),
+      render: (_: any, record: any) => {
+        const deleteConfirm = getAcmeRowDeleteConfirm(record);
+        return (
+          <Space size="small">
+            <a onClick={() => onShowDetail(record)}>查看</a>
+            {record.cert && record.kind === 'upload' && <a onClick={() => onEditDrawer(record.cert)}>{t('misc.edit')}</a>}
+            {record.kind === 'upload' ? (
+              <a onClick={() => onShowModal(record.cert)}>{t('misc.delete')}</a>
+            ) : (
+              <Popconfirm
+                title={deleteConfirm.title}
+                description={deleteConfirm.description}
+                okText={t('misc.confirm')}
+                cancelText={t('misc.cancel')}
+                onConfirm={() => handleDeleteAcmeRow(record)}
+              >
+                <a>{t('misc.delete')}</a>
+              </Popconfirm>
+            )}
+          </Space>
+        );
+      },
     },
   ];
 
@@ -824,10 +915,45 @@ const TlsCertificateList: React.FC = () => {
     });
   }, [issuingKeysSignature]);
 
-  // 「查看」详情弹窗派生数据：关联任务（job/续期 issuingJob/okJob）、代签解析记录、CA 展示名。
+  // 「查看」详情弹窗派生数据：关联任务（job/续期 issuingJob/okJob）、代签解析记录。
   const detailJob = detailRecord ? (detailRecord.job || detailRecord.issuingJob || detailRecord.okJob) : null;
   const detailDnsRecords = detailRecord ? getRowDnsRecords(detailRecord) : [];
-  const detailCaOption = detailJob ? acmeCaOptions.find((o) => o.value === detailJob.ca) : null;
+
+  // 证书文件可查看：仅有效/已签发证书（存在真实证书且未过期）；签发中/失败/已过期不展示。
+  const canViewCertFiles = (record: any): boolean => {
+    if (!record || !record.cert) {
+      return false;
+    }
+    const label = getRowStatus(record).label;
+    return label === '有效' || label === '即将过期' || label === '已签发';
+  };
+
+  // 加载证书文件（失败重试入口）：错误已由 request 拦截器统一弹窗，这里同时在区块内展示失败提示。
+  const loadCertContent = (name: string) => {
+    setCertContentLoading(true);
+    setCertContentError('');
+    getCertContent(name)
+      .then((res) => setCertContent(res && res.cert ? res : null))
+      .catch(() => setCertContentError('证书文件加载失败，请稍后重试'))
+      .finally(() => setCertContentLoading(false));
+  };
+
+  // 打开/切换详情行：重置证书文件并按需懒加载；关闭时取消旧请求结果，避免回填到其它行。
+  useEffect(() => {
+    setCertContent(null);
+    setCertContentError('');
+    setCertContentLoading(false);
+    if (!canViewCertFiles(detailRecord)) {
+      return undefined;
+    }
+    let cancelled = false;
+    setCertContentLoading(true);
+    getCertContent(detailRecord.cert.name)
+      .then((res) => { if (!cancelled) setCertContent(res && res.cert ? res : null); })
+      .catch(() => { if (!cancelled) setCertContentError('证书文件加载失败，请稍后重试'); })
+      .finally(() => { if (!cancelled) setCertContentLoading(false); });
+    return () => { cancelled = true; };
+  }, [detailRecord]);
 
   // 「签发」tab 内容：ACME 四步向导（CA 与类型 → 域名 → 解析 DNS → 签发），复用页面级 ACME state/handlers。
   // 第二步点击「生成代签记录」（footer）调 handleAcmeSetup，成功后自动进入第三步立即展示代签记录；
@@ -1187,13 +1313,74 @@ const TlsCertificateList: React.FC = () => {
                     )
                     : '-',
                 },
-                { key: 'ca', label: 'CA 机构', children: detailJob ? (detailCaOption ? detailCaOption.label : (detailJob.ca || '-')) : '-' },
+                { key: 'ca', label: 'CA 机构', children: getRowCa(detailRecord) },
                 { key: 'keyType', label: '类型', children: getRowKeyType(detailRecord) || '-' },
                 { key: 'status', label: '状态', children: renderRowStatusTags(detailRecord) },
                 { key: 'createdAt', label: '创建时间', children: detailJob ? formatDateTime(detailJob.createdAt) : formatDateTime(detailRecord.validityStart) },
                 ...(detailJob && detailJob.updatedAt ? [{ key: 'updatedAt', label: '更新时间', children: formatDateTime(detailJob.updatedAt) }] : []),
               ]}
             />
+            {canViewCertFiles(detailRecord) && (
+              <div style={{ marginTop: 12 }}>
+                <div style={ACME_SECTION_STYLE}>证书文件</div>
+                {certContentLoading ? (
+                  <Space size={8}>
+                    <Spin size="small" />
+                    <span style={{ fontSize: 12, color: '#8a94a6' }}>正在加载证书文件…</span>
+                  </Space>
+                ) : certContentError ? (
+                  <Alert
+                    type="error"
+                    showIcon
+                    message={certContentError}
+                    action={<a onClick={() => loadCertContent(detailRecord.cert.name)}>重试</a>}
+                  />
+                ) : certContent ? (
+                  <Collapse
+                    key={detailRecord.key}
+                    defaultActiveKey={['cert']}
+                    items={[
+                      {
+                        key: 'cert',
+                        label: '证书文件（cert.pem）',
+                        children: (
+                          <Typography.Paragraph
+                            code
+                            copyable={{ text: certContent.cert }}
+                            style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontSize: 12, maxHeight: 260, overflow: 'auto', marginBottom: 0 }}
+                          >
+                            {certContent.cert}
+                          </Typography.Paragraph>
+                        ),
+                      },
+                      {
+                        key: 'key',
+                        label: (
+                          <Space size={8}>
+                            <span>私钥文件（key.pem）</span>
+                            <Tag color="red">敏感</Tag>
+                          </Space>
+                        ),
+                        children: (
+                          <>
+                            <div style={{ fontSize: 12, color: '#8a94a6', marginBottom: 8 }}>私钥为敏感信息，请妥善保管，避免泄露</div>
+                            <Typography.Paragraph
+                              code
+                              copyable={certContent.key ? { text: certContent.key } : false}
+                              style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontSize: 12, maxHeight: 260, overflow: 'auto', marginBottom: 0 }}
+                            >
+                              {certContent.key || '-'}
+                            </Typography.Paragraph>
+                          </>
+                        ),
+                      },
+                    ]}
+                  />
+                ) : (
+                  <span style={{ fontSize: 12, color: '#8a94a6' }}>未获取到证书文件内容</span>
+                )}
+              </div>
+            )}
             {detailRecord.kind === 'error' && detailJob && detailJob.error && (
               <Alert type="error" showIcon style={{ marginTop: 12 }} message="签发失败" description={detailJob.error} />
             )}
