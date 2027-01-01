@@ -60,8 +60,10 @@ import lombok.extern.slf4j.Slf4j;
  * Only DCV Worker delegated issuance (dnsProvider=worker) is supported: DNS-01 challenges are CNAME-delegated
  * to per-domain Worker names. The legacy self/cloudflare code paths are retained but unreachable. Every
  * issuance (manual or automatic renewal) is tracked as a job listed by GET /jobs; a successful setup also
- * records a pending job so the certificate list shows the issuance before POST /issue. Setup is a partial
- * update: omitted fields keep their values.
+ * records a pending job so the certificate list shows the issuance before POST /issue. With autoIssue on
+ * (the default) the scheduler verifies the delegation DNS values of that pending job and issues it
+ * automatically once they are correct; POST /auto-issue toggles the switch. Setup is a partial update:
+ * omitted fields keep their values.
  *
  * <p>
  * Backend failures never surface as HTTP 500: responses carry {@code writable=false} plus a human-readable
@@ -120,7 +122,7 @@ public class AcmeController {
     }
 
     @GetMapping
-    @Operation(summary = "Get ACME status: configured/enabled/autoListen/domains/ca/keyType/caOptions/"
+    @Operation(summary = "Get ACME status: configured/enabled/autoListen/autoIssue/domains/ca/keyType/caOptions/"
         + "caRequiresEab/eabConfigured/delegationZone/publicIp/dnsProvider/cfProxyDomain/cfTokenConfigured/"
         + "dnsRecords/dcvWorkerUrl/dcvWorkerConfigured/cnameVerified/nsVerified/status/lastError/lastCert/"
         + "lastJob/pendingJobId/targetSecret, plus writable/message")
@@ -130,11 +132,11 @@ public class AcmeController {
 
     @PostMapping("/setup")
     @Operation(summary = "Set up native ACME issuance as a partial update: omitted/null fields (domains/CA/"
-        + "keyType/delegationZone/publicIp/dnsProvider/cfProxyDomain/cfApiToken/dcvWorkerUrl/dcvWorkerKey/eabKid/"
-        + "eabHmac) keep their current values; keyType only accepts RSA-2048 (default)/RSA-4096/ECC-P256/ECC-P384, "
-        + "dnsProvider only accepts worker (the default), registers DCV Worker subdomains and ensures the ACME "
-        + "account Secret for the chosen CA/key type; when the delegation DNS records are generated, records a "
-        + "pending issuance job (GET /jobs). Returns the GET structure")
+        + "keyType/delegationZone/publicIp/dnsProvider/cfProxyDomain/cfApiToken/dcvWorkerUrl/dcvWorkerKey/"
+        + "autoIssue/eabKid/eabHmac) keep their current values; keyType only accepts RSA-2048 (default)/"
+        + "RSA-4096/ECC-P256/ECC-P384, dnsProvider only accepts worker (the default), registers DCV Worker "
+        + "subdomains and ensures the ACME account Secret for the chosen CA/key type; when the delegation DNS "
+        + "records are generated, records a pending issuance job (GET /jobs). Returns the GET structure")
     public ResponseEntity<Response<Map<String, Object>>> setup(@RequestBody Map<String, Object> body) {
         if (body == null) {
             throw new ValidationException("Request body is required.");
@@ -152,6 +154,7 @@ public class AcmeController {
         String dcvWorkerKey = parseDcvWorkerKey(body.get("dcvWorkerKey"));
         String eabKid = parseEabField(body.get("eabKid"), "eabKid");
         String eabHmac = parseEabField(body.get("eabHmac"), "eabHmac");
+        Boolean autoIssue = parseOptionalBoolean(body.get("autoIssue"), "autoIssue");
         Map<String, Object> saved = acmeStateService.readState();
         String effectiveProvider = dnsProvider != null ? dnsProvider : AcmeStateService.dnsProvider(saved);
         boolean cloudflare = AcmeStateService.DNS_PROVIDER_CLOUDFLARE.equals(effectiveProvider);
@@ -189,6 +192,9 @@ public class AcmeController {
             acmeStateService.saveDnsProvider(dnsProvider, cfProxyDomain, cfApiToken, cfZone);
             acmeStateService.saveWorker(dcvWorkerUrl, dcvWorkerKey);
             acmeStateService.saveEab(eabKid, eabHmac);
+            if (autoIssue != null) {
+                acmeStateService.setAutoIssue(autoIssue);
+            }
             acmeStateService.setAccountSecret(acmeClientService.getAccountSecretName());
             if (worker) {
                 registerWorkerSubdomains(effectiveDomains);
@@ -212,14 +218,16 @@ public class AcmeController {
     private void registerWorkerSubdomains(List<String> domains) {
         Map<String, String> subdomains = acmeStateService.getDcvSubdomains();
         for (String primary : AcmeStateService.distinctPrimaryDomains(domains)) {
-            // Re-register when DCV has no live registration (e.g. record deleted), so D1 / home / wizard agree.
-            if (StringUtils.isNotBlank(subdomains.get(primary))
-                && StringUtils.isNotBlank(dcvWorkerService.lookup(primary))) {
-                continue;
+            // Always align state with the live DCV registration; re-register only when DCV has none
+            // (e.g. record deleted), so D1 / home / wizard agree on the server-generated value.
+            String subdomain = dcvWorkerService.lookup(primary);
+            if (StringUtils.isBlank(subdomain)) {
+                subdomain = dcvWorkerService.register(primary);
             }
-            String subdomain = dcvWorkerService.register(primary);
-            acmeStateService.registerSubdomain(primary, subdomain);
-            log.info("ACME setup: registered DCV worker subdomain {} for {}.", subdomain, primary);
+            if (StringUtils.isNotBlank(subdomain) && !subdomain.equals(subdomains.get(primary))) {
+                acmeStateService.registerSubdomain(primary, subdomain);
+                log.info("ACME setup: aligned DCV worker subdomain {} for {}.", subdomain, primary);
+            }
         }
     }
 
@@ -387,6 +395,31 @@ public class AcmeController {
         }
     }
 
+    @PostMapping("/auto-issue")
+    @Operation(summary = "Enable/disable automatic issuance of the setup pending job: when on (the default), "
+        + "the scheduler reconciles the DCV Worker delegation values, verifies the challenge CNAME through "
+        + "public resolvers and issues automatically once DNS is correct, without manual verify/issue. "
+        + "Returns the GET structure")
+    public ResponseEntity<Response<Map<String, Object>>> setAutoIssue(@RequestBody Map<String, Object> body) {
+        if (body == null) {
+            throw new ValidationException("Request body is required.");
+        }
+        Object autoIssueValue = body.get("autoIssue");
+        if (!(autoIssueValue instanceof Boolean)) {
+            throw new ValidationException("autoIssue must be a boolean.");
+        }
+        try {
+            acmeStateService.setAutoIssue((Boolean)autoIssueValue);
+            return ResponseEntity.ok(Response.success(buildState()));
+        } catch (Exception e) {
+            log.warn("Failed to update the ACME auto-issue flag.", e);
+            Map<String, Object> state = buildState();
+            state.put("writable", false);
+            appendMessage(state, "Failed to update auto-issue: " + e.getMessage());
+            return ResponseEntity.ok(Response.success(state));
+        }
+    }
+
     @GetMapping("/cert")
     @Operation(summary = "Get the certificate currently stored in the target TLS Secret, including crt/key")
     public ResponseEntity<Response<Map<String, Object>>> cert() {
@@ -445,6 +478,7 @@ public class AcmeController {
             state.put("configured", configured);
             state.put("enabled", AcmeStateService.isEnabled(saved));
             state.put("autoListen", AcmeStateService.isAutoListen(saved));
+            state.put("autoIssue", AcmeStateService.autoIssue(saved));
             state.put("domains", domains);
             String ca = AcmeStateService.ca(saved);
             state.put("ca", ca);
@@ -497,6 +531,7 @@ public class AcmeController {
             state.put("configured", false);
             state.put("enabled", false);
             state.put("autoListen", true);
+            state.put("autoIssue", true);
             state.put("domains", Collections.emptyList());
             state.put("ca", AcmeStateService.DEFAULT_CA);
             state.put("keyType", AcmeStateService.DEFAULT_KEY_TYPE);

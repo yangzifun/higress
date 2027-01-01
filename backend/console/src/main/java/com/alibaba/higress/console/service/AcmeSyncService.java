@@ -47,9 +47,13 @@ import lombok.extern.slf4j.Slf4j;
  * the serving target TLS Secret via {@link TlsCertificateService}, also creates/updates a list-visible
  * {@code acme-<primary-domain>} certificate Secret, ensures HTTPS domain listeners when autoListen is on, and
  * records status ok/error plus lastCert in {@link AcmeStateService}. Every run is also tracked as an issuance
- * job (state.jobs, listed by GET /v1/tls-certificates/acme/jobs): a manual issue reuses the pending job
- * recorded by setup when present, while automatic renewals always add a new job. Shared by POST /issue and
- * the scheduler.</li>
+ * job (state.jobs, listed by GET /v1/tls-certificates/acme/jobs): manual issue and auto-issue reuse the
+ * pending job recorded by setup when present, while automatic renewals always add a new job. Shared by
+ * POST /issue and the scheduler.</li>
+ * <li>Every minute (20s initial delay): when autoIssue is on (the default) in worker mode and setup left a
+ * pending job, reconcile the DCV Worker delegation subdomains (lookup/register), verify the challenge CNAME
+ * through public resolvers and, once correct, start issuance reusing that pending job, so no manual
+ * verify/issue click is needed.</li>
  * <li>Every 10 minutes: when enabled and the target Secret's certificate is missing or expires within
  * renewDays (30), trigger the same asynchronous issuance path.</li>
  * <li>Cleanup: delete only already-expired ACME-managed console certificates (Secrets whose name carries the
@@ -61,6 +65,8 @@ import lombok.extern.slf4j.Slf4j;
 public class AcmeSyncService {
 
     private static final long SYNC_INTERVAL_MILLIS = 600000L;
+    private static final long AUTO_ISSUE_INTERVAL_MILLIS = 60000L;
+    private static final long AUTO_ISSUE_INITIAL_DELAY_MILLIS = 20000L;
     private static final long MILLIS_PER_DAY = 24L * 60 * 60 * 1000;
     private static final String ACME_NAME_MARKER = "acme";
     private static final String ACME_NAME_PREFIX = "acme-";
@@ -78,6 +84,8 @@ public class AcmeSyncService {
     private TlsCertificateService tlsCertificateService;
 
     private DomainService domainService;
+
+    private DcvWorkerService dcvWorkerService;
 
     private final AtomicBoolean issuing = new AtomicBoolean(false);
 
@@ -105,6 +113,11 @@ public class AcmeSyncService {
     @Resource
     public void setDomainService(DomainService domainService) {
         this.domainService = domainService;
+    }
+
+    @Resource
+    public void setDcvWorkerService(DcvWorkerService dcvWorkerService) {
+        this.dcvWorkerService = dcvWorkerService;
     }
 
     public String getTargetSecret() {
@@ -349,6 +362,56 @@ public class AcmeSyncService {
         if (started) {
             log.info("ACME sync: secret {} certificate is missing or expires within {} days; started automatic "
                 + "issuance.", servingSecret, AcmeStateService.DEFAULT_RENEW_DAYS);
+        }
+    }
+
+    /**
+     * Automatically verify and issue the setup pending job (worker mode, autoIssue on by default): reconcile
+     * the DCV Worker delegation subdomains so D1 and the stored state agree, verify the challenge CNAME
+     * through public resolvers and, once correct, start issuance reusing the pending job. Runs every minute
+     * after a 20s initial delay; failures are logged and never propagate to the scheduler thread.
+     */
+    @Scheduled(fixedDelay = AUTO_ISSUE_INTERVAL_MILLIS, initialDelay = AUTO_ISSUE_INITIAL_DELAY_MILLIS)
+    public void autoIssuePending() {
+        try {
+            Map<String, Object> state = acmeStateService.readState();
+            if (state == null || !AcmeStateService.isWorker(state) || !AcmeStateService.autoIssue(state)
+                || isIssuing()) {
+                return;
+            }
+            List<String> domains = AcmeStateService.domains(state);
+            if (domains.isEmpty()) {
+                return;
+            }
+            String pendingJobId = acmeStateService.findPendingJobId(domains);
+            if (pendingJobId == null) {
+                return;
+            }
+            reconcileWorkerSubdomains(domains);
+            Map<String, Object> verified = acmeStateService.verify();
+            if (Boolean.TRUE.equals(verified.get("cnameVerified")) && issueAsync(true)) {
+                log.info("ACME auto-issue: delegation DNS verified for pending job {}; started automatic "
+                    + "issuance.", pendingJobId);
+            }
+        } catch (Exception e) {
+            log.warn("ACME auto-issue check failed.", e);
+        }
+    }
+
+    /**
+     * Reconcile the stored DCV Worker delegation subdomains with the Worker registrations: look up every
+     * distinct primary domain, re-register when the Worker has no live registration, and persist the value
+     * so D1, the DNS records and the wizard stay consistent.
+     */
+    private void reconcileWorkerSubdomains(List<String> domains) {
+        for (String primary : AcmeStateService.distinctPrimaryDomains(domains)) {
+            String subdomain = dcvWorkerService.lookup(primary);
+            if (StringUtils.isBlank(subdomain)) {
+                subdomain = dcvWorkerService.register(primary);
+            }
+            if (StringUtils.isNotBlank(subdomain)) {
+                acmeStateService.registerSubdomain(primary, subdomain);
+            }
         }
     }
 

@@ -48,11 +48,11 @@ import lombok.extern.slf4j.Slf4j;
 
 /**
  * Persists the native ACME engine state (domains, CA, key type, delegation zone, public IP, DNS provider mode
- * with the Cloudflare proxy settings or the DCV Worker delegation settings, autoListen, enabled, account Secret
- * reference, EAB credentials, current DNS-01 TXT values, issuance status, last certificate and the issuance job
- * history) as JSON under the {@code acme.native} key of the console ConfigMap via {@link ConfigService}. Only the DCV
- * Worker delegation mode (dnsProvider=worker) is exposed by the APIs; the self/cloudflare settings are kept
- * for compatibility.
+ * with the Cloudflare proxy settings or the DCV Worker delegation settings, autoListen, autoIssue, enabled,
+ * account Secret reference, EAB credentials, current DNS-01 TXT values, issuance status, last certificate and
+ * the issuance job history) as JSON under the {@code acme.native} key of the console ConfigMap via
+ * {@link ConfigService}. Only the DCV Worker delegation mode (dnsProvider=worker) is exposed by the APIs; the
+ * self/cloudflare settings are kept for compatibility.
  *
  * <p>
  * The built-in DNS server ({@link AcmeDnsServer}) reads the delegation zone, public IP and TXT values from
@@ -373,6 +373,15 @@ public class AcmeStateService {
                 state.put("autoListen", autoListen);
             }
         });
+    }
+
+    /**
+     * Persist the autoIssue switch: when on (the default), the scheduler reconciles the DCV Worker delegation
+     * values of the setup pending job, verifies the challenge CNAME and issues automatically once DNS is
+     * correct, without a manual verify/issue.
+     */
+    public synchronized void setAutoIssue(boolean autoIssue) {
+        mutate(state -> state.put("autoIssue", autoIssue));
     }
 
     public synchronized void setStatus(String status, String lastError) {
@@ -982,6 +991,14 @@ public class AcmeStateService {
         }
         Object value = state.get("autoListen");
         return !(value instanceof Boolean) || (Boolean)value;
+    }
+
+    /**
+     * autoIssue defaults to true when unset: pending certificates are verified and issued automatically.
+     */
+    public static boolean autoIssue(Map<String, Object> state) {
+        Object value = state != null ? state.get("autoIssue") : null;
+        return value == null || Boolean.TRUE.equals(value);
     }
 
     public static boolean isEnabled(Map<String, Object> state) {

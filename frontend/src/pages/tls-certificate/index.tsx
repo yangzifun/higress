@@ -2,7 +2,7 @@
 // @ts-nocheck
 import { TlsCertificate, TlsCertificateResponse } from '@/interfaces/tls-certificate';
 import { addTlsCertificate, deleteTlsCertificate, getCertContent, getGatewayDomains, getTlsCertificates, updateTlsCertificate } from '@/services';
-import { AcmeCaOption, AcmeJob, AcmeState, deleteAcmeJob, getAcmeJobs, getAcmeState, issueAcme, refreshAcmeDns, setAcmeAuto, setupAcme, verifyAcmeDns } from '@/services/acme';
+import { AcmeCaOption, AcmeJob, AcmeState, deleteAcmeJob, getAcmeJobs, getAcmeState, issueAcme, refreshAcmeDns, setAcmeAuto, setAcmeAutoIssue, setupAcme, verifyAcmeDns } from '@/services/acme';
 import { DownOutlined, ExclamationCircleOutlined, RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
@@ -453,6 +453,8 @@ const TlsCertificateList: React.FC = () => {
   const acmeCnameVerified = !!acmeState?.cnameVerified;
   // 仅 Worker 代签（DCV）：CNAME 验证通过即放行下一步。
   const acmeVerified = acmeCnameVerified;
+  // DNS 验证通过后自动签发：后端缺省 true（未返回视为开）。
+  const acmeAutoIssue = acmeState?.autoIssue !== false;
   const acmeIssuing = acmeAction === 'issue'; // POST 进行中或轮询活跃；停止/超时/出错即清除，避免 Spin 空转
   const acmeDnsRecords = acmeState?.dnsRecords || [];
   const acmeCertStatus = getValidityStatus(acmeState?.lastCert?.notAfter);
@@ -797,7 +799,7 @@ const TlsCertificateList: React.FC = () => {
           showIcon
           style={{ marginBottom: 8 }}
           message={isPending
-            ? '该证书签发中（待签发）：请在 DNS 服务商添加下列 CNAME 代签记录（_acme-challenge.<域名> → DCV Worker 托管子域），TXT 由 Worker 自动应答；添加后点击「编辑」续走签发向导，完成验证与签发'
+            ? '该证书签发中（待签发）：请在 DNS 服务商添加下列 CNAME 代签记录（_acme-challenge.<域名> → DCV Worker 托管子域），TXT 由 Worker 自动应答；添加后点击「编辑」续走签发向导，完成验证与签发。系统每 60 秒自动验证 DNS 解析，验证通过后自动签发，无需手动点击验证/签发。'
             : '该证书正在签发：请在 DNS 服务商添加下列 CNAME 代签记录（_acme-challenge.<域名> → DCV Worker 托管子域），TXT 由 Worker 自动应答，添加后签发自动继续'}
         />
         {records.length > 0 ? (
@@ -1116,6 +1118,24 @@ const TlsCertificateList: React.FC = () => {
             {acmeCnameVerified ? <Tag color="green">CNAME：已验证</Tag> : <Tag color="orange">CNAME：待验证</Tag>}
             {acmeAutoStatusTags}
           </Space>
+          <div style={{ marginTop: 12 }}>
+            <Space>
+              <span style={{ fontSize: 13, color: '#1f2733' }}>DNS 验证通过后自动签发</span>
+              <Switch
+                checked={acmeAutoIssue}
+                disabled={acmeDisabled}
+                onChange={async (checked) => {
+                  try {
+                    const res = await setAcmeAutoIssue({ autoIssue: checked });
+                    applyAcmeState(res);
+                  } catch (e) { /* 错误已由 request 拦截器统一弹窗提示 */ }
+                }}
+              />
+            </Space>
+            <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 4 }}>
+              系统每 60 秒自动验证 DNS 解析，验证通过后自动签发，无需手动点击验证/签发
+            </div>
+          </div>
         </div>
       )}
       {acmeStep === 3 && (
@@ -1151,6 +1171,7 @@ const TlsCertificateList: React.FC = () => {
           <div style={{ marginTop: 12 }}>
             <Space wrap size={[8, 4]} style={{ marginBottom: 8 }}>
               {acmeAutoStatusTags}
+              <Tag color={acmeAutoIssue ? 'green' : 'default'}>自动签发：{acmeAutoIssue ? '开' : '关'}</Tag>
             </Space>
             {acmeIssuing && (
               <Space style={{ marginBottom: 8 }}>
@@ -1423,7 +1444,7 @@ const TlsCertificateList: React.FC = () => {
                   showIcon
                   style={{ marginBottom: 12 }}
                   message={detailRecord.kind === 'pending'
-                    ? '该证书签发中（待签发）：请在 DNS 服务商添加下列 CNAME 代签记录（_acme-challenge.<域名> → DCV Worker 托管子域），TXT 由 Worker 自动应答；添加后点击「编辑」续走签发向导，完成验证与签发'
+                    ? '该证书签发中（待签发）：请在 DNS 服务商添加下列 CNAME 代签记录（_acme-challenge.<域名> → DCV Worker 托管子域），TXT 由 Worker 自动应答；添加后点击「编辑」续走签发向导，完成验证与签发。系统每 60 秒自动验证 DNS 解析，验证通过后自动签发，无需手动点击验证/签发。'
                     : '该证书正在签发：请在 DNS 服务商添加下列 CNAME 代签记录（_acme-challenge.<域名> → DCV Worker 托管子域），TXT 由 Worker 自动应答，添加后签发自动继续'}
                 />
               </>

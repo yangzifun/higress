@@ -6,7 +6,7 @@ import request from './request';
 // 记录见 AcmeState.dnsRecords，一次配置续期复用；
 // 多 CA 机构：GET 返回 caOptions（value/label/requiresEab）/ caRequiresEab / eabConfigured；CA 由签发向导每次签发时选定（单值），
 // requiresEab=true 的机构需随 setup 提交 eabKid / eabHmac（已配置时留空保持不变）。
-// GET "" / POST "/setup" / POST "/verify" / POST "/issue" / PUT "/auto" 均返回同一状态结构 AcmeState；
+// GET "" / POST "/setup" / POST "/verify" / POST "/issue" / PUT "/auto" / POST "/auto-issue" 均返回同一状态结构 AcmeState；
 // POST "/issue" 为异步：立即返回 status='issuing'，前端需轮询 GET（每 3s，至 status=ok/error，超时 180s）；
 // GET "/jobs" 返回签发任务列表 AcmeJob[]（pending/issuing/ok/error），证书列表页每 60s 轮询展示；
 // DELETE "/jobs/{id}" 删除单条签发任务（证书列表页删除仅任务行：签发中 / 失败 / 证书不在列表的成功记录）；
@@ -45,11 +45,12 @@ export interface AcmeLastCert {
   issuer?: string;
 }
 
-// ACME 状态：GET 与所有写操作（setup/verify/issue/auto）均返回该结构。
+// ACME 状态：GET 与所有写操作（setup/verify/issue/auto/auto-issue）均返回该结构。
 export interface AcmeState {
   configured: boolean;
   enabled: boolean; // 自动续期开关
   autoListen?: boolean; // 签发后自动监听域名（为域名启用 HTTPS 并绑定证书）
+  autoIssue?: boolean; // DNS 验证通过后自动签发（后端每 60s 自动验证 pending 的 CNAME，通过后自动签发；缺省 true）
   domains: string[];
   ca: AcmeCa;
   keyType?: string; // 已保存的证书密钥类型（setup 提交；后端返回时向导回填，缺省 RSA-2048）
@@ -85,6 +86,7 @@ export interface AcmeState {
 export interface AcmeSetupPayload {
   domains?: string[]; // 证书域名；省略时后端保留已保存域名（系统设置仅更新签发配置）
   ca?: AcmeCa; // CA 机构；省略时后端保留已保存 CA（系统设置部分更新）；签发向导每次签发必填单值
+  autoIssue?: boolean; // DNS 验证通过后自动签发（缺省 true；省略时后端保留当前值）
   delegationZone?: string; // 委托子域（历史 self 模式字段，保留兼容）
   publicIp?: string; // 网关公网 IP（历史 self 模式字段，保留兼容）
   dnsProvider?: AcmeDnsProvider; // DNS 验证方式，固定 'worker'（DCV）
@@ -155,6 +157,12 @@ export const issueAcme = (): Promise<AcmeState> => {
 // 开启 / 关闭自动续期与签发后自动监听域名，返回最新状态。
 export const setAcmeAuto = (payload: AcmeAutoPayload): Promise<AcmeState> => {
   return request.put<any, AcmeState>(`${ACME_BASE}/auto`, payload);
+};
+
+// 开启 / 关闭「DNS 验证通过后自动签发」（POST /auto-issue）：后端每 60s 自动验证 pending 任务的 CNAME，
+// 验证通过后自动签发（pending→issuing→ok），无需手动点击验证/签发；返回最新状态。
+export const setAcmeAutoIssue = (payload: { autoIssue: boolean }): Promise<AcmeState> => {
+  return request.post<any, AcmeState>(`${ACME_BASE}/auto-issue`, payload);
 };
 
 // 获取当前已签发的证书内容（PEM）。
