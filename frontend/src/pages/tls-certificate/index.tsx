@@ -1,12 +1,13 @@
 /* eslint-disable */
 // @ts-nocheck
+import IconAction, { IconConfirmAction } from '@/components/IconAction';
 import { TlsCertificate, TlsCertificateResponse } from '@/interfaces/tls-certificate';
 import { addTlsCertificate, deleteTlsCertificate, getCertContent, getGatewayDomains, getTlsCertificates, updateTlsCertificate } from '@/services';
 import { AcmeCaOption, AcmeJob, AcmeState, deleteAcmeJob, getAcmeJobs, getAcmeState, issueAcme, refreshAcmeDns, setAcmeAuto, setAcmeAutoIssue, setupAcme, verifyAcmeDns } from '@/services/acme';
-import { DownOutlined, ExclamationCircleOutlined, RedoOutlined } from '@ant-design/icons';
+import { DeleteOutlined, DownOutlined, EditOutlined, ExclamationCircleOutlined, EyeOutlined, RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Alert, AutoComplete, Button, Card, Collapse, ConfigProvider, Descriptions, Drawer, Dropdown, Form, Input, Modal, Popconfirm, Select, Space, Spin, Steps, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
+import { Alert, AutoComplete, Button, Card, Collapse, ConfigProvider, Descriptions, Drawer, Dropdown, Form, Input, Modal, Select, Space, Spin, Steps, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
 import dayjs from 'dayjs';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation, Trans } from 'react-i18next';
@@ -912,29 +913,29 @@ const TlsCertificateList: React.FC = () => {
     {
       title: t('tlsCertificate.columns.action'),
       key: 'action',
-      width: 150,
+      width: 100,
       align: 'center',
       render: (_: any, record: any) => {
         const deleteConfirm = getAcmeRowDeleteConfirm(record);
         return (
-          <Space size="small">
-            <a onClick={() => onShowDetail(record)}>查看</a>
-            {record.cert && record.kind === 'upload' && <a onClick={() => onEditDrawer(record.cert)}>{t('misc.edit')}</a>}
+          <Space size={4}>
+            <IconAction icon={<EyeOutlined />} tip="查看" onClick={() => onShowDetail(record)} />
+            {record.cert && record.kind === 'upload' && (
+              <IconAction icon={<EditOutlined />} tip={t('misc.edit')} onClick={() => onEditDrawer(record.cert)} />
+            )}
             {record.kind !== 'upload' && (record.job || record.issuingJob || record.okJob) && (
-              <a onClick={() => openIssueResume(record.job || record.issuingJob || record.okJob)}>编辑</a>
+              <IconAction icon={<EditOutlined />} tip="编辑" onClick={() => openIssueResume(record.job || record.issuingJob || record.okJob)} />
             )}
             {record.kind === 'upload' ? (
-              <a onClick={() => onShowModal(record.cert)}>{t('misc.delete')}</a>
+              <IconAction icon={<DeleteOutlined />} tip={t('misc.delete')} danger onClick={() => onShowModal(record.cert)} />
             ) : (
-              <Popconfirm
-                title={deleteConfirm.title}
-                description={deleteConfirm.description}
-                okText={t('misc.confirm')}
-                cancelText={t('misc.cancel')}
+              <IconConfirmAction
+                icon={<DeleteOutlined />}
+                tip={t('misc.delete')}
+                confirmTitle={deleteConfirm.title}
+                confirmDescription={deleteConfirm.description}
                 onConfirm={() => handleDeleteAcmeRow(record)}
-              >
-                <a>{t('misc.delete')}</a>
-              </Popconfirm>
+              />
             )}
           </Space>
         );

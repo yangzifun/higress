@@ -1,3 +1,4 @@
+import IconAction from '@/components/IconAction';
 import i18n from "@/i18n";
 import {
   fetchPluginsByRoute,
@@ -18,7 +19,7 @@ import { addGatewayRoute, deleteGatewayRoute, getGatewayRoutes, getWasmPlugins, 
 import store from '@/store';
 import switches from '@/switches';
 import { isInternalResource } from '@/utils';
-import { ExclamationCircleOutlined, RedoOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, RedoOutlined, SettingOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
 import { Alert, Button, Col, Drawer, Form, message, Modal, Row, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
@@ -170,14 +171,14 @@ const RouteList: React.FC = () => {
       title: t('route.columns.action'),
       dataIndex: 'action',
       key: 'action',
-      width: 200,
+      width: 100,
       align: 'center',
       render: (_, record) => {
         return !record.internal && routeManagementSupported && (
-          <Space size="small">
-            <a onClick={() => onEditConfig(record)}>{t('misc.strategy')}</a>
-            <a onClick={() => onEditDrawer(record)}>{t('misc.edit')}</a>
-            <a onClick={() => onShowModal(record)}>{t('misc.delete')}</a>
+          <Space size={4}>
+            <IconAction icon={<SettingOutlined />} tip={t('misc.strategy')} onClick={() => onEditConfig(record)} />
+            <IconAction icon={<EditOutlined />} tip={t('misc.edit')} onClick={() => onEditDrawer(record)} />
+            <IconAction icon={<DeleteOutlined />} tip={t('misc.delete')} danger onClick={() => onShowModal(record)} />
           </Space>
         ) || (<></>)
       },

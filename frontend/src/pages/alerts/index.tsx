@@ -8,9 +8,10 @@ import {
   StopOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Col, Empty, Form, Input, InputNumber, Modal, Popconfirm, Row, Select, Space, Switch, Table, Tag, Typography, message } from 'antd';
+import { Alert, Button, Col, Empty, Form, Input, InputNumber, Modal, Row, Select, Space, Switch, Table, Tag, Typography, message } from 'antd';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ChartCard from '@/components/ChartCard';
+import IconAction, { IconConfirmAction } from '@/components/IconAction';
 import StatCard from '@/components/StatCard';
 import { instant, scalar } from '@/services/metrics';
 import { getMetricsStats, MetricsStats, notify } from '@/services/observability';
@@ -332,13 +333,16 @@ const Alerts: React.FC = () => {
               },
             },
             {
-              title: '操作', key: 'action', width: 140,
+              title: '操作', key: 'action', width: 80,
               render: (_: any, r: AlertRule) => (
-                <Space>
-                  <a onClick={() => openEdit(r)}><EditOutlined /> 编辑</a>
-                  <Popconfirm title="确认删除该告警规则？" onConfirm={() => remove(r.id)}>
-                    <a style={{ color: '#f5222d' }}><DeleteOutlined /> 删除</a>
-                  </Popconfirm>
+                <Space size={4}>
+                  <IconAction icon={<EditOutlined />} tip="编辑" onClick={() => openEdit(r)} />
+                  <IconConfirmAction
+                    icon={<DeleteOutlined />}
+                    tip="删除"
+                    confirmTitle="确认删除该告警规则？"
+                    onConfirm={() => remove(r.id)}
+                  />
                 </Space>
               ),
             },

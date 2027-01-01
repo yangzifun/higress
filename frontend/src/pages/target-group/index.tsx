@@ -1,13 +1,14 @@
 import ChartCard from '@/components/ChartCard';
+import IconAction, { IconConfirmAction } from '@/components/IconAction';
 import { ServiceSource, ServiceSourceTypes } from '@/interfaces/service-source';
 import { Service } from '@/interfaces/service';
 import { AlbTargetGroupPolicy, getTargetGroupPolicy, putTargetGroupPolicy } from '@/services/alb';
 import { getServiceSources, addServiceSource, updateServiceSource, deleteServiceSource } from '@/services/service-source';
 import { getGatewayServices } from '@/services';
-import { DeleteOutlined, EditOutlined, HeartOutlined, PlusOutlined, RedoOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, PlusOutlined, RedoOutlined, SettingOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Alert, Button, Col, Divider, Form, Input, InputNumber, Modal, Popconfirm, Row, Select, Space, Switch, Table, Tag, message } from 'antd';
+import { Alert, Button, Col, Divider, Form, Input, InputNumber, Modal, Row, Select, Space, Switch, Table, Tag, message } from 'antd';
 import { history } from 'ice';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -325,14 +326,17 @@ const TargetGroup: React.FC = () => {
       },
     },
     {
-      title: t('targetGroup.columns.action'), key: 'action', width: 240,
+      title: t('targetGroup.columns.action'), key: 'action', width: 100,
       render: (_, src: ServiceSource) => (
-        <Space>
-          <a onClick={() => openEdit(src)}><EditOutlined /> {t('targetGroup.edit')}</a>
-          <a onClick={() => openPolicy(src)} title="健康检查/会话/慢启动"><HeartOutlined /> 策略配置</a>
-          <Popconfirm title={t('targetGroup.deleteConfirm')} onConfirm={() => remove(src.name)}>
-            <a style={{ color: '#f5222d' }}><DeleteOutlined /> {t('targetGroup.delete')}</a>
-          </Popconfirm>
+        <Space size={4}>
+          <IconAction icon={<EditOutlined />} tip={t('targetGroup.edit')} onClick={() => openEdit(src)} />
+          <IconAction icon={<SettingOutlined />} tip="策略配置（健康检查/会话/慢启动）" onClick={() => openPolicy(src)} />
+          <IconConfirmAction
+            icon={<DeleteOutlined />}
+            tip={t('targetGroup.delete')}
+            confirmTitle={t('targetGroup.deleteConfirm')}
+            onConfirm={() => remove(src.name)}
+          />
         </Space>
       ),
     },

@@ -1,3 +1,4 @@
+import IconAction from '@/components/IconAction';
 import { containsNonAscii, looksUrlEncoded, urlDecodeValue, urlEncodeValue } from '@/utils';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { Button, Form, Input, Select, Table } from 'antd';
@@ -200,12 +201,10 @@ const FactorGroup: React.FC = ({ value, onChange }) => {
     {
       title: t('route.factorGroup.columns.operation'),
       dataIndex: 'operation',
-      width: 60,
+      width: 50,
       render: (_, record: { uid: number }) => (
         dataSource.length >= 1 ? (
-          <div onClick={() => handleDelete(record.uid)}>
-            <DeleteOutlined />
-          </div>
+          <IconAction icon={<DeleteOutlined />} tip={t('misc.delete')} danger onClick={() => handleDelete(record.uid)} />
         ) : null
       ),
     },

@@ -1,5 +1,6 @@
 /* eslint-disable */
 // @ts-nocheck
+import IconAction, { IconConfirmAction } from '@/components/IconAction';
 import { Mode } from '@/interfaces/config';
 import { ProxyServer, ProxyServerTypes, DEFAULT_CONNECT_TIMEOUT } from '@/interfaces/proxy-server';
 import { getServiceSourceTypeConfig, ServiceProtocols, ServiceSource, ServiceSourceFormProps, ServiceSourceTypes  } from '@/interfaces/service-source';
@@ -7,10 +8,10 @@ import { addProxyServer, getProxyServers, deleteProxyServer as doDeleteProxyServ
 import { addServiceSource, deleteServiceSource, getServiceSources, updateServiceSource } from '@/services/service-source';
 import store from '@/store';
 import { isInternalResource } from '@/utils';
-import { DeleteOutlined, ExclamationCircleOutlined, PlusOutlined, RedoOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, PlusOutlined, RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Button, Card, Col, ConfigProvider, Divider, Drawer, Form, Input, InputNumber, Tabs, Modal, Popconfirm, Row, Select, Space, Table, Tag, Typography } from 'antd';
+import { Button, Card, Col, ConfigProvider, Divider, Drawer, Form, Input, InputNumber, Tabs, Modal, Row, Select, Space, Table, Tag, Typography } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import SourceForm from './components/SourceForm';
@@ -85,12 +86,12 @@ const SourceList: React.FC = () => {
       title: t('serviceSource.columns.action'),
       dataIndex: 'action',
       key: 'action',
-      width: 140,
+      width: 70,
       align: 'center',
       render: (_, record) => record.internal || record.builtIn ? null : (
-        <Space size="small" split={<Divider type="vertical" />}>
-          <a onClick={() => onEditDrawer(record)}>{t('misc.edit')}</a>
-          <a onClick={() => onShowModal(record)}>{t('misc.delete')}</a>
+        <Space size={4}>
+          <IconAction icon={<EditOutlined />} tip={t('misc.edit')} onClick={() => onEditDrawer(record)} />
+          <IconAction icon={<DeleteOutlined />} tip={t('misc.delete')} danger onClick={() => onShowModal(record)} />
         </Space>
       ),
     },
@@ -112,19 +113,19 @@ const SourceList: React.FC = () => {
       title: t('serviceSource.columns.action'),
       dataIndex: 'action',
       key: 'action',
-      width: 140,
+      width: 70,
       align: 'center',
       render: (_, record) => record.internal || record.builtIn ? null : (
-        <Space size="small">
-          <a onClick={() => editProxyServer(record)}>{t('misc.edit')}</a>
-          <Popconfirm
-            title={t('serviceSource.proxyServerModal.deleteConfirmation')}
+        <Space size={4}>
+          <IconAction icon={<EditOutlined />} tip={t('misc.edit')} onClick={() => editProxyServer(record)} />
+          <IconConfirmAction
+            icon={<DeleteOutlined />}
+            tip={t('misc.delete')}
+            confirmTitle={t('serviceSource.proxyServerModal.deleteConfirmation')}
             onConfirm={() => {
               deleteProxyServer(record.name);
             }}
-          >
-            <a onClick={null}>{t('misc.delete')}</a>
-          </Popconfirm>
+          />
         </Space>
       ),
     },

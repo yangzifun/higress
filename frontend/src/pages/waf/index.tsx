@@ -1,9 +1,10 @@
-import { SafetyOutlined, ThunderboltOutlined, FileProtectOutlined, StopOutlined, ExperimentOutlined, ReloadOutlined, FileTextOutlined, DashboardOutlined } from '@ant-design/icons';
+import { SafetyOutlined, ThunderboltOutlined, FileProtectOutlined, StopOutlined, ExperimentOutlined, ReloadOutlined, FileTextOutlined, DashboardOutlined, CheckCircleOutlined } from '@ant-design/icons';
 import { Alert, Button, Col, Divider, Empty, Input, InputNumber, message, Radio, Row, Select, Space, Switch, Table, Tag, Typography } from 'antd';
 import { Column } from '@ant-design/charts';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import ChartCard from '@/components/ChartCard';
 import StatCard from '@/components/StatCard';
+import IconAction from '@/components/IconAction';
 import { getWafConfig, getWafLogs, getWafStats, getWafTop, putWafConfig, testWaf, WafConfig, WafLogEntry, WafScope, WafFailStrategy, WafTopEntry, WafTopWindow } from '@/services/waf';
 import { getGatewayDomains } from '@/services/domain';
 import { getGatewayRoutes } from '@/services/route';
@@ -444,9 +445,9 @@ const Waf: React.FC = () => {
             { title: '状态', dataIndex: 'status', key: 'status', width: 80, render: (v: number) => (Number(v) === 403 ? <Tag color="red">403</Tag> : <Tag>{v ?? '-'}</Tag>) },
             { title: '上游', dataIndex: 'upstream', key: 'upstream', width: 160, ellipsis: true, render: (v: string) => v || '-' },
             {
-              title: '操作', key: 'action', width: 80,
+              title: '操作', key: 'action', width: 60,
               render: (_: any, r: WafLogEntry) => (
-                <Button type="link" size="small" style={{ padding: 0 }} disabled={needTarget} onClick={() => addToWhitelist(r)}>加白</Button>
+                <IconAction icon={<CheckCircleOutlined />} tip="加白" disabled={needTarget} onClick={() => addToWhitelist(r)} />
               ),
             },
           ]}

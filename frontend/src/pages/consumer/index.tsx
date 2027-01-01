@@ -1,10 +1,11 @@
 /* eslint-disable */
 // @ts-nocheck
 import CreatedSecretModal, { SecretEntry } from '@/components/CreatedSecretModal';
+import IconAction from '@/components/IconAction';
 import { Consumer, CredentialType, ServiceSourceFormProps as FormProps } from '@/interfaces/consumer';
 import { addConsumer, deleteConsumer, getConsumers, updateConsumer } from '@/services/consumer';
 import { redactForLog } from '@/utils/redact-secrets';
-import { ExclamationCircleOutlined, RedoOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
 import { Button, Card, ConfigProvider, Drawer, Empty, Form, Input, message, Modal, Space, Table, Tag } from 'antd';
@@ -63,12 +64,12 @@ const ConsumerList: React.FC = () => {
       title: t('misc.actions'),
       dataIndex: 'action',
       key: 'action',
-      width: 140,
+      width: 70,
       align: 'center',
       render: (_, record) => (
-        <Space size="small">
-          <a onClick={() => onEditDrawer(record)}>{t('misc.edit')}</a>
-          <a onClick={() => onShowModal(record)}>{t('misc.delete')}</a>
+        <Space size={4}>
+          <IconAction icon={<EditOutlined />} tip={t('misc.edit')} onClick={() => onEditDrawer(record)} />
+          <IconAction icon={<DeleteOutlined />} tip={t('misc.delete')} danger onClick={() => onShowModal(record)} />
         </Space>
       ),
     },

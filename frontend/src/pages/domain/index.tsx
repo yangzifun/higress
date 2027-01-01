@@ -1,5 +1,6 @@
 /* eslint-disable */
 // @ts-nocheck
+import IconAction from '@/components/IconAction';
 import { DEFAULT_DOMAIN, Domain, DomainResponse, EnableHttpsValue, Protocol } from '@/interfaces/domain';
 import {
   addGatewayDomain,
@@ -9,10 +10,10 @@ import {
   getWasmPlugins,
   getDomainPluginInstances
 } from '@/services';
-import { ExclamationCircleOutlined, RedoOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, RedoOutlined, SettingOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Button, Card, ConfigProvider, Divider, Drawer, Form, message, Modal, Space, Table, Tag, Typography } from 'antd';
+import { Button, Card, ConfigProvider, Drawer, Form, message, Modal, Space, Table, Tag, Typography } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation, Trans } from 'react-i18next';
 import DomainForm from './components/DomainForm';
@@ -68,15 +69,15 @@ const DomainList: React.FC = () => {
       title: t('misc.actions'),
       dataIndex: 'action',
       key: 'action',
-      width: 200,
+      width: 100,
       align: 'center',
       render: (_, record) => {
         const isDefaultDomain = record.name === DEFAULT_DOMAIN;
         return (
-          <Space size="small" split={<Divider type="vertical" />}>
-            {isDefaultDomain || (<a onClick={() => onEditConfig(record)}>{t('misc.strategy')}</a>)}
-            <a onClick={() => onEditDrawer(record)}>{t('misc.edit')}</a>
-            {isDefaultDomain || (<a onClick={() => onShowModal(record)}>{t('misc.delete')}</a>)}
+          <Space size={4}>
+            {isDefaultDomain || (<IconAction icon={<SettingOutlined />} tip={t('misc.strategy')} onClick={() => onEditConfig(record)} />)}
+            <IconAction icon={<EditOutlined />} tip={t('misc.edit')} onClick={() => onEditDrawer(record)} />
+            {isDefaultDomain || (<IconAction icon={<DeleteOutlined />} tip={t('misc.delete')} danger onClick={() => onShowModal(record)} />)}
           </Space>
         )
       },

@@ -1,10 +1,11 @@
 import ChartCard from '@/components/ChartCard';
+import IconAction from '@/components/IconAction';
 import { EnableHttpsValue, Protocol } from '@/interfaces/domain';
 import { Route, upstreamServiceToString } from '@/interfaces/route';
 import { TlsCertificate } from '@/interfaces/tls-certificate';
 import { getGatewayDomains, getGatewayRoutes, getTlsCertificates } from '@/services';
 import { AlbConnectionSettings, AlbListenerTls, AlbListenerTlsPayload, AlbListenerXff, AlbListenerXffPayload, getConnectionSettings, getListenerTls, getListenerXff, putConnectionSettings, putListenerTls, putListenerXff } from '@/services/alb';
-import { DeleteOutlined, FieldTimeOutlined, PlusOutlined, RedoOutlined, SettingOutlined } from '@ant-design/icons';
+import { ArrowRightOutlined, DeleteOutlined, FieldTimeOutlined, PlusOutlined, RedoOutlined, SettingOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
 import { Alert, Button, Form, InputNumber, Modal, Select, Space, Switch, Table, Tag, Typography, message } from 'antd';
@@ -483,7 +484,7 @@ const ListenerList: React.FC = () => {
         </Space>
       ),
     },
-    { title: t('listeners.backend.action'), key: 'action', width: 90, render: () => <a onClick={() => history?.push('/route')}>{t('listeners.backend.configure')}</a> },
+    { title: t('listeners.backend.action'), key: 'action', width: 60, render: () => <IconAction icon={<ArrowRightOutlined />} tip={t('listeners.backend.configure')} onClick={() => history?.push('/route')} /> },
   ];
 
   const domainColumns = (l: ListenerSvc) => [
@@ -491,11 +492,11 @@ const ListenerList: React.FC = () => {
     { title: t('listeners.domain.cert'), key: 'cert', render: (_, d) => (l.protocol === Protocol.https && d.certIdentifier ? <Tag>{d.certIdentifier}</Tag> : '-') },
     { title: t('listeners.domain.backendCount'), key: 'count', width: 110, render: (_, d) => routesForDomain(d.name).length },
     {
-      title: t('listeners.domain.action'), key: 'action', width: 150,
+      title: t('listeners.domain.action'), key: 'action', width: 70,
       render: (_, d) => (
-        <Space>
-          <a onClick={() => history?.push('/domain')}>{t('listeners.domain.certCfg')}</a>
-          <a onClick={() => history?.push('/route')}>{t('listeners.domain.routeCfg')}</a>
+        <Space size={4}>
+          <IconAction icon={<SettingOutlined />} tip={t('listeners.domain.certCfg')} onClick={() => history?.push('/domain')} />
+          <IconAction icon={<ArrowRightOutlined />} tip={t('listeners.domain.routeCfg')} onClick={() => history?.push('/route')} />
         </Space>
       ),
     },
