@@ -143,6 +143,13 @@ public class DashboardServiceImpl implements DashboardService {
 
     private Map<DashboardType, DashboardConfiguration> dashboardConfigurations;
 
+    private MonitorStore monitorStore;
+
+    @Resource
+    public void setMonitorStore(MonitorStore monitorStore) {
+        this.monitorStore = monitorStore;
+    }
+
     @Resource
     public void setConfigService(ConfigService configService) {
         this.configService = configService;
@@ -192,6 +199,12 @@ public class DashboardServiceImpl implements DashboardService {
 
     @Override
     public DashboardInfo getDashboardInfo(DashboardType type) {
+        if (monitorStore.isNativeSource() && monitorStore.hasData()) {
+            // Native monitoring serves the built-in dashboard from the embedded store (/v1/monitor/* and the
+            // native-routed /v1/metrics APIs); no Grafana dashboard uid/url is needed. Mirrors the built-in
+            // "no Grafana dashboard" shape so existing consumers keep working.
+            return new DashboardInfo(true, null, null);
+        }
         return isBuiltIn() ? getBuiltInDashboardInfo(type) : getConfiguredDashboardInfo(type);
     }
 

@@ -53,6 +53,7 @@ import org.yaml.snakeyaml.constructor.SafeConstructor;
 
 import com.alibaba.higress.console.controller.dto.Response;
 import com.alibaba.higress.console.interceptor.AuditInterceptor;
+import com.alibaba.higress.console.service.MonitorStore;
 import com.alibaba.higress.sdk.constant.KubernetesConstants;
 import com.alibaba.higress.sdk.exception.ValidationException;
 import com.alibaba.higress.sdk.service.kubernetes.KubernetesClientService;
@@ -68,6 +69,8 @@ import lombok.extern.slf4j.Slf4j;
 /**
  * Observability APIs: access-log search and visitor geo aggregation over the gateway log, tracing switch/sampling
  * management backed by the higress-config ConfigMap, and the recent console write-operation audit trail.
+ * Logs and geo are answered from the native monitor store when it is the active source and holds data; otherwise
+ * the original log-file tail logic (resolveLogFile) is used as a fallback.
  */
 @Slf4j
 @RestController("ObservabilityController")
@@ -76,6 +79,7 @@ import lombok.extern.slf4j.Slf4j;
 public class ObservabilityController {
 
     private static final String GATEWAY_LOG_PATH = "/var/log/higress/gateway.log";
+    private static final String ACCESS_LOG_PATH = "/var/log/proxy/access.log";
     private static final int LOG_TAIL_LINES = 5000;
     private static final int LOG_LIMIT_DEFAULT = 50;
     private static final int LOG_LIMIT_MAX = 500;
@@ -108,6 +112,13 @@ public class ObservabilityController {
         this.auditInterceptor = auditInterceptor;
     }
 
+    private MonitorStore monitorStore;
+
+    @Resource
+    public void setMonitorStore(MonitorStore monitorStore) {
+        this.monitorStore = monitorStore;
+    }
+
     @GetMapping("/logs")
     @Operation(summary = "Search recent gateway access logs (tail of /var/log/higress/gateway.log), newest first")
     public ResponseEntity<Response<List<Map<String, Object>>>> logs(
@@ -123,8 +134,11 @@ public class ObservabilityController {
             throw new ValidationException(
                 "Invalid status filter: " + status + ". Use a 3-digit code (e.g. 403) or a class (e.g. 4xx).");
         }
+        if (useNative()) {
+            return ResponseEntity.ok(Response.success(nativeLogs(host, path, statusFilter, route, max)));
+        }
         List<Map<String, Object>> matched = new ArrayList<>();
-        File logFile = new File(GATEWAY_LOG_PATH);
+        File logFile = resolveLogFile();
         if (logFile.isFile()) {
             try (RandomAccessFile raf = new RandomAccessFile(logFile, "r")) {
                 raf.seek(tailStart(raf, LOG_TAIL_LINES));
@@ -163,8 +177,11 @@ public class ObservabilityController {
     public ResponseEntity<Response<Map<String, Object>>> geo(
         @RequestParam(value = "limit", required = false, defaultValue = "2000") int limit) {
         int max = limit <= 0 ? GEO_LIMIT_DEFAULT : Math.min(limit, GEO_LIMIT_MAX);
+        if (useNative()) {
+            return ResponseEntity.ok(Response.success(monitorStore.geo()));
+        }
         List<String[]> geoLines = new ArrayList<>();
-        File logFile = new File(GATEWAY_LOG_PATH);
+        File logFile = resolveLogFile();
         if (logFile.isFile()) {
             try (RandomAccessFile raf = new RandomAccessFile(logFile, "r")) {
                 raf.seek(tailStart(raf, LOG_TAIL_LINES));
@@ -214,6 +231,45 @@ public class ObservabilityController {
         result.put("countries", topGeoCounts(countryCounts, Integer.MAX_VALUE));
         result.put("cities", topGeoCounts(cityCounts, GEO_CITY_TOP));
         return ResponseEntity.ok(Response.success(result));
+    }
+
+    private boolean useNative() {
+        return monitorStore.isNativeSource() && monitorStore.hasData();
+    }
+
+    /**
+     * Convert native store rows into the same entry shape as the file-based parseLogLine output so existing
+     * frontend consumers keep working unchanged.
+     */
+    private List<Map<String, Object>> nativeLogs(String host, String path, String statusFilter, String route,
+        int max) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> row : monitorStore.logs(host, path, statusFilter, route, max)) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("time", MonitorStore.isoTime((Long)row.get("ts")));
+            entry.put("host", str(row.get("host")));
+            entry.put("path", str(row.get("path")));
+            entry.put("route", str(row.get("route")));
+            entry.put("method", str(row.get("method")));
+            entry.put("status", row.get("status") == null ? 0 : row.get("status"));
+            entry.put("upstream", str(row.get("upstream_host")));
+            entry.put("flags", str(row.get("response_flags")));
+            if (row.get("duration_ms") != null) {
+                entry.put("duration", row.get("duration_ms"));
+            }
+            if (row.get("bytes_sent") != null) {
+                entry.put("bytesSent", row.get("bytes_sent"));
+            }
+            if (row.get("bytes_received") != null) {
+                entry.put("bytesReceived", row.get("bytes_received"));
+            }
+            String userAgent = str(row.get("user_agent"));
+            if (StringUtils.isNotEmpty(userAgent)) {
+                entry.put("userAgent", userAgent);
+            }
+            out.add(entry);
+        }
+        return out;
     }
 
     @GetMapping("/tracing")
@@ -507,6 +563,14 @@ public class ObservabilityController {
      * Locate the byte offset where the last {@code maxLines} lines of the file begin, scanning backwards in blocks so
      * that a huge access log is never read in full. Returns 0 when the file has no more than maxLines lines.
      */
+    private static File resolveLogFile() {
+        File mounted = new File(ACCESS_LOG_PATH);
+        if (mounted.isFile()) {
+            return mounted;
+        }
+        return new File(GATEWAY_LOG_PATH);
+    }
+
     private static long tailStart(RandomAccessFile raf, int maxLines) throws IOException {
         long length = raf.length();
         if (length == 0) {

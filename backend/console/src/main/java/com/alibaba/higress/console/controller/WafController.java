@@ -50,6 +50,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.alibaba.higress.console.controller.dto.Response;
+import com.alibaba.higress.console.service.MonitorStore;
 import com.alibaba.higress.sdk.exception.BusinessException;
 import com.alibaba.higress.sdk.exception.ValidationException;
 import com.alibaba.higress.sdk.model.WasmPluginInstance;
@@ -71,6 +72,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
  * WAF configuration APIs built on the waf WasmPlugin instance. Supports global / domain / route scopes and
  * provides structured read/update of useCRS / secRules / engine mode / enabled, SecLang validation, failStrategy
  * management, 403 stats and a real-request rule test probe.
+ * Stats / top / logs are answered from the native monitor store when it is the active source and holds data;
+ * otherwise the original Prometheus / gateway-log logic is used as a fallback.
  */
 @RestController("WafController")
 @RequestMapping("/v1/waf")
@@ -103,6 +106,13 @@ public class WafController {
     @Resource
     public void setKubernetesClientService(KubernetesClientService kubernetesClientService) {
         this.kubernetesClientService = kubernetesClientService;
+    }
+
+    private MonitorStore monitorStore;
+
+    @Resource
+    public void setMonitorStore(MonitorStore monitorStore) {
+        this.monitorStore = monitorStore;
     }
 
     private final CloseableHttpClient httpClient = HttpClients.custom()
@@ -179,6 +189,14 @@ public class WafController {
     @GetMapping("/stats")
     @Operation(summary = "WAF 403 block stats from Prometheus")
     public ResponseEntity<String> stats() {
+        if (useNative()) {
+            Double rate = monitorStore.latestMinute().get("upstream_rq_403");
+            long now = System.currentTimeMillis();
+            double total = monitorStore.sumValues("upstream_rq_403_count", now - 24L * 3600000L, now);
+            String rateBody = rate == null ? "{\"status\":\"error\",\"data\":{\"result\":[]}}" : promVector(rate);
+            return ResponseEntity.ok().contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .body("{\"rate\":" + rateBody + ",\"total24h\":" + promVector(total) + "}");
+        }
         String rate = fetch(prometheusUrl + "/api/v1/query?query="
             + enc("sum(rate(envoy_cluster_external_upstream_rq_403[5m]))"));
         String total = fetch(prometheusUrl + "/api/v1/query?query="
@@ -227,6 +245,22 @@ public class WafController {
     public ResponseEntity<Response<List<Map<String, Object>>>> logs(
         @RequestParam(value = "limit", required = false, defaultValue = "50") int limit) {
         int max = limit <= 0 ? LOG_LIMIT_DEFAULT : Math.min(limit, LOG_LIMIT_MAX);
+        if (useNative()) {
+            List<Map<String, Object>> out = new ArrayList<>();
+            for (Map<String, Object> row : monitorStore.logs(null, null, "403", null, max)) {
+                Map<String, Object> entry = new LinkedHashMap<>();
+                entry.put("time", MonitorStore.isoTime((Long)row.get("ts")));
+                entry.put("host", str(row.get("host"), ""));
+                entry.put("path", str(row.get("path"), ""));
+                entry.put("route", str(row.get("route"), ""));
+                entry.put("method", str(row.get("method"), ""));
+                entry.put("status", row.get("status") == null ? 0 : row.get("status"));
+                entry.put("upstream", str(row.get("upstream_host"), ""));
+                entry.put("flags", str(row.get("response_flags"), ""));
+                out.add(entry);
+            }
+            return ResponseEntity.ok(Response.success(out));
+        }
         List<Map<String, Object>> blocks = new ArrayList<>();
         File logFile = new File(GATEWAY_LOG_PATH);
         if (logFile.isFile()) {
@@ -260,6 +294,19 @@ public class WafController {
     public ResponseEntity<Response<List<Map<String, Object>>>> top(
         @RequestParam(value = "window", required = false, defaultValue = "24h") String window) {
         String win = "1h".equals(window) || "6h".equals(window) || "24h".equals(window) ? window : "24h";
+        if (useNative()) {
+            long windowMs = "1h".equals(win) ? 3600000L : "6h".equals(win) ? 21600000L : 86400000L;
+            long now = System.currentTimeMillis();
+            List<Map<String, Object>> rows = new ArrayList<>();
+            for (Map<String, Object> blocked : monitorStore.topBlocked(now - windowMs, now, 10)) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("cluster", "");
+                row.put("service", blocked.get("service"));
+                row.put("count", blocked.get("count"));
+                rows.add(row);
+            }
+            return ResponseEntity.ok(Response.success(rows));
+        }
         List<Map<String, Object>> rows = new ArrayList<>();
         String body = fetch(prometheusUrl + "/api/v1/query?query=" + enc(
             "topk(10, sum by (cluster_name)(increase(envoy_cluster_external_upstream_rq_403[" + win + "])))"));
@@ -283,6 +330,20 @@ public class WafController {
         }
         rows.sort((a, b) -> Long.compare((Long) b.get("count"), (Long) a.get("count")));
         return ResponseEntity.ok(Response.success(rows));
+    }
+
+    private boolean useNative() {
+        return monitorStore.isNativeSource() && monitorStore.hasData();
+    }
+
+    /**
+     * Build a Prometheus-style instant vector envelope so the native stats response keeps the exact shape the
+     * frontend scalar() helper expects ({@code data.result[0].value[1]}).
+     */
+    private static String promVector(double value) {
+        long now = System.currentTimeMillis() / 1000L;
+        return "{\"status\":\"success\",\"data\":{\"resultType\":\"vector\",\"result\":[{\"metric\":{},\"value\":["
+            + now + ",\"" + value + "\"]}]}}";
     }
 
     private WasmPluginInstance queryInstance(WasmPluginInstanceScope scope, String target) {

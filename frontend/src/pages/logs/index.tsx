@@ -1,10 +1,12 @@
 import { DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
-import { Button, Empty, Form, Input, InputNumber, Space, Table, Tag } from 'antd';
+import { useRequest } from 'ahooks';
+import { Button, Empty, Form, Input, InputNumber, Select, Space, Table, Tabs, Tag } from 'antd';
 import dayjs from 'dayjs';
 import React, { useCallback, useEffect, useState } from 'react';
 import SectionCard from '@/components/SectionCard';
 import { GAP } from '@/components/tokens';
+import { ConnectionEvent, getMonitorConnections } from '@/services/monitor';
 import { AccessLogEntry, getObservabilityLogs } from '@/services/observability';
 
 // ISO-8601（带时区偏移）→ 本地时间展示；解析失败时原样展示
@@ -20,6 +22,22 @@ const statusTag = (v: number) => {
   if (!Number.isFinite(n)) return <Tag>{v ?? '-'}</Tag>;
   if (n === 403 || (n >= 500 && n < 600)) return <Tag color="red">{n}</Tag>;
   return <Tag>{n}</Tag>;
+};
+
+// 连接事件 Tag：open 绿 / close 灰 / fail 红 / tls_fail 橙，未知事件默认灰
+const EVENT_TAG_COLORS: Record<string, string> = { open: 'green', close: 'default', fail: 'red', tls_fail: 'orange' };
+const eventTag = (v?: string) => {
+  if (!v) return <Tag>-</Tag>;
+  return <Tag color={EVENT_TAG_COLORS[v] || 'default'}>{v}</Tag>;
+};
+
+// 连接事件时间：优先 time（ISO-8601）；否则 ts epoch（>1e12 视为毫秒，否则秒）；缺失展示 '-'
+const fmtConnTime = (r: ConnectionEvent): string => {
+  if (r.time) return fmtTime(r.time);
+  const ts = Number(r.ts);
+  if (!Number.isFinite(ts) || ts <= 0) return '-';
+  const d = dayjs(ts > 1e12 ? ts : ts * 1000);
+  return d.isValid() ? d.format('YYYY-MM-DD HH:mm:ss') : '-';
 };
 
 const stamp = (): string => {
@@ -52,6 +70,7 @@ const Logs: React.FC = () => {
   const [form] = Form.useForm();
   const [logs, setLogs] = useState<AccessLogEntry[]>([]);
   const [loading, setLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState('access');
 
   const load = useCallback(async () => {
     const v = form.getFieldsValue();
@@ -71,6 +90,44 @@ const Logs: React.FC = () => {
 
   useEffect(() => { load(); }, [load]);
 
+  // ---- 连接日志（/v1/monitor/connections）：30s 轮询 ----
+  // 出错即停（pollingErrorRetryCount=0），避免拦截器每 30s 重复弹窗，手动刷新可恢复（同证书签发任务轮询策略）。
+  const [connForm] = Form.useForm();
+  const [connPaused, setConnPaused] = useState(false);
+  const {
+    data: connData,
+    loading: connLoading,
+    run: runConnections,
+    refresh: refreshConnections,
+    cancel: cancelConnections,
+  } = useRequest(getMonitorConnections, {
+    manual: true,
+    pollingInterval: 30000,
+    pollingWhenHidden: false,
+    pollingErrorRetryCount: 0,
+    onSuccess: () => setConnPaused(false),
+    onError: () => setConnPaused(true), // 错误已由 request 拦截器统一弹窗提示
+  });
+  const connections: ConnectionEvent[] = Array.isArray(connData) ? connData : [];
+
+  const loadConnections = useCallback(() => {
+    const v = connForm.getFieldsValue();
+    runConnections({
+      limit: typeof v.limit === 'number' ? v.limit : 100,
+      event: v.event || undefined,
+    });
+  }, [connForm, runConnections]);
+
+  // 仅连接日志 Tab 激活时加载并轮询；切走/卸载即停止轮询
+  useEffect(() => {
+    if (activeTab === 'connection') {
+      loadConnections();
+    } else {
+      cancelConnections();
+    }
+    return () => cancelConnections();
+  }, [activeTab, loadConnections, cancelConnections]);
+
   const downloadJson = () => {
     download(JSON.stringify(logs, null, 2), `access-logs-${stamp()}.json`, 'application/json;charset=utf-8');
   };
@@ -84,68 +141,154 @@ const Logs: React.FC = () => {
 
   return (
     <PageContainer
-      title="访问日志"
-      content="网关访问日志明细（最新在前），支持按 Host / 路径 / 状态码 / 路由过滤；下载为当前查询结果的客户端导出。"
+      title="网关日志"
+      content="网关访问日志与连接事件明细（最新在前）。访问日志支持按 Host / 路径 / 状态码 / 路由过滤，下载为当前查询结果的客户端导出；连接日志每 30s 自动刷新。"
     >
-      <SectionCard
-        style={{ marginBottom: GAP }}
-        extra={
-          <Space>
-            <Button icon={<ReloadOutlined />} loading={loading} onClick={load}>刷新</Button>
-            <Button icon={<DownloadOutlined />} disabled={logs.length === 0} onClick={downloadJson}>下载 JSON</Button>
-            <Button icon={<DownloadOutlined />} disabled={logs.length === 0} onClick={downloadCsv}>下载 CSV</Button>
-          </Space>
-        }
-      >
-        <Table<AccessLogEntry>
-          title={() => (
-            <Form
-              form={form}
-              layout="inline"
-              initialValues={{ limit: 100 }}
-              onFinish={() => load()}
-            >
-              <Space wrap size={8} style={{ padding: '8px 0' }}>
-                <Form.Item name="host" label="Host" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
-                  <Input size="small" placeholder="如 www.example.com" allowClear style={{ width: 160 }} />
-                </Form.Item>
-                <Form.Item name="path" label="路径" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
-                  <Input size="small" placeholder="如 /api" allowClear style={{ width: 140 }} />
-                </Form.Item>
-                <Form.Item name="status" label="状态码" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
-                  <InputNumber size="small" placeholder="如 403" min={100} max={599} precision={0} style={{ width: 100 }} />
-                </Form.Item>
-                <Form.Item name="route" label="路由" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
-                  <Input size="small" placeholder="路由名称" allowClear style={{ width: 130 }} />
-                </Form.Item>
-                <Form.Item name="limit" label="条数" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
-                  <InputNumber size="small" min={1} max={1000} precision={0} style={{ width: 90 }} />
-                </Form.Item>
-                <Button size="small" type="primary" htmlType="submit" icon={<SearchOutlined />} loading={loading}>查询</Button>
-                <Button size="small" onClick={() => { form.resetFields(); load(); }}>重置</Button>
-              </Space>
-            </Form>
-          )}
-          rowKey={(r, i) => `${r.time || ''}-${r.path || ''}-${i}`}
-          size="middle"
-          loading={loading}
-          dataSource={logs}
-          pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t) => `共 ${t} 条` }}
-          scroll={{ x: 1200 }}
-          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无访问日志" /> }}
-          columns={[
-            { title: '时间', dataIndex: 'time', key: 'time', width: 170, render: (v: string) => <span title={v || undefined}>{fmtTime(v)}</span> },
-            { title: 'Host', dataIndex: 'host', key: 'host', width: 180, ellipsis: true, render: (v: string) => v || '-' },
-            { title: '路径', dataIndex: 'path', key: 'path', ellipsis: true, render: (v: string) => v || '-' },
-            { title: '路由', dataIndex: 'route', key: 'route', width: 140, ellipsis: true, render: (v: string) => v || '-' },
-            { title: '方法', dataIndex: 'method', key: 'method', width: 80, render: (v: string) => v || '-' },
-            { title: '状态', dataIndex: 'status', key: 'status', width: 80, render: (v: number) => statusTag(v) },
-            { title: '上游', dataIndex: 'upstream', key: 'upstream', width: 160, ellipsis: true, render: (v: string) => v || '-' },
-            { title: '耗时(ms)', dataIndex: 'duration', key: 'duration', width: 90, render: (v: number | undefined) => (v === undefined || v === null ? '-' : v) },
-            { title: '标志', dataIndex: 'flags', key: 'flags', width: 90, render: (v: string) => v || '-' },
-          ]}
-        />
-      </SectionCard>
+      <Tabs
+        activeKey={activeTab}
+        onChange={setActiveTab}
+        items={[
+          {
+            key: 'access',
+            label: '访问日志',
+            children: (
+              <SectionCard
+                style={{ marginBottom: GAP }}
+                extra={
+                  <Space>
+                    <Button icon={<ReloadOutlined />} loading={loading} onClick={load}>刷新</Button>
+                    <Button icon={<DownloadOutlined />} disabled={logs.length === 0} onClick={downloadJson}>下载 JSON</Button>
+                    <Button icon={<DownloadOutlined />} disabled={logs.length === 0} onClick={downloadCsv}>下载 CSV</Button>
+                  </Space>
+                }
+              >
+                <Table<AccessLogEntry>
+                  title={() => (
+                    <Form
+                      form={form}
+                      layout="inline"
+                      initialValues={{ limit: 100 }}
+                      onFinish={() => load()}
+                    >
+                      <Space wrap size={8} style={{ padding: '8px 0' }}>
+                        <Form.Item name="host" label="Host" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
+                          <Input size="small" placeholder="如 www.example.com" allowClear style={{ width: 160 }} />
+                        </Form.Item>
+                        <Form.Item name="path" label="路径" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
+                          <Input size="small" placeholder="如 /api" allowClear style={{ width: 140 }} />
+                        </Form.Item>
+                        <Form.Item name="status" label="状态码" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
+                          <InputNumber size="small" placeholder="如 403" min={100} max={599} precision={0} style={{ width: 100 }} />
+                        </Form.Item>
+                        <Form.Item name="route" label="路由" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
+                          <Input size="small" placeholder="路由名称" allowClear style={{ width: 130 }} />
+                        </Form.Item>
+                        <Form.Item name="limit" label="条数" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
+                          <InputNumber size="small" min={1} max={1000} precision={0} style={{ width: 90 }} />
+                        </Form.Item>
+                        <Button size="small" type="primary" htmlType="submit" icon={<SearchOutlined />} loading={loading}>查询</Button>
+                        <Button size="small" onClick={() => { form.resetFields(); load(); }}>重置</Button>
+                      </Space>
+                    </Form>
+                  )}
+                  rowKey={(r, i) => `${r.time || ''}-${r.path || ''}-${i}`}
+                  size="middle"
+                  loading={loading}
+                  dataSource={logs}
+                  pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t) => `共 ${t} 条` }}
+                  scroll={{ x: 1200 }}
+                  locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无访问日志" /> }}
+                  columns={[
+                    { title: '时间', dataIndex: 'time', key: 'time', width: 170, render: (v: string) => <span title={v || undefined}>{fmtTime(v)}</span> },
+                    { title: 'Host', dataIndex: 'host', key: 'host', width: 180, ellipsis: true, render: (v: string) => v || '-' },
+                    { title: '路径', dataIndex: 'path', key: 'path', ellipsis: true, render: (v: string) => v || '-' },
+                    { title: '路由', dataIndex: 'route', key: 'route', width: 140, ellipsis: true, render: (v: string) => v || '-' },
+                    { title: '方法', dataIndex: 'method', key: 'method', width: 80, render: (v: string) => v || '-' },
+                    { title: '状态', dataIndex: 'status', key: 'status', width: 80, render: (v: number) => statusTag(v) },
+                    { title: '上游', dataIndex: 'upstream', key: 'upstream', width: 160, ellipsis: true, render: (v: string) => v || '-' },
+                    { title: '耗时(ms)', dataIndex: 'duration', key: 'duration', width: 90, render: (v: number | undefined) => (v === undefined || v === null ? '-' : v) },
+                    { title: '标志', dataIndex: 'flags', key: 'flags', width: 90, render: (v: string) => v || '-' },
+                  ]}
+                />
+              </SectionCard>
+            ),
+          },
+          {
+            key: 'connection',
+            label: '连接日志',
+            children: (
+              <SectionCard
+                title="连接日志"
+                description="网关连接事件明细（最新在前）：open 建立 / close 关闭 / fail 失败 / tls_fail TLS 失败；原因取自 response_flags / termination_details 等字段。"
+                style={{ marginBottom: GAP }}
+                extra={
+                  <Space>
+                    <Button icon={<ReloadOutlined />} loading={connLoading} onClick={refreshConnections}>刷新</Button>
+                    {connPaused
+                      ? <Tag color="warning">自动刷新已暂停，点击刷新重试</Tag>
+                      : <Tag color="success">30s 自动刷新</Tag>}
+                  </Space>
+                }
+              >
+                <Table<ConnectionEvent>
+                  title={() => (
+                    <Form
+                      form={connForm}
+                      layout="inline"
+                      initialValues={{ limit: 100, event: '' }}
+                      onFinish={() => loadConnections()}
+                    >
+                      <Space wrap size={8} style={{ padding: '8px 0' }}>
+                        <Form.Item name="event" label="事件" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
+                          <Select
+                            size="small"
+                            style={{ width: 150 }}
+                            options={[
+                              { value: '', label: '全部' },
+                              { value: 'open', label: 'open（建立）' },
+                              { value: 'close', label: 'close（关闭）' },
+                              { value: 'fail', label: 'fail（失败）' },
+                              { value: 'tls_fail', label: 'tls_fail（TLS 失败）' },
+                            ]}
+                          />
+                        </Form.Item>
+                        <Form.Item name="limit" label="条数" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
+                          <InputNumber size="small" min={1} max={500} precision={0} style={{ width: 90 }} />
+                        </Form.Item>
+                        <Button size="small" type="primary" htmlType="submit" icon={<SearchOutlined />} loading={connLoading}>查询</Button>
+                        <Button size="small" onClick={() => { connForm.resetFields(); loadConnections(); }}>重置</Button>
+                      </Space>
+                    </Form>
+                  )}
+                  rowKey={(r, i) => `${r.connection_id || ''}-${r.ts ?? r.time ?? ''}-${i}`}
+                  size="middle"
+                  loading={connLoading}
+                  dataSource={connections}
+                  pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t) => `共 ${t} 条` }}
+                  scroll={{ x: 1100 }}
+                  locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无连接日志" /> }}
+                  columns={[
+                    {
+                      title: '时间',
+                      key: 'time',
+                      width: 170,
+                      render: (_: any, r: ConnectionEvent) => (
+                        <span title={r.time || (r.ts ? String(r.ts) : undefined)}>{fmtConnTime(r)}</span>
+                      ),
+                    },
+                    { title: '连接 ID', dataIndex: 'connection_id', key: 'connection_id', width: 110, ellipsis: true, render: (v: string) => v || '-' },
+                    { title: '下游地址', dataIndex: 'downstream_remote', key: 'downstream_remote', width: 180, ellipsis: true, render: (v: string) => v || '-' },
+                    { title: 'SNI', dataIndex: 'sni', key: 'sni', width: 180, ellipsis: true, render: (v: string) => v || '-' },
+                    { title: '协议', dataIndex: 'protocol', key: 'protocol', width: 100, render: (v: string) => v || '-' },
+                    { title: '事件', dataIndex: 'event', key: 'event', width: 100, render: (v: string) => eventTag(v) },
+                    { title: '原因', dataIndex: 'reason', key: 'reason', ellipsis: true, render: (v: string) => v || '-' },
+                  ]}
+                />
+              </SectionCard>
+            ),
+          },
+        ]}
+      />
     </PageContainer>
   );
 };

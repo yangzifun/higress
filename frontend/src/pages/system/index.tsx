@@ -1,8 +1,9 @@
 import CodeEditor, { CodeEditorRef } from '@/components/CodeEditor';
 import SectionCard from '@/components/SectionCard';
-import { GAP } from '@/components/tokens';
+import { DESC_COLOR, GAP } from '@/components/tokens';
 import { Mode } from '@/interfaces/config';
 import { AcmeCaOption, AcmeState, getAcmeState, setupAcme } from '@/services/acme';
+import { MonitorOverview, MonitorSettings, MonitorSource, getMonitorOverview, getMonitorSettings, putMonitorSettings } from '@/services/monitor';
 import { getHigressConfig, updateHigressConfig } from '@/services/system';
 import store from '@/store';
 import { stripTrailingSpaces } from '@/utils';
@@ -10,7 +11,8 @@ import { getConfigDraftStorageKey } from '@/utils/configDraft';
 import { RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Alert, Button, Card, Col, Form, Input, InputNumber, message, Row, Segmented, Space, Spin, Switch, Tabs, Tag } from 'antd';
+import { Alert, Button, Card, Col, Form, Input, InputNumber, message, Row, Segmented, Select, Space, Spin, Switch, Tabs, Tag } from 'antd';
+import dayjs from 'dayjs';
 import yaml from 'js-yaml';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -200,6 +202,217 @@ const AcmeSettingsPanel: React.FC = () => {
             </div>
           </>
         )}
+
+        <div style={{ marginTop: GAP, paddingTop: GAP, borderTop: '1px solid #f0f0f0', display: 'flex', justifyContent: 'flex-end' }}>
+          <Button type="primary" loading={saving} disabled={disabled} onClick={handleSave}>
+            保存配置
+          </Button>
+        </div>
+      </SectionCard>
+    </Spin>
+  );
+};
+
+// ---- 监控存储（原生监控 SQLite）配置子页 ----
+// GET/PUT /v1/monitor/settings：source(native/prometheus) + 指标/日志保留天数；PUT 返回与 GET 相同结构。
+// DB 状态（路径/大小/行数/最近采集）由 /v1/monitor/overview（或 settings 附加字段）只读展示。
+
+const MONITOR_LABEL_STYLE: React.CSSProperties = { fontSize: 13, color: '#1f2733', marginBottom: 6 };
+const MONITOR_HINT_STYLE: React.CSSProperties = { fontSize: 12, color: DESC_COLOR, marginTop: 6 };
+const MONITOR_ROW_STYLE: React.CSSProperties = { marginTop: 12 };
+
+// 字节数 → 可读单位（B/KB/MB/GB/TB）；非法值展示 '-'
+const fmtBytes = (v: any): string => {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0) return '-';
+  if (n < 1024) return `${n} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let val = n;
+  let i = -1;
+  do { val /= 1024; i += 1; } while (val >= 1024 && i < units.length - 1);
+  return `${val >= 100 ? val.toFixed(0) : val.toFixed(1)} ${units[i]}`;
+};
+
+// epoch（>1e12 视为毫秒，否则秒）→ 本地时间；缺失展示 '-'
+const fmtEpoch = (v: any): string => {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return '-';
+  const d = dayjs(n > 1e12 ? n : n * 1000);
+  return d.isValid() ? d.format('YYYY-MM-DD HH:mm:ss') : '-';
+};
+
+const MonitorStoragePanel: React.FC = () => {
+  const [settings, setSettings] = useState<MonitorSettings | null>(null);
+  const [settingsError, setSettingsError] = useState('');
+  const [overview, setOverview] = useState<MonitorOverview | null>(null);
+  const [source, setSource] = useState<MonitorSource>('native');
+  const [metricsRetentionDays, setMetricsRetentionDays] = useState<number | null>(30);
+  const [logRetentionDays, setLogRetentionDays] = useState<number | null>(7);
+  const [saving, setSaving] = useState(false);
+
+  // 写操作返回与 GET 相同的结构，直接应用即为最新状态；表单回填已保存配置。
+  const applySettings = (res: MonitorSettings | null) => {
+    setSettings(res || null);
+    setSettingsError('');
+    if (res) {
+      setSource(res.source === 'prometheus' ? 'prometheus' : 'native');
+      setMetricsRetentionDays(res.metricsRetentionDays);
+      setLogRetentionDays(res.logRetentionDays);
+    }
+  };
+
+  // overview 仅作 DB 状态辅助展示：settings 成功后再请求，避免后端不可达时重复弹错误框。
+  const { run: runOverview } = useRequest(getMonitorOverview, {
+    manual: true,
+    onSuccess: (res: MonitorOverview) => setOverview(res || null),
+    onError: () => setOverview(null),
+  });
+
+  const { loading, refresh } = useRequest(getMonitorSettings, {
+    onSuccess: (res: MonitorSettings) => {
+      applySettings(res);
+      runOverview();
+    },
+    onError: () => {
+      // 错误已由 request 拦截器统一弹窗提示；这里禁用面板并以 Alert 展示原因
+      setSettings(null);
+      setOverview(null);
+      setSettingsError('监控设置接口请求失败（后端监控服务不可达），配置操作已禁用。');
+    },
+  });
+
+  const disabled = loading || !!settingsError || saving;
+
+  // DB 状态字段：overview/settings 均可能携带（含嵌套 db 对象），按序取第一个非空值。
+  const pickDbField = (keys: string[]): any => {
+    for (const obj of [overview, settings] as any[]) {
+      if (!obj || typeof obj !== 'object') continue;
+      for (const k of keys) {
+        if (obj[k] !== undefined && obj[k] !== null) return obj[k];
+      }
+      const db = obj.db || obj.database;
+      if (db && typeof db === 'object') {
+        for (const k of keys) {
+          if (db[k] !== undefined && db[k] !== null) return db[k];
+        }
+      }
+    }
+    return undefined;
+  };
+  const dbAvailable = pickDbField(['dbAvailable', 'available']);
+  const dbPath = pickDbField(['dbPath', 'path']);
+  const dbSizeBytes = pickDbField(['dbSizeBytes', 'dbSize', 'sizeBytes']);
+  const metricsRows = pickDbField(['metricsRows', 'metricRows']);
+  const accessLogRows = pickDbField(['accessLogRows', 'logRows']);
+  const connectionEventRows = pickDbField(['connectionEventRows', 'connectionRows']);
+  const lastCollectTs = pickDbField(['lastCollectTs', 'lastScrapeTs']);
+  const hasDbDetail = [dbPath, dbSizeBytes, metricsRows, accessLogRows, connectionEventRows, lastCollectTs].some((v) => v !== undefined);
+  const dbOk = dbAvailable === true || dbAvailable === 1 || dbAvailable === 'true';
+  const dbBad = dbAvailable === false || dbAvailable === 0 || dbAvailable === 'false';
+
+  const handleSave = async () => {
+    if (typeof metricsRetentionDays !== 'number' || !Number.isFinite(metricsRetentionDays) || metricsRetentionDays < 1) {
+      message.error('请输入有效的指标保留天数（不小于 1 的整数）');
+      return;
+    }
+    if (typeof logRetentionDays !== 'number' || !Number.isFinite(logRetentionDays) || logRetentionDays < 1) {
+      message.error('请输入有效的日志保留天数（不小于 1 的整数）');
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await putMonitorSettings({ source, metricsRetentionDays, logRetentionDays });
+      applySettings(res);
+      message.success('监控存储配置已保存');
+      runOverview(); // 保存后刷新 DB 状态展示
+    } catch (e) { /* 错误已由 request 拦截器统一弹窗提示 */ }
+    setSaving(false);
+  };
+
+  return (
+    <Spin spinning={loading}>
+      <SectionCard
+        title="监控存储"
+        description="配置监控数据来源与保留策略：native 为控制台内置采集 + SQLite 存储（挂载卷持久化，零外部依赖）；prometheus 回退外部 TSDB。"
+        extra={(
+          <Button
+            shape="circle"
+            size="small"
+            icon={<RedoOutlined />}
+            onClick={refresh}
+            disabled={loading}
+            aria-label="刷新监控存储状态"
+            title="刷新监控存储状态"
+          />
+        )}
+      >
+        {settingsError && (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginBottom: GAP }}
+            message="监控服务不可用"
+            description={settingsError}
+          />
+        )}
+        <Space wrap size={[8, 4]}>
+          <Tag color={settings?.source === 'prometheus' ? 'blue' : 'green'}>
+            数据来源：{settings?.source === 'prometheus' ? 'Prometheus（外部）' : 'native（SQLite）'}
+          </Tag>
+          {dbBad ? <Tag color="red">DB：异常</Tag> : dbOk ? <Tag color="green">DB：正常</Tag> : <Tag>DB：未知</Tag>}
+          <Tag>指标保留：{settings ? `${settings.metricsRetentionDays} 天` : '-'}</Tag>
+          <Tag>日志保留：{settings ? `${settings.logRetentionDays} 天` : '-'}</Tag>
+        </Space>
+        {hasDbDetail ? (
+          <div style={MONITOR_HINT_STYLE}>
+            DB 文件：{dbPath || '-'} ｜ 大小：{fmtBytes(dbSizeBytes)} ｜ 指标行数：{metricsRows ?? '-'} ｜ 访问日志行数：{accessLogRows ?? '-'} ｜ 连接事件行数：{connectionEventRows ?? '-'} ｜ 最近采集：{fmtEpoch(lastCollectTs)}
+          </div>
+        ) : (
+          <div style={MONITOR_HINT_STYLE}>DB 状态明细：接口未返回（overview 未提供 DB 字段）</div>
+        )}
+
+        <div style={MONITOR_ROW_STYLE}>
+          <div style={MONITOR_LABEL_STYLE}>数据来源（source）</div>
+          <Select
+            value={source}
+            onChange={(v: MonitorSource) => setSource(v)}
+            disabled={disabled}
+            style={{ width: '100%', maxWidth: 420 }}
+            options={[
+              { value: 'native', label: 'native（控制台内置 SQLite）' },
+              { value: 'prometheus', label: 'prometheus（外部 TSDB）' },
+            ]}
+          />
+          <div style={MONITOR_HINT_STYLE}>native：内置采集 + SQLite，零外部依赖；prometheus：外置 TSDB 回退（多副本 HA 部署建议）</div>
+        </div>
+        <div style={MONITOR_ROW_STYLE}>
+          <div style={MONITOR_LABEL_STYLE}>指标保留天数</div>
+          <InputNumber
+            value={metricsRetentionDays}
+            onChange={(v) => setMetricsRetentionDays(typeof v === 'number' ? v : null)}
+            disabled={disabled}
+            min={1}
+            max={3650}
+            precision={0}
+            addonAfter="天"
+            style={{ width: '100%', maxWidth: 420 }}
+          />
+          <div style={MONITOR_HINT_STYLE}>分钟桶指标（metrics_minute）保留天数，过期数据定期清理；默认 30 天</div>
+        </div>
+        <div style={MONITOR_ROW_STYLE}>
+          <div style={MONITOR_LABEL_STYLE}>日志保留天数</div>
+          <InputNumber
+            value={logRetentionDays}
+            onChange={(v) => setLogRetentionDays(typeof v === 'number' ? v : null)}
+            disabled={disabled}
+            min={1}
+            max={3650}
+            precision={0}
+            addonAfter="天"
+            style={{ width: '100%', maxWidth: 420 }}
+          />
+          <div style={MONITOR_HINT_STYLE}>访问日志（access_log）与连接事件（connection_event）保留天数；默认 7 天</div>
+        </div>
 
         <div style={{ marginTop: GAP, paddingTop: GAP, borderTop: '1px solid #f0f0f0', display: 'flex', justifyContent: 'flex-end' }}>
           <Button type="primary" loading={saving} disabled={disabled} onClick={handleSave}>
@@ -763,6 +976,11 @@ const SystemSettings: React.FC = () => {
             key: 'acme',
             label: '证书签发',
             children: <AcmeSettingsPanel />,
+          },
+          {
+            key: 'monitor',
+            label: '监控存储',
+            children: <MonitorStoragePanel />,
           },
         ]}
       />
