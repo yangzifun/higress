@@ -353,9 +353,10 @@ body {
   font-weight: 600;
 }
 
-/* 筛选行不显示「（可选）」标记（全局 optional 只作用于编辑表单） */
+/* 筛选行不显示「（可选）」标记（全局 optional 只作用于编辑表单）；
+   antd css-in-js 后置同特异性规则会覆盖，故用 !important。 */
 .hg-table-filter-row .ant-form-item-optional {
-  display: none;
+  display: none !important;
 }
 
 /* VulnHub 组件节奏：禁止卡中卡（内层卡透明节区）；卡内分区虚线；Tabs 48 */
