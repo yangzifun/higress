@@ -559,7 +559,6 @@ public class WafController {
         }
     }
 
-    /**
     private static boolean bool(Object o, boolean def) {
         return o instanceof Boolean ? (Boolean) o : def;
     }
