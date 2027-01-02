@@ -136,9 +136,14 @@ body {
   height: 100vh !important;
   z-index: 20;
 }
-/* ProLayout 在内容区渲染的空白占位顶栏（无 ant-pro-layout-header 类）→ 隐藏，消除重复顶栏 */
+/* ProLayout fixedHeader 的占位 spacer（无 ant-pro-layout-header 类）：保留其高度撑开内容，
+   但去除背景/边框/阴影，消除视觉上的“重复顶栏”（display:none 会使内容钻到固定顶栏下方） */
 .hg-with-sider .ant-layout-header:not(.ant-pro-layout-header) {
-  display: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  border: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 /* 宽表格（scroll.x）会经 grid/flex 子项 min-width:auto 撑破内容区 → 逐级 min-width:0，
    让表格在自身容器内横向滚动，而非撑出页面横向滚动条（waf/logs 实测溢出修复） */
