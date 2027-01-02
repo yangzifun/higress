@@ -1,20 +1,28 @@
-// 列表筛选统一放在表格头部（<thead> 内的首行），与列头一体呈现。
+// 列表筛选统一放在表格头部（<thead> 内首行，列名之上），与列头一体呈现。
 // 用法：<FilterTable filterBar={<Space>...</Space>} columns={...} dataSource={...} />
+//
+// 注意：筛选行单元格的 colSpan 必须等于表格实际列数（含展开列/选择列）。
+// 不能用固定的 colSpan={100}：在 table-layout: fixed 下，Chrome 会按 colSpan 参与列数计算，
+// 导致未显式指定 width 的列被压缩到几像素宽。
 import { Table } from 'antd';
 import React, { createContext, useContext } from 'react';
 
-const FilterContext = createContext<React.ReactNode>(null);
+interface FilterContextValue {
+  filterBar: React.ReactNode;
+  colSpan: number;
+}
+
+const FilterContext = createContext<FilterContextValue>({ filterBar: null, colSpan: 1 });
 
 // 稳定组件引用（模块级），避免筛选输入触发 header 重新挂载导致焦点/下拉丢失。
 const HeaderWrapper = ({ children, ...rest }: any) => {
-  const filterBar = useContext(FilterContext);
+  const { filterBar, colSpan } = useContext(FilterContext);
   return (
     <thead {...rest}>
-      {children}
       {filterBar ? (
         <tr className="hg-table-filter-row">
           <th
-            colSpan={100}
+            colSpan={colSpan}
             style={{
               padding: '8px 12px',
               background: '#fafafa',
@@ -29,20 +37,33 @@ const HeaderWrapper = ({ children, ...rest }: any) => {
           </th>
         </tr>
       ) : null}
+      {children}
     </thead>
   );
 };
 
-const FilterTable = ({ filterBar, components, ...rest }: any) => {
+// 统计叶子列数（兼容分组列）。
+const countLeafColumns = (columns: any[]): number => {
+  if (!Array.isArray(columns)) return 0;
+  return columns.reduce((sum, col) => {
+    if (!col || col.hidden) return sum;
+    if (Array.isArray(col.children)) return sum + countLeafColumns(col.children);
+    return sum + 1;
+  }, 0);
+};
+
+const FilterTable = ({ filterBar, components, columns, expandable, rowSelection, ...rest }: any) => {
   const mergedComponents = filterBar
     ? { ...(components || {}), header: { ...((components && components.header) || {}), wrapper: HeaderWrapper } }
     : components;
   if (!filterBar) {
-    return <Table components={mergedComponents} {...rest} />;
+    return <Table components={mergedComponents} columns={columns} expandable={expandable} rowSelection={rowSelection} {...rest} />;
   }
+  // antd 在存在 expandable / rowSelection 时会额外生成一列（展开图标列 / 勾选列），需计入 colSpan。
+  const colSpan = countLeafColumns(columns) + (expandable ? 1 : 0) + (rowSelection ? 1 : 0);
   return (
-    <FilterContext.Provider value={filterBar}>
-      <Table components={mergedComponents} {...rest} />
+    <FilterContext.Provider value={{ filterBar, colSpan }}>
+      <Table components={mergedComponents} columns={columns} expandable={expandable} rowSelection={rowSelection} {...rest} />
     </FilterContext.Provider>
   );
 };
