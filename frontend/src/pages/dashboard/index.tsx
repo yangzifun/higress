@@ -1,4 +1,4 @@
-import { Area, Column, Gauge, Line, Pie } from '@ant-design/charts';
+import { Area, Column, Line } from '@ant-design/charts';
 import {
   CloudOutlined,
   DatabaseOutlined,
@@ -7,7 +7,7 @@ import {
   StopOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Col, Empty, Row, Space, Spin, Tag, Typography } from 'antd';
+import { Alert, Button, Col, Empty, Row, Space, Spin, Tag } from 'antd';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { history } from 'ice';
@@ -151,11 +151,6 @@ const Dashboard: React.FC = () => {
     const timer = setInterval(load, 30000);
     return () => clearInterval(timer);
   }, [load]);
-
-  const pieData = (d.protoPie || []).filter((x: any) => x.value > 0);
-  const pieTotal = pieData.reduce((a: number, b: any) => a + b.value, 0);
-  const topProto = [...pieData].sort((a: any, b: any) => b.value - a.value)[0];
-  const topProtoStr = topProto && pieTotal ? ((topProto.value / pieTotal) * 100).toFixed(0) + '%' : '-';
 
   // Gateway status comes from the real readiness probe, not from metric availability,
   // so a Prometheus outage no longer produces a false "abnormal".
@@ -334,58 +329,6 @@ const Dashboard: React.FC = () => {
                   tooltip={{ formatter: (v: any) => ({ name: '请求数', value: fmtInt(v.count) }) }}
                 />
               ))}
-            </ChartCard>
-          </Col>
-        </Row>
-        <Row gutter={GUTTER} style={{ marginTop: GAP }} align="stretch">
-          <Col xs={24} md={12} lg={8}>
-            <ChartCard title="内存使用率（占限额）" description="容器内存占限额的百分比" style={{ height: '100%' }}>
-              {/* 无数据时 Empty 兜底（.hg-empty-chart 固定高 260）；区间/指针色走主题语义色 */}
-              {d.memRatio == null ? (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" className="hg-empty-chart" />
-              ) : (
-                <Gauge
-                  percent={(d.memRatio || 0) / 100}
-                  height={EMPTY_H.chart}
-                  range={{ color: [chartSem.success, chartSem.warning, chartSem.error] }}
-                  indicator={{ pointer: { style: { stroke: chartSem.accent } } }}
-                  statistic={{ title: { formatter: () => '内存' }, content: { formatter: () => fmtPct(d.memRatio) + '%' } }}
-                />
-              )}
-            </ChartCard>
-          </Col>
-          <Col xs={24} md={12} lg={8}>
-            <ChartCard
-              title="协议占比"
-              description={`当前请求速率中各协议占比${topProto ? ` · 主导协议 ${topProto.type} ${topProtoStr}` : ''}`}
-              style={{ height: '100%' }}
-            >
-              {chartOrEmpty(pieData, (
-                <Pie
-                  data={pieData}
-                  angleField="value"
-                  colorField="type"
-                  height={EMPTY_H.chart}
-                  radius={0.8}
-                  innerRadius={0.7}
-                  color={getChartPalette()}
-                  label={{ type: 'outer', formatter: (d: any) => `${d.type} ${trim((d.percent || 0) * 100, 1)}%` }}
-                  legend={{ position: 'bottom' }}
-                  statistic={{
-                    title: { formatter: () => '合计请求 (req/s)' },
-                    // 统计值字号走契约阶梯 20（§1.2：统计值 20–26），弃 22px 字面量
-                    content: { formatter: () => fmtRate(pieTotal), style: { fontSize: 20 } },
-                  }}
-                  interactions={[{ type: 'element-active' }]}
-                />
-              ))}
-            </ChartCard>
-          </Col>
-          <Col xs={24} md={12} lg={8}>
-            <ChartCard title="说明" style={{ height: '100%' }}>
-              <Typography.Paragraph type="secondary">
-                数据源：控制台原生监控（PostgreSQL 存储，采集网关 Envoy 指标与访问日志），流量地图为访问来源地理聚合。本面板为控制台内置页面，使用 antd + Ant Design Charts + ECharts 渲染，不依赖外部容器或 iframe。含流量/延迟/协议/上游后端/安全拦截/延迟分布/资源水位/流量地图。
-              </Typography.Paragraph>
             </ChartCard>
           </Col>
         </Row>
