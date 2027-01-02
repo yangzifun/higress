@@ -1,17 +1,18 @@
 import IconAction, { IconConfirmAction } from '@/components/IconAction';
 import SectionCard from '@/components/SectionCard';
 import { GAP, MODAL_W } from '@/components/tokens';
+import FilterTable from '@/components/FilterTable';
 import { ServiceSource, ServiceSourceTypes } from '@/interfaces/service-source';
 import { Service } from '@/interfaces/service';
 import { AlbTargetGroupPolicy, getTargetGroupPolicy, putTargetGroupPolicy } from '@/services/alb';
 import { getServiceSources, addServiceSource, updateServiceSource, deleteServiceSource } from '@/services/service-source';
 import { getGatewayServices } from '@/services';
-import { DeleteOutlined, EditOutlined, PlusOutlined, RedoOutlined, SettingOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, PlusOutlined, RedoOutlined, SearchOutlined, SettingOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Alert, Button, Col, Divider, Form, Input, InputNumber, Modal, Row, Select, Space, Switch, Table, Tag, Typography, message } from 'antd';
+import { Alert, Button, Col, Divider, Form, Input, InputNumber, Modal, Row, Select, Space, Switch, Tag, Typography, message } from 'antd';
 import { history } from 'ice';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 // 健康检查/会话/慢启动：通过后端 GET/PUT /v1/target-groups/{name}/policy 读写（见 services/alb.ts）。
@@ -96,6 +97,9 @@ const TargetGroup: React.FC = () => {
   const [form] = Form.useForm();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<ServiceSource | null>(null);
+  // 列表筛选：仅影响表格展示行，成员/策略/编辑/删除弹窗仍使用原始 sources。
+  const [keyword, setKeyword] = useState('');
+  const [typeFilter, setTypeFilter] = useState('');
   const { loading, data: sources, run } = useRequest(getServiceSources, { manual: true });
   const { data: services, run: runServices } = useRequest(getGatewayServices, { manual: true });
   const [policyMap, setPolicyMap] = useState<Record<string, TgPolicyState>>({});
@@ -154,6 +158,41 @@ const TargetGroup: React.FC = () => {
   const svcList: Service[] = Array.isArray(services) ? services : ((services as any)?.data || []);
   const membersOf = (src: ServiceSource) =>
     svcList.filter((s) => s.name === src.name || (s.name || '').startsWith(src.name + '.'));
+
+  // 类型筛选项：从当前数据去重，label 复用类型列的现有 t() 名称；未出现在数据中的类型不展示。
+  const typeOptions = useMemo(() => {
+    const opts: { value: string; label: string }[] = [{ value: '', label: '全部' }];
+    const seen: Record<string, boolean> = {};
+    (Array.isArray(sources) ? sources : []).forEach((src) => {
+      const key = src.type || '';
+      if (!key || seen[key]) {
+        return;
+      }
+      seen[key] = true;
+      const cfg = ServiceSourceTypes[key];
+      opts.push({ value: key, label: cfg?.i18n ? t(cfg.name) : (cfg?.name || key) });
+    });
+    return opts;
+  }, [sources, t]);
+
+  // 关键字匹配组名 name / domain / 成员服务名 membersOf(src)；类型匹配 type 字段值。
+  const filteredSources = useMemo(() => {
+    const kw = keyword.trim().toLowerCase();
+    return (Array.isArray(sources) ? sources : []).filter((src) => {
+      if (typeFilter && src.type !== typeFilter) {
+        return false;
+      }
+      if (!kw) {
+        return true;
+      }
+      const name = String(src.name || '').toLowerCase();
+      const domain = String(src.domain || '').toLowerCase();
+      if (name.includes(kw) || domain.includes(kw)) {
+        return true;
+      }
+      return membersOf(src).some((s) => String(s.name || '').toLowerCase().includes(kw));
+    });
+  }, [sources, keyword, typeFilter, svcList]);
 
   const fillPolicyForm = (p?: TgPolicy) => {
     policyForm.setFieldsValue({
@@ -362,7 +401,40 @@ const TargetGroup: React.FC = () => {
           </Space>
         }
       >
-        <Table loading={loading} dataSource={sources || []} rowKey="name" columns={columns} size="middle" pagination={false} locale={{ emptyText: '暂无数据' }} />
+        <FilterTable
+          loading={loading}
+          dataSource={filteredSources}
+          rowKey="name"
+          columns={columns}
+          size="middle"
+          pagination={false}
+          locale={{ emptyText: '暂无数据' }}
+          filterBar={(
+            <Space wrap size={8} style={{ padding: '8px 0' }}>
+              <Input
+                size="small"
+                allowClear
+                prefix={<SearchOutlined />}
+                placeholder="搜索组名 / 域名 / 成员"
+                aria-label="搜索组名 / 域名 / 成员"
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+                style={{ width: 240 }}
+              />
+              <Space size={6}>
+                <Typography.Text type="secondary" style={{ fontSize: 13 }}>类型</Typography.Text>
+                <Select
+                  size="small"
+                  aria-label="类型筛选"
+                  value={typeFilter}
+                  onChange={(value) => setTypeFilter(value || '')}
+                  options={typeOptions}
+                  style={{ width: 140 }}
+                />
+              </Space>
+            </Space>
+          )}
+        />
       </SectionCard>
 
       <Modal title={editing ? t('targetGroup.editTitle') : t('targetGroup.createTitle')} open={open} width={MODAL_W.form} onOk={submit} onCancel={() => setOpen(false)} destroyOnHidden>

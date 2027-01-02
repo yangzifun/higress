@@ -3,15 +3,16 @@
 import IconAction, { IconConfirmAction } from '@/components/IconAction';
 import SectionCard from '@/components/SectionCard';
 import { DRAWER_W, MODAL_W } from '@/components/tokens';
+import FilterTable from '@/components/FilterTable';
 import { TlsCertificate, TlsCertificateResponse } from '@/interfaces/tls-certificate';
 import { addTlsCertificate, deleteTlsCertificate, getCertContent, getGatewayDomains, getTlsCertificates, updateTlsCertificate } from '@/services';
 import { AcmeCaOption, AcmeJob, AcmeState, deleteAcmeJob, getAcmeJobs, getAcmeState, issueAcme, refreshAcmeDns, setAcmeAuto, setAcmeAutoIssue, setupAcme, verifyAcmeDns } from '@/services/acme';
-import { DeleteOutlined, DownOutlined, EditOutlined, ExclamationCircleOutlined, EyeOutlined, RedoOutlined } from '@ant-design/icons';
+import { DeleteOutlined, DownOutlined, EditOutlined, ExclamationCircleOutlined, EyeOutlined, RedoOutlined, SearchOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
 import { Alert, AutoComplete, Button, Collapse, ConfigProvider, Descriptions, Drawer, Dropdown, Empty, Input, Modal, Select, Space, Spin, Steps, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
 import dayjs from 'dayjs';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation, Trans } from 'react-i18next';
 import TlsCertificateForm from './components/TlsCertificateForm';
 
@@ -150,6 +151,22 @@ const getCertDomainList = (cert: TlsCertificate): string[] => (
     : String(cert.domains || '').split(',').map((s) => s.trim()).filter(Boolean)
 );
 
+// 统一证书列表筛选选项：状态按行状态标签归类（签发中优先，含续期中的证书行）；来源按 kind 区分上传/自动签发。
+const CERT_STATUS_FILTER_OPTIONS = [
+  { value: '', label: '全部' },
+  { value: '有效', label: '有效' },
+  { value: '即将过期', label: '即将过期' },
+  { value: '已过期', label: '已过期' },
+  { value: '签发中', label: '签发中' },
+  { value: '失败', label: '失败' },
+  { value: '已签发', label: '已签发' },
+];
+const CERT_SOURCE_FILTER_OPTIONS = [
+  { value: '', label: '全部' },
+  { value: '上传', label: '上传' },
+  { value: '自动签发', label: '自动签发' },
+];
+
 const TlsCertificateList: React.FC = () => {
   const { t } = useTranslation();
 
@@ -170,6 +187,10 @@ const TlsCertificateList: React.FC = () => {
   const [certContent, setCertContent] = useState<{ cert: string; key: string } | null>(null);
   const [certContentLoading, setCertContentLoading] = useState(false);
   const [certContentError, setCertContentError] = useState('');
+  // 统一证书列表筛选：仅影响表格展示行；详情/编辑/删除/展开/签发向导仍基于原始 mergedCertRows 与 record 数据。
+  const [keyword, setKeyword] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [sourceFilter, setSourceFilter] = useState('');
 
   const getTlsCertificateList = async (): Promise<TlsCertificateResponse> => (getTlsCertificates());
   const { loading, run, refresh } = useRequest(getTlsCertificateList, {
@@ -798,6 +819,61 @@ const TlsCertificateList: React.FC = () => {
     return certCa || '-';
   };
 
+  // 列表筛选用状态归类：kind pending/issuing 或关联续期任务 issuingJob → 签发中；kind error → 失败；
+  // kind acme-ok 且无证书 → 已签发；其余沿用列表状态标签（有效 / 即将过期 / 已过期）。
+  const getRowFilterStatus = (record: any): string => {
+    if (record.kind === 'pending' || record.kind === 'issuing' || record.issuingJob) {
+      return '签发中';
+    }
+    if (record.kind === 'error') {
+      return '失败';
+    }
+    if (record.kind === 'acme-ok' && !record.cert) {
+      return '已签发';
+    }
+    return getRowStatus(record).label;
+  };
+
+  // 列表筛选用关键字文本：名称 / 域名 / CA（展示值与原始值）/ 密钥类型，统一小写做包含匹配。
+  const getRowSearchText = (record: any): string => {
+    const job = record.job || record.issuingJob || record.okJob;
+    const cert = record.cert;
+    const ca = getRowCa(record);
+    return [
+      record.name,
+      record.domains,
+      ca === '-' ? '' : ca,
+      getRowKeyType(record),
+      cert && cert.ca,
+      cert && cert.keyType,
+      job && job.ca,
+      job && job.keyType,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+  };
+
+  // 过滤后的展示行：仅传给列表 Table；mergedCertRows 仍用于展开状态、详情与操作逻辑，互不影响。
+  const filteredCertRows = useMemo(() => {
+    const kw = keyword.trim().toLowerCase();
+    return mergedCertRows.filter((record) => {
+      if (statusFilter && getRowFilterStatus(record) !== statusFilter) {
+        return false;
+      }
+      if (sourceFilter) {
+        const sourceLabel = record.kind === 'upload' ? '上传' : '自动签发';
+        if (sourceLabel !== sourceFilter) {
+          return false;
+        }
+      }
+      if (!kw) {
+        return true;
+      }
+      return getRowSearchText(record).includes(kw);
+    });
+  }, [mergedCertRows, keyword, statusFilter, sourceFilter]);
+
   // 签发中（pending/issuing）行展开内容：代签 CNAME 解析引导（主机记录/记录值可复制），引导用户去 DNS 服务商添加。
   const renderIssuingDnsGuide = (job?: AcmeJob) => {
     const records = getJobDnsRecords(job);
@@ -1318,14 +1394,50 @@ const TlsCertificateList: React.FC = () => {
             </Space>
           }
         >
-          <Table
+          <FilterTable
             loading={loading}
-            dataSource={mergedCertRows}
+            dataSource={filteredCertRows}
             columns={certColumns}
             pagination={false}
             rowKey="key"
             size="middle"
             locale={{ emptyText: <Empty description="暂无证书" /> }}
+            filterBar={(
+              <Space wrap size={8} style={{ padding: '8px 0' }}>
+                <Input
+                  size="small"
+                  allowClear
+                  prefix={<SearchOutlined />}
+                  placeholder="搜索名称 / 域名 / CA / 类型"
+                  aria-label="搜索名称 / 域名 / CA / 类型"
+                  value={keyword}
+                  onChange={(e) => setKeyword(e.target.value)}
+                  style={{ width: 260 }}
+                />
+                <Space size={6}>
+                  <Typography.Text type="secondary" style={{ fontSize: 13 }}>状态</Typography.Text>
+                  <Select
+                    size="small"
+                    aria-label="状态筛选"
+                    value={statusFilter}
+                    onChange={(value) => setStatusFilter(value || '')}
+                    options={CERT_STATUS_FILTER_OPTIONS}
+                    style={{ width: 110 }}
+                  />
+                </Space>
+                <Space size={6}>
+                  <Typography.Text type="secondary" style={{ fontSize: 13 }}>来源</Typography.Text>
+                  <Select
+                    size="small"
+                    aria-label="来源筛选"
+                    value={sourceFilter}
+                    onChange={(value) => setSourceFilter(value || '')}
+                    options={CERT_SOURCE_FILTER_OPTIONS}
+                    style={{ width: 120 }}
+                  />
+                </Space>
+              </Space>
+            )}
             expandable={{
               expandedRowKeys,
               onExpand: (expanded, record) => setExpandedRowKeys((prev) => (expanded ? [...prev, record.key] : prev.filter((k) => k !== record.key))),

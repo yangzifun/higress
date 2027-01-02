@@ -10,6 +10,7 @@ const HeaderWrapper = ({ children, ...rest }: any) => {
   const filterBar = useContext(FilterContext);
   return (
     <thead {...rest}>
+      {children}
       {filterBar ? (
         <tr className="hg-table-filter-row">
           <th
@@ -28,7 +29,6 @@ const HeaderWrapper = ({ children, ...rest }: any) => {
           </th>
         </tr>
       ) : null}
-      {children}
     </thead>
   );
 };

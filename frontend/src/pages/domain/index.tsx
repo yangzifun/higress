@@ -3,6 +3,7 @@
 import IconAction from '@/components/IconAction';
 import SectionCard from '@/components/SectionCard';
 import { DRAWER_W, MODAL_W } from '@/components/tokens';
+import FilterTable from '@/components/FilterTable';
 import { DEFAULT_DOMAIN, Domain, DomainResponse, EnableHttpsValue, Protocol } from '@/interfaces/domain';
 import {
   addGatewayDomain,
@@ -12,11 +13,11 @@ import {
   getWasmPlugins,
   getDomainPluginInstances
 } from '@/services';
-import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, RedoOutlined, SettingOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, RedoOutlined, SearchOutlined, SettingOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Button, ConfigProvider, Drawer, Empty, message, Modal, Space, Table, Tag, Typography } from 'antd';
-import React, { useEffect, useRef, useState } from 'react';
+import { Button, ConfigProvider, Drawer, Empty, Input, message, Modal, Select, Space, Table, Tag, Typography } from 'antd';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation, Trans } from 'react-i18next';
 import DomainForm from './components/DomainForm';
 import { history } from 'ice';
@@ -86,6 +87,9 @@ const DomainList: React.FC = () => {
 
   const formRef = useRef(null);
   const [dataSource, setDataSource] = useState<Domain[]>([]);
+  // 列表筛选：仅影响表格展示行，原始 dataSource 与默认域名/展开/编辑/删除/策略逻辑保持不变。
+  const [keyword, setKeyword] = useState('');
+  const [protocolFilter, setProtocolFilter] = useState('');
   const [currentDomain, setCurrentDomain] = useState<Domain | null>();
   const [openDrawer, setOpenDrawer] = useState(false);
   const [openModal, setOpenModal] = useState(false);
@@ -150,6 +154,22 @@ const DomainList: React.FC = () => {
     run({});
     loadWasmPlugins();
   }, []);
+
+  // 关键字匹配域名 name / 证书 certIdentifier；协议 Select 的值为 http/https，record.protocol 为大写 HTTP/HTTPS，统一小写比较。
+  const filteredDataSource = useMemo(() => {
+    const kw = keyword.trim().toLowerCase();
+    return dataSource.filter((record) => {
+      if (protocolFilter && String(record.protocol || '').toLowerCase() !== protocolFilter) {
+        return false;
+      }
+      if (!kw) {
+        return true;
+      }
+      const name = String(record.name || '').toLowerCase();
+      const certIdentifier = String(record.certIdentifier || '').toLowerCase();
+      return name.includes(kw) || certIdentifier.includes(kw);
+    });
+  }, [dataSource, keyword, protocolFilter]);
 
   i18n.on('languageChanged', () => {
     loadWasmPlugins();
@@ -275,13 +295,42 @@ const DomainList: React.FC = () => {
             </Space>
           }
         >
-          <Table
+          <FilterTable
             loading={loading}
-            dataSource={dataSource}
+            dataSource={filteredDataSource}
             columns={columns}
             pagination={false}
             size="middle"
             locale={{ emptyText: <Empty description="暂无域名" /> }}
+            filterBar={(
+              <Space wrap size={8} style={{ padding: '8px 0' }}>
+                <Input
+                  size="small"
+                  allowClear
+                  prefix={<SearchOutlined />}
+                  placeholder="搜索域名 / 证书"
+                  aria-label="搜索域名 / 证书"
+                  value={keyword}
+                  onChange={(e) => setKeyword(e.target.value)}
+                  style={{ width: 220 }}
+                />
+                <Space size={6}>
+                  <Typography.Text type="secondary" style={{ fontSize: 13 }}>协议</Typography.Text>
+                  <Select
+                    size="small"
+                    aria-label="协议筛选"
+                    value={protocolFilter}
+                    onChange={(value) => setProtocolFilter(value || '')}
+                    options={[
+                      { value: '', label: '全部' },
+                      { value: 'http', label: 'HTTP' },
+                      { value: 'https', label: 'HTTPS' },
+                    ]}
+                    style={{ width: 110 }}
+                  />
+                </Space>
+              </Space>
+            )}
             expandable={{
               expandedRowKeys: expandedKeys,
               onExpand: async (expanded, record) => {

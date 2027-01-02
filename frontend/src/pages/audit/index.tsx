@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Empty, Select, Space, Table, Tag, Typography } from 'antd';
+import { Button, Empty, Select, Space, Tag, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import dayjs from 'dayjs';
 import { useTranslation } from 'react-i18next';
+import FilterTable from '@/components/FilterTable';
 import SectionCard from '@/components/SectionCard';
 import { GAP } from '@/components/tokens';
 import { AuditRecord, getAuditLogs } from '@/services/ops';
@@ -125,13 +126,13 @@ const Audit: React.FC = () => {
           </Button>
         }
       >
-        <Table
+        <FilterTable
           rowKey={(r, idx) => [r.time, r.user, r.method, r.path, idx].join('|')}
           loading={loading}
           columns={columns}
           dataSource={filtered}
           size="middle"
-          title={() => (
+          filterBar={(
             <Space wrap size={8} style={{ padding: '8px 0' }}>
               <Text>{t('audit.methodFilter')}</Text>
               <Select

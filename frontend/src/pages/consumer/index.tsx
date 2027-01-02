@@ -1,6 +1,7 @@
 /* eslint-disable */
 // @ts-nocheck
 import CreatedSecretModal, { SecretEntry } from '@/components/CreatedSecretModal';
+import FilterTable from '@/components/FilterTable';
 import IconAction from '@/components/IconAction';
 import SectionCard from '@/components/SectionCard';
 import { DRAWER_W, MODAL_W } from '@/components/tokens';
@@ -10,7 +11,7 @@ import { redactForLog } from '@/utils/redact-secrets';
 import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, RedoOutlined, SearchOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Button, ConfigProvider, Drawer, Empty, Input, message, Modal, Space, Table, Tag } from 'antd';
+import { Button, ConfigProvider, Drawer, Empty, Input, message, Modal, Space, Tag } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import ConsumerForm from './components/ConsumerForm';
@@ -231,12 +232,12 @@ const ConsumerList: React.FC = () => {
             </Space>
           }
         >
-          <Table
+          <FilterTable
             loading={loading}
             dataSource={dataSource}
             columns={columns}
             size="middle"
-            title={() => (
+            filterBar={(
               <Space wrap size={8} style={{ padding: '8px 0' }}>
                 <Input
                   size="small"

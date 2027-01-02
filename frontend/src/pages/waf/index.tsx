@@ -1,10 +1,11 @@
-import { SafetyOutlined, ThunderboltOutlined, FileProtectOutlined, StopOutlined, ExperimentOutlined, ReloadOutlined, FileTextOutlined, DashboardOutlined, CheckCircleOutlined } from '@ant-design/icons';
-import { Alert, Button, Col, Divider, Empty, Input, InputNumber, message, Radio, Row, Select, Space, Switch, Table, Tag, Typography } from 'antd';
+import { SafetyOutlined, ThunderboltOutlined, FileProtectOutlined, StopOutlined, ExperimentOutlined, ReloadOutlined, FileTextOutlined, DashboardOutlined, CheckCircleOutlined, SearchOutlined } from '@ant-design/icons';
+import { Alert, Button, Col, Divider, Empty, Input, InputNumber, message, Radio, Row, Select, Space, Switch, Tag, Typography } from 'antd';
 import { Column } from '@ant-design/charts';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { PageContainer } from '@ant-design/pro-components';
 import { useTranslation } from 'react-i18next';
 import ChartCard from '@/components/ChartCard';
+import FilterTable from '@/components/FilterTable';
 import SectionCard from '@/components/SectionCard';
 import StatCard from '@/components/StatCard';
 import IconAction from '@/components/IconAction';
@@ -98,6 +99,9 @@ const Waf: React.FC = () => {
   const [testResult, setTestResult] = useState<{ status: number; blocked: boolean } | null>(null);
   const [logs, setLogs] = useState<WafLogEntry[]>([]);
   const [logsLoading, setLogsLoading] = useState(false);
+  // 拦截明细筛选：关键字（host/path/route/method）与方法（全部/GET/POST/PUT/DELETE/其它）
+  const [logKeyword, setLogKeyword] = useState('');
+  const [logMethod, setLogMethod] = useState('all');
   const [topWindow, setTopWindow] = useState<WafTopWindow>('1h');
   const [top, setTop] = useState<WafTopEntry[]>([]);
   const [topLoading, setTopLoading] = useState(false);
@@ -186,6 +190,22 @@ const Waf: React.FC = () => {
   }, []);
 
   const rateExceeded = alertThreshold > 0 && (stats.rate ?? 0) > alertThreshold;
+
+  // 拦截明细筛选：关键字不区分大小写匹配 host/path/route/method；方法筛选中其余方法归为「其它」
+  const filteredLogs = useMemo(() => {
+    const kw = logKeyword.trim().toLowerCase();
+    return logs.filter((r) => {
+      if (kw) {
+        const hit = [r.host, r.path, r.route, r.method].some((v) => String(v || '').toLowerCase().includes(kw));
+        if (!hit) return false;
+      }
+      if (logMethod === 'all') return true;
+      const m = (r.method || '').trim().toUpperCase();
+      if (logMethod === 'other') return !['GET', 'POST', 'PUT', 'DELETE'].includes(m);
+      return m === logMethod;
+    });
+  }, [logs, logKeyword, logMethod]);
+  const hasLogFilter = logKeyword.trim() !== '' || logMethod !== 'all';
 
   // 按服务聚合（跨集群求和）并按拦截次数降序，供 Top 柱状图展示
   const topByService = useMemo(() => {
@@ -433,14 +453,43 @@ const Waf: React.FC = () => {
 
       <SectionCard title="拦截明细" description="近期 WAF 拦截日志明细" style={{ marginTop: GAP }}
         extra={<Button icon={<ReloadOutlined />} loading={logsLoading} onClick={loadLogs}>刷新</Button>}>
-        <Table<WafLogEntry>
+        <FilterTable
           rowKey={(r, i) => `${r.time || ''}-${r.path || ''}-${i}`}
           size="small"
           loading={logsLoading}
-          dataSource={logs}
+          dataSource={filteredLogs}
           pagination={{ pageSize: 10, showSizeChanger: false }}
           scroll={{ x: 1040 }}
-          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无拦截日志" /> }}
+          filterBar={(
+            <Space wrap size={8} style={{ padding: '8px 0' }}>
+              <Input
+                size="small"
+                allowClear
+                prefix={<SearchOutlined />}
+                placeholder="搜索 Host / 路径 / 路由 / 方法"
+                aria-label="搜索 Host、路径、路由或方法"
+                value={logKeyword}
+                onChange={(e) => setLogKeyword(e.target.value)}
+                style={{ width: 240 }}
+              />
+              <span>方法</span>
+              <Select
+                size="small"
+                value={logMethod}
+                onChange={(v) => setLogMethod(v)}
+                style={{ width: 120 }}
+                options={[
+                  { value: 'all', label: '全部' },
+                  { value: 'GET', label: 'GET' },
+                  { value: 'POST', label: 'POST' },
+                  { value: 'PUT', label: 'PUT' },
+                  { value: 'DELETE', label: 'DELETE' },
+                  { value: 'other', label: '其它' },
+                ]}
+              />
+            </Space>
+          )}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={hasLogFilter ? '暂无匹配的拦截日志' : '暂无拦截日志'} /> }}
           columns={[
             { title: '时间', dataIndex: 'time', key: 'time', width: 180, render: (v: string) => v || '-' },
             { title: 'Host', dataIndex: 'host', key: 'host', width: 180, ellipsis: true, render: (v: string) => v || '-' },

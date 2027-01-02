@@ -19,6 +19,7 @@ interface Props {
   onOpen: (v: Object) => void;
   onEdit?: (v: WasmPluginData) => void;
   onDelete?: (v: string) => void;
+  keyword?: string;
 }
 
 export interface ListRef {
@@ -27,7 +28,7 @@ export interface ListRef {
 
 const PluginList = forwardRef((props: Props, ref) => {
   const { t } = useTranslation();
-  const { data, onOpen, onEdit, onDelete } = props;
+  const { data, onOpen, onEdit, onDelete, keyword } = props;
   const [searchParams] = useSearchParams();
 
   const type = searchParams.get('type') || '';
@@ -40,6 +41,27 @@ const PluginList = forwardRef((props: Props, ref) => {
   };
 
   const [pluginList, setPluginList] = useState<WasmPluginData[]>([]);
+  const trimmedKeyword = (keyword || '').trim();
+
+  // 按插件 title / name / description 过滤展示的插件；仅影响展示，不改动启用、配置、删除等业务逻辑。
+  const filteredPluginList = useMemo(() => {
+    const kw = trimmedKeyword.toLowerCase();
+    if (!kw) return pluginList;
+    return pluginList.filter((plugin) => {
+      const searchable = [
+        getI18nValue(plugin, 'title'),
+        plugin.title,
+        plugin.name,
+        plugin.key,
+        getI18nValue(plugin, 'description'),
+        plugin.description,
+      ]
+        .filter((v) => typeof v === 'string')
+        .join(' ')
+        .toLowerCase();
+      return searchable.includes(kw);
+    });
+  }, [pluginList, trimmedKeyword]);
 
   const { loading, run: loadWasmPlugins } = useRequest(() => {
     return getWasmPlugins(i18n.language);
@@ -268,7 +290,7 @@ const PluginList = forwardRef((props: Props, ref) => {
 
   const categoryList = useMemo(() => {
     return categoryKeys.map(key => {
-      const count = pluginList.filter(p => (p.category || 'custom') === key).length;
+      const count = filteredPluginList.filter(p => (p.category || 'custom') === key).length;
       return {
         key,
         // PluginCategory renders `label` directly as a ReactNode; cast to satisfy its legacy string type.
@@ -292,13 +314,14 @@ const PluginList = forwardRef((props: Props, ref) => {
         ) as unknown as string,
       };
     });
-  }, [categoryKeys, t, pluginList]);
+  }, [categoryKeys, t, filteredPluginList]);
 
   return (
     <PluginCategory
-      pluginList={pluginList}
+      pluginList={filteredPluginList}
       renderPluginItem={renderPluginItem}
       categoryList={categoryList}
+      emptyText={trimmedKeyword ? `未找到匹配「${trimmedKeyword}」的插件` : undefined}
     />
   );
 });

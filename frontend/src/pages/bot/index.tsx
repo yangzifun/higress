@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Button, Drawer, Form, Input, InputNumber, Select, Space, Switch, Table, Tag, Tooltip, message } from 'antd';
-import { DeleteOutlined, EditOutlined, PlusOutlined, RedoOutlined } from '@ant-design/icons';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Button, Drawer, Form, Input, InputNumber, Select, Space, Switch, Tag, Tooltip, message } from 'antd';
+import { DeleteOutlined, EditOutlined, PlusOutlined, RedoOutlined, SearchOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
+import FilterTable from '@/components/FilterTable';
 import IconAction, { IconConfirmAction } from '@/components/IconAction';
 import SectionCard from '@/components/SectionCard';
 import { DRAWER_W, GAP } from '@/components/tokens';
@@ -48,6 +49,9 @@ const Bot: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingDomain, setEditingDomain] = useState<string | null>(null); // null = 新增
+  // 列表筛选：关键字（匹配域名）与启用状态（全部/启用/停用）
+  const [keyword, setKeyword] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -171,6 +175,18 @@ const Bot: React.FC = () => {
     .filter((d) => configuredDomains.indexOf(d) === -1)
     .map((d) => ({ value: d, label: d }));
 
+  // 列表筛选：关键字匹配域名，状态匹配 row.enabled；新增域名候选仍基于全量 rows
+  const filteredRows = useMemo(() => {
+    const kw = keyword.trim().toLowerCase();
+    return rows.filter((r) => {
+      if (kw && !r.domain.toLowerCase().includes(kw)) return false;
+      if (statusFilter === 'enabled') return r.enabled;
+      if (statusFilter === 'disabled') return !r.enabled;
+      return true;
+    });
+  }, [rows, keyword, statusFilter]);
+  const hasRowFilter = keyword.trim() !== '' || statusFilter !== 'all';
+
   const columns = [
     { title: '域名', dataIndex: 'domain', key: 'domain', render: (v: string) => <strong>{v}</strong> },
     {
@@ -220,14 +236,40 @@ const Bot: React.FC = () => {
           </Space>
         )}
       >
-        <Table
+        <FilterTable
           rowKey="domain"
           loading={loading}
           columns={columns}
-          dataSource={rows}
+          dataSource={filteredRows}
           size="middle"
           pagination={false}
-          locale={{ emptyText: '暂无域名配置，点击「新增域名配置」开始' }}
+          filterBar={(
+            <Space wrap size={8} style={{ padding: '8px 0' }}>
+              <Input
+                size="small"
+                allowClear
+                prefix={<SearchOutlined />}
+                placeholder="搜索域名"
+                aria-label="搜索域名"
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+                style={{ width: 200 }}
+              />
+              <span>状态</span>
+              <Select
+                size="small"
+                value={statusFilter}
+                onChange={(v) => setStatusFilter(v)}
+                style={{ width: 120 }}
+                options={[
+                  { value: 'all', label: '全部' },
+                  { value: 'enabled', label: '启用' },
+                  { value: 'disabled', label: '停用' },
+                ]}
+              />
+            </Space>
+          )}
+          locale={{ emptyText: hasRowFilter ? '无匹配的域名配置' : '暂无域名配置，点击「新增域名配置」开始' }}
         />
       </SectionCard>
       <Drawer

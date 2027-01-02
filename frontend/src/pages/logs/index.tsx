@@ -1,9 +1,10 @@
 import { DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Button, Empty, Form, Input, InputNumber, Select, Space, Table, Tabs, Tag } from 'antd';
+import { Button, Empty, Form, Input, InputNumber, Select, Space, Tabs, Tag } from 'antd';
 import dayjs from 'dayjs';
 import React, { useCallback, useEffect, useState } from 'react';
+import FilterTable from '@/components/FilterTable';
 import SectionCard from '@/components/SectionCard';
 import { GAP } from '@/components/tokens';
 import { ConnectionEvent, getMonitorConnections } from '@/services/monitor';
@@ -162,8 +163,8 @@ const Logs: React.FC = () => {
                   </Space>
                 }
               >
-                <Table<AccessLogEntry>
-                  title={() => (
+                <FilterTable
+                  filterBar={(
                     <Form
                       form={form}
                       layout="inline"
@@ -230,8 +231,8 @@ const Logs: React.FC = () => {
                   </Space>
                 }
               >
-                <Table<ConnectionEvent>
-                  title={() => (
+                <FilterTable
+                  filterBar={(
                     <Form
                       form={connForm}
                       layout="inline"

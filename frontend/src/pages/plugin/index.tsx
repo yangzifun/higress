@@ -4,7 +4,7 @@ import { getAiRoute } from '@/services/ai-route';
 import { ArrowLeftOutlined, RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Button, Col, Row, Spin, Typography, message } from 'antd';
+import { Button, Col, Input, Row, Spin, Typography, message } from 'antd';
 import { history, useSearchParams } from 'ice';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -25,6 +25,7 @@ export default function RouteConfig() {
   const [routeDetail, setRouteDetail] = useState<object | null>();
   const [aiRouteDetail, setAiRouteDetail] = useState<object | null>();
   const [searchParams] = useSearchParams();
+  const [keyword, setKeyword] = useState('');
 
   const wasmFormRef = useRef<WasmFormRef>();
   const listRef = useRef<ListRef>();
@@ -144,7 +145,18 @@ export default function RouteConfig() {
                   {t('plugins.addPlugin')}
                 </Button>
               </Col>
-              <Col span={20} style={{ textAlign: 'right' }}>
+              <Col span={14} style={{ display: 'flex', alignItems: 'center' }}>
+                <Input.Search
+                  size="small"
+                  allowClear
+                  value={keyword}
+                  onChange={(e) => setKeyword(e.target.value)}
+                  placeholder="搜索插件名称、标识或描述"
+                  aria-label="搜索插件"
+                  style={{ width: '100%', maxWidth: 360 }}
+                />
+              </Col>
+              <Col span={6} style={{ textAlign: 'right' }}>
                 <Button
                   icon={<RedoOutlined />}
                   onClick={() => {
@@ -160,6 +172,7 @@ export default function RouteConfig() {
             ref={listRef}
             onEdit={onEdit}
             onDelete={onDelete}
+            keyword={keyword}
           />
           <PluginDrawer pluginDrawerRef={pluginDrawerRef} routeDetail={routeDetail} aiRouteDetail={aiRouteDetail} onSuccess={init} />
           <WasmPluginDrawer ref={wasmFormRef} onSubmit={onSubmitWasm} />

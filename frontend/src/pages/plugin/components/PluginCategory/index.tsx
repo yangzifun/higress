@@ -16,11 +16,12 @@ interface Props {
   pluginList: WasmPluginData[];
   renderPluginItem: (item: WasmPluginData) => React.ReactNode;
   categoryList: CategoryItem[];
+  emptyText?: React.ReactNode;
 }
 
 const PluginCategory = (props: Props) => {
   const { t } = useTranslation();
-  const { pluginList, renderPluginItem, categoryList = [] } = props;
+  const { pluginList, renderPluginItem, categoryList = [], emptyText } = props;
 
   // Group plugins by category
   const groupedPlugins = useMemo(() => {
@@ -36,9 +37,15 @@ const PluginCategory = (props: Props) => {
     return grouped;
   }, [pluginList, categoryList]);
 
+  // 仅保留有匹配插件的分类：分类下无匹配插件时隐藏，全部无匹配时展示空态。
+  const visibleCategories = useMemo(
+    () => categoryList.filter(category => (groupedPlugins[category.key] || []).length > 0),
+    [categoryList, groupedPlugins],
+  );
+
   return (
     <div className={styles.categoryContainer}>
-      {categoryList.length > 0 ? (
+      {visibleCategories.length > 0 ? (
         <Collapse
           defaultActiveKey={categoryList.map(item => item.key)}
           ghost
@@ -51,38 +58,33 @@ const PluginCategory = (props: Props) => {
             />
           )}
         >
-          {categoryList.map(category => {
-            if (groupedPlugins[category.key] && groupedPlugins[category.key].length > 0) {
-              return (
-                <Panel
-                  key={category.key}
-                  header={
-                    <span
-                      style={{
-                        fontWeight: 500,
-                        fontSize: '15px',
-                        color: 'rgba(0, 0, 0, 0.85)',
-                      }}
-                    >
-                      {category.label}
-                    </span>
-                  }
-                  className={styles.categoryPanel}
+          {visibleCategories.map(category => (
+            <Panel
+              key={category.key}
+              header={
+                <span
+                  style={{
+                    fontWeight: 500,
+                    fontSize: '15px',
+                    color: 'rgba(0, 0, 0, 0.85)',
+                  }}
                 >
-                  <div className={styles.categoryContent}>
-                    <Row gutter={[20, 20]}>
-                      {groupedPlugins[category.key].map(item => renderPluginItem(item))}
-                    </Row>
-                  </div>
-                </Panel>
-              );
-            }
-            return null;
-          })}
+                  {category.label}
+                </span>
+              }
+              className={styles.categoryPanel}
+            >
+              <div className={styles.categoryContent}>
+                <Row gutter={[20, 20]}>
+                  {groupedPlugins[category.key].map(item => renderPluginItem(item))}
+                </Row>
+              </div>
+            </Panel>
+          ))}
         </Collapse>
       ) : (
         <div className={styles.emptyCategory}>
-          <Empty description={t('plugins.noPlugins')} />
+          <Empty description={emptyText ?? t('plugins.noPlugins')} />
         </div>
       )}
     </div>

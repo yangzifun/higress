@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
-import { Alert, Button, Input, Space, Table, Tag, Typography, Upload, message } from 'antd';
+import React, { useMemo, useState } from 'react';
+import { Alert, Button, Input, Space, Tag, Typography, Upload, message } from 'antd';
 import { DownloadOutlined, UploadOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import dayjs from 'dayjs';
 import { useTranslation } from 'react-i18next';
+import FilterTable from '@/components/FilterTable';
 import SectionCard from '@/components/SectionCard';
 import { GAP } from '@/components/tokens';
 import { exportOpsBundle, importOpsBundle, OpsImportFailure, OpsImportResult } from '@/services/ops';
@@ -21,6 +22,7 @@ const Iac: React.FC = () => {
   const [importing, setImporting] = useState(false);
   const [bundle, setBundle] = useState('');
   const [result, setResult] = useState<OpsImportResult | null>(null);
+  const [failedKeyword, setFailedKeyword] = useState('');
 
   const doExport = async () => {
     setExporting(true);
@@ -52,6 +54,7 @@ const Iac: React.FC = () => {
     reader.onload = () => {
       setBundle(typeof reader.result === 'string' ? reader.result : '');
       setResult(null);
+      setFailedKeyword('');
     };
     reader.onerror = () => message.error(t('iac.readFileError'));
     reader.readAsText(file);
@@ -68,6 +71,7 @@ const Iac: React.FC = () => {
       const res = await importOpsBundle(bundle);
       const data: OpsImportResult = res || {};
       setResult(data);
+      setFailedKeyword('');
       const failedCount = Array.isArray(data.failed) ? data.failed.length : 0;
       const successCount = typeof data.success === 'number' ? data.success : 0;
       const totalCount = typeof data.total === 'number' ? data.total : successCount + failedCount;
@@ -83,6 +87,17 @@ const Iac: React.FC = () => {
   };
 
   const failedList: OpsImportFailure[] = result && Array.isArray(result.failed) ? result.failed : [];
+  const filteredFailedList = useMemo(() => {
+    const kw = failedKeyword.trim().toLowerCase();
+    if (!kw) return failedList;
+    return failedList.filter((item) =>
+      [item.kind, item.name, item.reason]
+        .filter((v) => typeof v === 'string')
+        .join(' ')
+        .toLowerCase()
+        .includes(kw),
+    );
+  }, [failedList, failedKeyword]);
   const successCount = result && typeof result.success === 'number' ? result.success : 0;
   const totalCount = result
     ? (typeof result.total === 'number' ? result.total : successCount + failedList.length)
@@ -136,6 +151,7 @@ const Iac: React.FC = () => {
               onChange={(e) => {
                 setBundle(e.target.value);
                 setResult(null);
+                setFailedKeyword('');
               }}
               placeholder={t('iac.importPlaceholder')}
               style={{ fontFamily: 'monospace' }}
@@ -161,13 +177,32 @@ const Iac: React.FC = () => {
               {failedList.length > 0 && (
                 <div style={{ marginTop: 12 }}>
                   <Text strong>{t('iac.failedTitle')}</Text>
-                  <Table
+                  <FilterTable
                     style={{ marginTop: 8 }}
                     size="middle"
                     rowKey={(r, idx) => `${r.kind || ''}-${r.name || ''}-${idx}`}
                     columns={failedColumns}
-                    dataSource={failedList}
+                    dataSource={filteredFailedList}
                     pagination={false}
+                    locale={failedKeyword.trim() ? { emptyText: '没有匹配的失败明细' } : undefined}
+                    filterBar={
+                      <Space size={8} wrap>
+                        <Input
+                          size="small"
+                          allowClear
+                          aria-label="搜索失败明细"
+                          placeholder="搜索类型 / 名称 / 原因"
+                          value={failedKeyword}
+                          onChange={(e) => setFailedKeyword(e.target.value)}
+                          style={{ width: 240 }}
+                        />
+                        {failedKeyword.trim() ? (
+                          <Text type="secondary">
+                            匹配 {filteredFailedList.length} / {failedList.length} 条
+                          </Text>
+                        ) : null}
+                      </Space>
+                    }
                   />
                 </div>
               )}

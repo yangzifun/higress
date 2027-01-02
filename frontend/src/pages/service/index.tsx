@@ -1,3 +1,4 @@
+import FilterTable from '@/components/FilterTable';
 import SectionCard from '@/components/SectionCard';
 import { OptionItem } from '@/interfaces/common';
 import { Service, serviceToString } from '@/interfaces/service';
@@ -5,7 +6,7 @@ import { getGatewayServices } from '@/services';
 import { RedoOutlined, SearchOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Button, ConfigProvider, Empty, Form, Input, Select, Space, Table, Tag } from 'antd';
+import { Button, ConfigProvider, Empty, Form, Input, Select, Space, Tag } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -128,13 +129,13 @@ const ServiceList: React.FC = () => {
             />
           }
         >
-          <Table
+          <FilterTable
             loading={loading || isLoading}
             dataSource={dataSource}
             columns={columns}
             size="middle"
             locale={{ emptyText: <Empty description="暂无服务" /> }}
-            title={() => (
+            filterBar={(
               <Form form={form} layout="inline">
                 <Space wrap size={8} style={{ padding: '8px 0' }}>
                   <Form.Item

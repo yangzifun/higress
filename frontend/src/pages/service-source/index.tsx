@@ -1,6 +1,7 @@
 /* eslint-disable */
 // @ts-nocheck
 import IconAction, { IconConfirmAction } from '@/components/IconAction';
+import FilterTable from '@/components/FilterTable';
 import SectionCard from '@/components/SectionCard';
 import { DRAWER_W, GAP, MODAL_W } from '@/components/tokens';
 import { Mode } from '@/interfaces/config';
@@ -462,14 +463,14 @@ const SourceList: React.FC = () => {
             </Space>
           }
         >
-          <Table
+          <FilterTable
             loading={loading}
             dataSource={filteredDataSource}
             columns={columns}
             size="middle"
             pagination={false}
             locale={{ emptyText: <Empty description="暂无服务来源" /> }}
-            title={() => (
+            filterBar={(
               <Space wrap size={8} style={{ padding: '8px 0' }}>
                 <Input
                   size="small"

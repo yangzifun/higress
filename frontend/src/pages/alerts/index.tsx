@@ -5,12 +5,14 @@ import {
   EditOutlined,
   PlusOutlined,
   ReloadOutlined,
+  SearchOutlined,
   StopOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Col, Empty, Form, Input, InputNumber, Modal, Row, Select, Space, Switch, Table, Tag, Typography, message } from 'antd';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, Button, Col, Empty, Form, Input, InputNumber, Modal, Row, Select, Space, Switch, Tag, Typography, message } from 'antd';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PageContainer } from '@ant-design/pro-components';
+import FilterTable from '@/components/FilterTable';
 import SectionCard from '@/components/SectionCard';
 import { GAP, MODAL_W } from '@/components/tokens';
 import IconAction, { IconConfirmAction } from '@/components/IconAction';
@@ -122,6 +124,9 @@ const Alerts: React.FC = () => {
   const [notifyError, setNotifyError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<AlertRule | null>(null);
+  // 列表筛选：关键字（匹配规则名称）与状态（全部/启用/停用/已触发）
+  const [keyword, setKeyword] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
   const [form] = Form.useForm();
   // /v1/metrics/stats 可用性：null=未探测，true/false=探测结果（不可用后不再重复探测）
   const statsApiOk = useRef<boolean | null>(null);
@@ -205,6 +210,20 @@ const Alerts: React.FC = () => {
     // 仅在触发集合变化时评估新触发；webhook/stats 取变化当次的最新值
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [triggeredKey]);
+
+  // 列表筛选：关键字匹配规则名称；状态口径与「状态」列一致（已触发优先，其余按启用/停用划分）
+  const filteredRules = useMemo(() => {
+    const kw = keyword.trim().toLowerCase();
+    const triggered = new Set(triggeredKey ? triggeredKey.split(',') : []);
+    return rules.filter((r) => {
+      if (kw && !r.name.toLowerCase().includes(kw)) return false;
+      if (statusFilter === 'triggered') return triggered.has(r.id);
+      if (statusFilter === 'enabled') return r.enabled && !triggered.has(r.id);
+      if (statusFilter === 'disabled') return !r.enabled;
+      return true;
+    });
+  }, [rules, keyword, statusFilter, triggeredKey]);
+  const hasRuleFilter = keyword.trim() !== '' || statusFilter !== 'all';
 
   const testWebhook = async () => {
     const url = (webhook.url || '').trim();
@@ -303,13 +322,40 @@ const Alerts: React.FC = () => {
           </Space>
         }
       >
-        <Table<AlertRule>
+        <FilterTable
           rowKey="id"
           size="middle"
-          dataSource={rules}
+          dataSource={filteredRules}
           pagination={false}
+          filterBar={(
+            <Space wrap size={8} style={{ padding: '8px 0' }}>
+              <Input
+                size="small"
+                allowClear
+                prefix={<SearchOutlined />}
+                placeholder="搜索规则名称"
+                aria-label="搜索规则名称"
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+                style={{ width: 200 }}
+              />
+              <span>状态</span>
+              <Select
+                size="small"
+                value={statusFilter}
+                onChange={(v) => setStatusFilter(v)}
+                style={{ width: 120 }}
+                options={[
+                  { value: 'all', label: '全部' },
+                  { value: 'enabled', label: '启用' },
+                  { value: 'disabled', label: '停用' },
+                  { value: 'triggered', label: '已触发' },
+                ]}
+              />
+            </Space>
+          )}
           onRow={(r) => ({ style: triggeredIds.has(r.id) ? { background: '#fff1f0' } : {} })}
-          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无告警规则，点击右上角新建规则" /> }}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={hasRuleFilter ? '无匹配的告警规则' : '暂无告警规则，点击右上角新建规则'} /> }}
           columns={[
             { title: '名称', dataIndex: 'name', key: 'name', ellipsis: true },
             { title: '指标', dataIndex: 'metric', key: 'metric', width: 120, render: (v: MetricKey) => <Tag color="blue">{METRIC_META[v] ? METRIC_META[v].label : v}</Tag> },

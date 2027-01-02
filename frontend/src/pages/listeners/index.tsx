@@ -1,5 +1,6 @@
 import ChartCard from '@/components/ChartCard';
 import IconAction from '@/components/IconAction';
+import SectionCard from '@/components/SectionCard';
 import { EnableHttpsValue, Protocol } from '@/interfaces/domain';
 import { Route, upstreamServiceToString } from '@/interfaces/route';
 import { TlsCertificate } from '@/interfaces/tls-certificate';
@@ -8,9 +9,9 @@ import { AlbConnectionSettings, AlbListenerTls, AlbListenerTlsPayload, AlbListen
 import { ArrowRightOutlined, DeleteOutlined, FieldTimeOutlined, PlusOutlined, RedoOutlined, SettingOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Alert, Button, Form, InputNumber, Modal, Select, Space, Switch, Table, Tag, Typography, message } from 'antd';
+import { Alert, Button, Empty, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Typography, message } from 'antd';
 import { history } from 'ice';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 // A listener = an enabled service endpoint (protocol + port). Traffic reaches backends via forwarding rules.
@@ -194,6 +195,11 @@ const ListenerList: React.FC = () => {
   const [xffSaving, setXffSaving] = useState(false);
   const [xffMeta, setXffMeta] = useState<AlbListenerXff | null>(null);
   const [xffForm] = Form.useForm();
+
+  // ---- 监听列表头部筛选（仅影响展示，不改动 listeners 数据与既有操作） ----
+  const [protocolFilter, setProtocolFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [keyword, setKeyword] = useState('');
 
   useEffect(() => {
     getConnectionSettings().then((r) => { if (r) setConnMeta(r); }).catch(() => {});
@@ -448,6 +454,17 @@ const ListenerList: React.FC = () => {
   };
   const routesForDomain = (name: string) => routes.filter((r) => (r.domains || []).includes(name));
 
+  const filteredListeners = useMemo(() => {
+    const kw = keyword.trim().toLowerCase();
+    return listeners.filter((l) => {
+      if (protocolFilter !== 'all' && l.protocol !== protocolFilter) return false;
+      if (statusFilter === 'enabled' && !l.enabled) return false;
+      if (statusFilter === 'disabled' && l.enabled) return false;
+      if (kw && !`${l.port} ${l.protocol}`.toLowerCase().includes(kw)) return false;
+      return true;
+    });
+  }, [listeners, protocolFilter, statusFilter, keyword]);
+
   const addListener = async () => {
     const v = await form.validateFields();
     if (listeners.some((l) => l.port === v.port && l.protocol === v.protocol)) {
@@ -545,51 +562,101 @@ const ListenerList: React.FC = () => {
           </Form>
         </ChartCard>
 
-        {listeners.map((l) => {
-          const entry = tlsMap[listenerKey(l)];
-          const policy = entry?.policy;
-          return (
-            <ChartCard
-              key={`${l.protocol}-${l.port}`}
-              title={`${l.protocol} :${l.port}`}
-              description={t('listeners.mappingDesc')}
-              extra={
-                <Space>
-                  <Button icon={<SettingOutlined />} onClick={() => openTlsModal(l)}>TLS/协议设置</Button>
-                  <Switch checked={l.enabled} onChange={(v) => toggleListener(l.port, l.protocol, v)} />
-                  <Button icon={<RedoOutlined />} onClick={() => { run(); runRoutes(); fetchTlsEntries().then(applyTlsEntries); }} />
-                  <Button danger icon={<DeleteOutlined />} onClick={() => removeListener(l.port, l.protocol)}>{t('listeners.remove')}</Button>
-                </Space>
-              }
-            >
-              {policy && (
-                <Space size={[4, 4]} wrap style={{ marginBottom: 8 }}>
-                  {l.protocol === Protocol.https && <Tag color="purple">TLS ≥ {policy.tlsMinVersion === 'TLSv1_3' ? '1.3' : '1.2'}</Tag>}
-                  {policy.hsts && <Tag color="green">HSTS</Tag>}
-                  {policy.http2 && <Tag color="blue">HTTP/2</Tag>}
-                  {policy.http3 && <Tag color="geekblue">HTTP/3</Tag>}
-                  {policy.mtlsEnabled && <Tag color="orange">mTLS{policy.caSecret ? `（CA: ${policy.caSecret}）` : ''}</Tag>}
-                  {entry?.source === 'api'
-                    ? <Tag color="cyan" title={entry?.backendSource ? `配置来源：${entry.backendSource}` : undefined}>服务端</Tag>
-                    : <Tag color="warning" title={entry?.message}>本地兜底 · 网关级生效需部署配置</Tag>}
-                </Space>
-              )}
-              <Table
-                loading={loading}
-                dataSource={domainsFor(l)}
-                rowKey="name"
-                columns={domainColumns(l)}
-                size="middle"
-                pagination={false}
-                expandable={{
-                  expandedRowRender: (d) => (
-                    <Table dataSource={routesForDomain(d.name)} rowKey="name" columns={backendColumns} size="small" pagination={false} locale={{ emptyText: t('listeners.noBackend') }} />
-                  ),
-                }}
+        <SectionCard
+          title="监听列表"
+          extra={
+            <Space size={8} wrap>
+              <Select
+                size="small"
+                aria-label="按协议筛选监听"
+                value={protocolFilter}
+                onChange={setProtocolFilter}
+                style={{ width: 100 }}
+                options={[
+                  { value: 'all', label: '全部' },
+                  { value: Protocol.http, label: 'HTTP' },
+                  { value: Protocol.https, label: 'HTTPS' },
+                ]}
               />
-            </ChartCard>
-          );
-        })}
+              <Input
+                size="small"
+                allowClear
+                aria-label="搜索监听"
+                placeholder="搜索端口/协议"
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+                style={{ width: 160 }}
+              />
+              <Select
+                size="small"
+                aria-label="按状态筛选监听"
+                value={statusFilter}
+                onChange={setStatusFilter}
+                style={{ width: 100 }}
+                options={[
+                  { value: 'all', label: '全部' },
+                  { value: 'enabled', label: '启用' },
+                  { value: 'disabled', label: '停用' },
+                ]}
+              />
+            </Space>
+          }
+        >
+          {filteredListeners.length > 0 ? (
+            <Space direction="vertical" size={12} style={{ width: '100%' }}>
+              {filteredListeners.map((l) => {
+                const entry = tlsMap[listenerKey(l)];
+                const policy = entry?.policy;
+                return (
+                  <ChartCard
+                    key={`${l.protocol}-${l.port}`}
+                    title={`${l.protocol} :${l.port}`}
+                    description={t('listeners.mappingDesc')}
+                    extra={
+                      <Space>
+                        <Button icon={<SettingOutlined />} onClick={() => openTlsModal(l)}>TLS/协议设置</Button>
+                        <Switch checked={l.enabled} onChange={(v) => toggleListener(l.port, l.protocol, v)} />
+                        <Button icon={<RedoOutlined />} onClick={() => { run(); runRoutes(); fetchTlsEntries().then(applyTlsEntries); }} />
+                        <Button danger icon={<DeleteOutlined />} onClick={() => removeListener(l.port, l.protocol)}>{t('listeners.remove')}</Button>
+                      </Space>
+                    }
+                  >
+                    {policy && (
+                      <Space size={[4, 4]} wrap style={{ marginBottom: 8 }}>
+                        {l.protocol === Protocol.https && <Tag color="purple">TLS ≥ {policy.tlsMinVersion === 'TLSv1_3' ? '1.3' : '1.2'}</Tag>}
+                        {policy.hsts && <Tag color="green">HSTS</Tag>}
+                        {policy.http2 && <Tag color="blue">HTTP/2</Tag>}
+                        {policy.http3 && <Tag color="geekblue">HTTP/3</Tag>}
+                        {policy.mtlsEnabled && <Tag color="orange">mTLS{policy.caSecret ? `（CA: ${policy.caSecret}）` : ''}</Tag>}
+                        {entry?.source === 'api'
+                          ? <Tag color="cyan" title={entry?.backendSource ? `配置来源：${entry.backendSource}` : undefined}>服务端</Tag>
+                          : <Tag color="warning" title={entry?.message}>本地兜底 · 网关级生效需部署配置</Tag>}
+                      </Space>
+                    )}
+                    <Table
+                      loading={loading}
+                      dataSource={domainsFor(l)}
+                      rowKey="name"
+                      columns={domainColumns(l)}
+                      size="middle"
+                      pagination={false}
+                      expandable={{
+                        expandedRowRender: (d) => (
+                          <Table dataSource={routesForDomain(d.name)} rowKey="name" columns={backendColumns} size="small" pagination={false} locale={{ emptyText: t('listeners.noBackend') }} />
+                        ),
+                      }}
+                    />
+                  </ChartCard>
+                );
+              })}
+            </Space>
+          ) : (
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description={listeners.length === 0 ? '暂无监听' : '没有匹配的监听'}
+            />
+          )}
+        </SectionCard>
 
         <Typography.Text type="secondary">{t('listeners.selectHint')}</Typography.Text>
         <Typography.Text type="secondary">{t('listeners.note')}</Typography.Text>
