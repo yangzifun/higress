@@ -158,10 +158,10 @@ export default function Layout() {
         fixSiderbar
         fixedHeader
         collapsedButtonRender={false}
-        menuHeaderRender={(logoDom, titleDom) => (
+        menuHeaderRender={(logoDom) => (
           <div className="hg-sider-logo">
             {logoDom}
-            <span className="hg-sider-logo-name">{titleDom}</span>
+            <span className="hg-sider-logo-name">ALB 控制台</span>
           </div>
         )}
         headerTitleRender={false}
