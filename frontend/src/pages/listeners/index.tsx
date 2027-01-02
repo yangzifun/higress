@@ -5,7 +5,7 @@ import { EnableHttpsValue, Protocol } from '@/interfaces/domain';
 import { Route, upstreamServiceToString } from '@/interfaces/route';
 import { TlsCertificate } from '@/interfaces/tls-certificate';
 import { getGatewayDomains, getGatewayRoutes, getTlsCertificates } from '@/services';
-import { AlbConnectionSettings, AlbListenerTls, AlbListenerTlsPayload, AlbListenerXff, AlbListenerXffPayload, getConnectionSettings, getListenerTls, getListenerXff, putConnectionSettings, putListenerTls, putListenerXff } from '@/services/alb';
+import { AlbConnectionSettings, AlbEsaRealIp, AlbListenerTls, AlbListenerTlsPayload, AlbListenerXff, AlbListenerXffPayload, getConnectionSettings, getEsaRealIp, getListenerTls, getListenerXff, putConnectionSettings, putEsaRealIp, putListenerTls, putListenerXff } from '@/services/alb';
 import { ArrowRightOutlined, DeleteOutlined, FieldTimeOutlined, PlusOutlined, RedoOutlined, SettingOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
@@ -196,6 +196,13 @@ const ListenerList: React.FC = () => {
   const [xffMeta, setXffMeta] = useState<AlbListenerXff | null>(null);
   const [xffForm] = Form.useForm();
 
+  // ---- ESA 真实客户端 IP 识别（前置 CDN/ESA 场景） ----
+  const [esaOpen, setEsaOpen] = useState(false);
+  const [esaLoading, setEsaLoading] = useState(false);
+  const [esaSaving, setEsaSaving] = useState(false);
+  const [esaMeta, setEsaMeta] = useState<AlbEsaRealIp | null>(null);
+  const [esaForm] = Form.useForm();
+
   // ---- 监听列表头部筛选（仅影响展示，不改动 listeners 数据与既有操作） ----
   const [protocolFilter, setProtocolFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -204,6 +211,7 @@ const ListenerList: React.FC = () => {
   useEffect(() => {
     getConnectionSettings().then((r) => { if (r) setConnMeta(r); }).catch(() => {});
     getListenerXff().then((r) => { if (r) setXffMeta(r); }).catch(() => {});
+    getEsaRealIp().then((r) => { if (r) setEsaMeta(r); }).catch(() => {});
   }, []);
 
   const openConnModal = async () => {
@@ -302,6 +310,49 @@ const ListenerList: React.FC = () => {
       message.error('保存失败，请重试。');
     }
     setXffSaving(false);
+  };
+
+  const openEsaModal = async () => {
+    setEsaOpen(true);
+    esaForm.resetFields();
+    setEsaLoading(true);
+    try {
+      const res = await getEsaRealIp();
+      if (res) {
+        setEsaMeta(res);
+        esaForm.setFieldsValue({ enabled: !!res.enabled, headerName: res.headerName || 'ali-real-client-ip' });
+      } else {
+        setEsaMeta(null);
+        esaForm.setFieldsValue({ enabled: false, headerName: 'ali-real-client-ip' });
+      }
+    } catch (e) {
+      setEsaMeta(null);
+      esaForm.setFieldsValue({ enabled: false, headerName: 'ali-real-client-ip' });
+    }
+    setEsaLoading(false);
+  };
+
+  const saveEsaSettings = async () => {
+    const v = await esaForm.validateFields();
+    if (!esaMeta) {
+      message.error('ESA 真实 IP 接口不可用，请先部署最新后端。');
+      return;
+    }
+    setEsaSaving(true);
+    try {
+      const res = await putEsaRealIp({ enabled: !!v.enabled, headerName: (v.headerName || '').trim() || 'ali-real-client-ip' });
+      if (res && res.writable !== false) {
+        setEsaMeta(res);
+        setEsaOpen(false);
+        message.success('ESA 真实 IP 识别已保存，全局生效。');
+      } else {
+        setEsaMeta(res);
+        message.warning(res?.message || (res ? '后端不可写，配置未生效。' : 'ESA 真实 IP 接口不可用（404），配置未生效。'));
+      }
+    } catch (e) {
+      message.error('保存失败，请重试。');
+    }
+    setEsaSaving(false);
   };
 
   useEffect(() => { run(); runRoutes(); }, []);
@@ -557,6 +608,16 @@ const ListenerList: React.FC = () => {
                   {xffMeta.enabled && xffMeta.insertClientIp && <Tag color="geekblue">X-Client-IP</Tag>}
                   {xffMeta.enabled && xffMeta.insertTrueIp && <Tag color="purple">X-True-IP</Tag>}
                 </Space>
+              </Form.Item>
+            )}
+            <Form.Item>
+              <Button icon={<FieldTimeOutlined />} onClick={openEsaModal}>ESA 真实 IP</Button>
+            </Form.Item>
+            {esaMeta && esaMeta.enabled && (
+              <Form.Item>
+                <Tag color="green" title={esaMeta.source ? `配置来源：${esaMeta.source}` : undefined}>
+                  ESA 真实 IP · {esaMeta.headerName}
+                </Tag>
               </Form.Item>
             )}
           </Form>
@@ -841,6 +902,50 @@ const ListenerList: React.FC = () => {
           </Form.Item>
           <Form.Item name="insertTrueIp" label="插入 X-True-IP（直连建连 IP）" valuePropName="checked" initialValue={false}>
             <Switch />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title="ESA 真实客户端 IP 识别（全局 · 前置 CDN/ESA）"
+        open={esaOpen}
+        onOk={saveEsaSettings}
+        onCancel={() => setEsaOpen(false)}
+        okText="保存"
+        cancelText="取消"
+        confirmLoading={esaSaving}
+        okButtonProps={{ disabled: esaLoading || !esaMeta || esaMeta.writable === false }}
+      >
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="浏览器与网关之间存在阿里云 ESA/CDN 时，用于识别 ESA 传递的访客真实 IP。"
+          description="开启后在 HTTP 过滤器链最前插入 Lua 过滤器：当配置头携带合法 IP 时，重写 x-envoy-external-address 与 X-Forwarded-For 为该 IP，geo-ip / WAF / 限流 / X-Client-IP 注入随之识别真实访客；访问日志客户端 IP 同步切换为该头解析值。无该头的请求保持原有 XFF 行为。"
+        />
+        {!esaLoading && !esaMeta && (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginBottom: 12 }}
+            message="ESA 真实 IP 接口不可用（404）：后端尚未提供 /v1/listeners/esa-realip 端点，保存已禁用，请先部署最新后端。"
+          />
+        )}
+        {esaMeta?.writable === false && (
+          <Alert type="warning" showIcon style={{ marginBottom: 12 }} message={esaMeta.message || '后端不可写，保存已禁用。'} />
+        )}
+        <Form form={esaForm} layout="vertical">
+          <Form.Item name="enabled" label="开启 ESA 真实 IP 识别" valuePropName="checked" initialValue={false}>
+            <Switch />
+          </Form.Item>
+          <Form.Item
+            name="headerName"
+            label="ESA 真实 IP 请求头"
+            tooltip="ESA 控制台「回源请求头」中携带访客 IP 的头名称，默认 ali-real-client-ip"
+            initialValue="ali-real-client-ip"
+            rules={[{ required: true, pattern: /^[A-Za-z0-9-]{1,64}$/, message: '仅允许字母/数字/连字符，1-64 位' }]}
+          >
+            <Input placeholder="ali-real-client-ip" style={{ width: 280 }} />
           </Form.Item>
         </Form>
       </Modal>

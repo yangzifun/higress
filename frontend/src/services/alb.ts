@@ -285,3 +285,40 @@ export const putListenerXff = (
     })
     .then((res: any) => (is404Response(res) ? null : (res as AlbListenerXff)));
 };
+
+// ---- ESA（阿里云边缘安全加速）真实客户端 IP 识别 ----
+// 后端契约：GET/PUT /v1/listeners/esa-realip
+// 响应体：{ enabled, headerName, accessLogPatched, writable, message, source }
+// 浏览器与网关之间存在 ESA/CDN 时，TCP 对端为 ESA 边缘节点；ESA 通过请求头（默认 ali-real-client-ip）
+// 传递访客真实 IP。开启后后端在 HTTP 过滤器链最前插入 Lua 过滤器，用该头重写
+// x-envoy-external-address / X-Forwarded-For，并把解析出的客户端 IP 发布为 x-real-client-ip，
+// 使 geo-ip / WAF / 限流 / XFF 头注入 / 访问日志均识别 ESA 访客 IP；无该头的请求保持原 XFF 行为。
+
+export interface AlbEsaRealIp {
+  enabled: boolean;
+  headerName: string;
+  accessLogPatched?: boolean;
+  writable?: boolean;
+  message?: string | null;
+  source?: string | null;
+}
+
+export type AlbEsaRealIpPayload = Pick<AlbEsaRealIp, 'enabled' | 'headerName'>;
+
+export const getEsaRealIp = (): Promise<AlbEsaRealIp | null> => {
+  return request
+    .get<any, any>('/v1/listeners/esa-realip', {
+      validateStatus: (s: number) => (s >= 200 && s < 300) || s === 404,
+    })
+    .then((res: any) => (is404Response(res) ? null : (res as AlbEsaRealIp)));
+};
+
+export const putEsaRealIp = (
+  payload: AlbEsaRealIpPayload,
+): Promise<AlbEsaRealIp | null> => {
+  return request
+    .put<any, any>('/v1/listeners/esa-realip', payload, {
+      validateStatus: (s: number) => (s >= 200 && s < 300) || s === 404,
+    })
+    .then((res: any) => (is404Response(res) ? null : (res as AlbEsaRealIp)));
+};
