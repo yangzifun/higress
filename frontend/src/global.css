@@ -353,6 +353,30 @@ body {
   font-weight: 600;
 }
 
+/* VulnHub 组件节奏：禁止卡中卡（内层卡透明节区）；卡内分区虚线；Tabs 48 */
+.hg-glass-card .hg-glass-card,
+.hg-glass-card .ant-card {
+  background: transparent;
+  background-image: none;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: none;
+}
+.hg-glass-card .ant-divider-horizontal {
+  border-block-start-color: var(--hg-glass-border);
+}
+.ant-tabs-top > .ant-tabs-nav,
+.ant-tabs-top > div > .ant-tabs-nav {
+  min-height: 48px;
+  margin-bottom: 12px;
+}
+:root[data-hg-theme='glass'] .ant-tabs-top > .ant-tabs-nav,
+:root[data-hg-theme='compact'] .ant-tabs-top > .ant-tabs-nav {
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+}
+
 /* 页脚 */
 .ant-pro-layout .ant-pro-layout-footer {
   padding: 12px 0 16px;

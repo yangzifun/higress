@@ -187,6 +187,9 @@ export const glassLightTheme: ThemeConfig = {
     },
     Tag: { defaultBg: 'rgba(15, 23, 42, 0.05)', defaultColor: '#33415a' },
     Tooltip: { colorBgSpotlight: 'rgba(23, 30, 44, 0.92)' },
+    Form: { labelColor: '#1f2329', itemMarginBottom: 20 },
+    List: { itemPadding: '12px 0' },
+    Drawer: { colorBgElevated: 'rgba(255, 255, 255, 0.88)' },
   },
 };
 

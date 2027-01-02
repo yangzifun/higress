@@ -141,6 +141,7 @@ export default function Layout() {
       locale={antdLocale}
       theme={themeConfig}
       {...(isGlass ? glassComponentClassNames : {})}
+      form={{ requiredMark: 'optional', layout: 'vertical' }}
     >
       <ProLayout
         {...defaultProps}

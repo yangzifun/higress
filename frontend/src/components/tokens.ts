@@ -8,4 +8,5 @@ export const FILTER_PAD = 8; // Table title 筛选行内边距
 export const TITLE_SIZE = 16; // 卡头字号（VulnHub 16/600）
 export const DESC_COLOR = 'var(--hg-text-muted)';
 export const MODAL_W = { form: 520, complex: 640, detail: 720 };
-export const DRAWER_W = { form: 560, complex: 720 };
+// VulnHub Drawer 宽度档：sm 520 / 默认 720 / wide 920
+export const DRAWER_W = { form: 520, complex: 720, wide: 920 };
