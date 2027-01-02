@@ -349,7 +349,7 @@ const Dashboard: React.FC = () => {
         </Row>
         <Row gutter={[GAP, GAP]} style={{ marginTop: GAP }} align="stretch">
           <Col span={24}>
-            <ChartCard title="流量地图" description="按请求来源聚合的省份 / 国家分布 · 60s 自动刷新" style={{ height: '100%' }}>
+            <ChartCard title="流量地图" description="按请求来源聚合的省份 / 国家分布 · 中国 / 全球双视图 · 60s 自动刷新" style={{ height: '100%' }}>
               <TrafficMap />
             </ChartCard>
           </Col>

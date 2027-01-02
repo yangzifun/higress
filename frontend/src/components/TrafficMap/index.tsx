@@ -1,14 +1,17 @@
-import { Empty, List, Spin, Tag, Typography } from 'antd';
+import { Empty, List, Segmented, Spin, Tag, Typography } from 'antd';
 import * as echarts from 'echarts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getTrafficGeo, GeoItem, TrafficGeo } from '@/services/geo';
+import WORLD_NAME_MAP from './worldNameMap';
 
-// 流量地图：按省份着色的中国地图（ECharts map）+ 省份/国家 Top5 列表。
-// 底图 geoJSON 懒加载失败或无省份数据时降级为横向条形 Top10；自管 60s 刷新。
+// 流量地图：中国视图按省份着色、全球视图按国家/地区着色（ECharts map）+ 省份/国家 Top5 列表。
+// 底图 geoJSON 懒加载失败或无对应维度数据时降级为横向条形 Top10；自管 60s 刷新。
 
 const GEO_JSON_URL = 'https://geo.datav.aliyun.com/areas_v3/bound/100000_full.json';
 // 内置底图优先（离线可用），CDN 仅作兜底。
 const LOCAL_GEO_JSON_URL = '/geo/china.json';
+const WORLD_JSON_URL = 'https://cdn.jsdelivr.net/npm/echarts@4.9.0/map/json/world.json';
+const LOCAL_WORLD_JSON_URL = '/geo/world.json';
 const REFRESH_MS = 60000;
 const GEO_LIMIT = 2000;
 
@@ -22,20 +25,34 @@ const normalizeProvince = (name: string): string =>
     .replace(/省$/, '')
     .replace(/市$/, '');
 
+// 国家名归一化：全角括号转半角 + 常见别名，对齐世界底图改写后的中文简称。
+const COUNTRY_ALIASES: Record<string, string> = {
+  阿联酋: '阿拉伯联合酋长国',
+  东蒂汶: '东帝汶',
+};
+// 非国家/地区取值（geo-ip 对未知/私网地址的输出），不参与地图着色，仍保留在 Top5 列表。
+const NON_COUNTRY_NAMES = new Set(['None', '内网IP', '未知', '']);
+const normalizeCountry = (name: string): string => {
+  const n = (name || '').trim().replace(/（/g, '(').replace(/）/g, ')');
+  return COUNTRY_ALIASES[n] || n;
+};
+
 // 模块级缓存：geoJSON 只拉取并注册一次；失败时清空以便下次挂载重试。
 let chinaMapPromise: Promise<Record<string, string> | null> | null = null;
+let worldMapPromise: Promise<boolean> | null = null;
+
+const fetchGeoJson = (url: string, signal: AbortSignal) =>
+  fetch(url, { signal }).then((res) => {
+    if (!res.ok) throw new Error(`geoJSON HTTP ${res.status}`);
+    return res.json();
+  });
 
 function loadChinaMap(): Promise<Record<string, string> | null> {
   if (!chinaMapPromise) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15000);
-    const fetchJson = (url: string) =>
-      fetch(url, { signal: controller.signal }).then((res) => {
-        if (!res.ok) throw new Error(`geoJSON HTTP ${res.status}`);
-        return res.json();
-      });
-    chinaMapPromise = fetchJson(LOCAL_GEO_JSON_URL)
-      .catch(() => fetchJson(GEO_JSON_URL))
+    chinaMapPromise = fetchGeoJson(LOCAL_GEO_JSON_URL, controller.signal)
+      .catch(() => fetchGeoJson(GEO_JSON_URL, controller.signal))
       .then((json: any) => {
         if (!json || !Array.isArray(json.features) || json.features.length === 0) {
           throw new Error('geoJSON 格式异常');
@@ -60,28 +77,64 @@ function loadChinaMap(): Promise<Record<string, string> | null> {
   return chinaMapPromise;
 }
 
+function loadWorldMap(): Promise<boolean> {
+  if (!worldMapPromise) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    worldMapPromise = fetchGeoJson(LOCAL_WORLD_JSON_URL, controller.signal)
+      .catch(() => fetchGeoJson(WORLD_JSON_URL, controller.signal))
+      .then((json: any) => {
+        if (!json || !Array.isArray(json.features) || json.features.length === 0) {
+          throw new Error('geoJSON 格式异常');
+        }
+        // 注册前把英文国名改写为中文简称：数据/tooltip 直接用后端中文国名匹配，
+        // 也规避 ECharts nameMap 在 world 地图上的标签偏移问题。
+        json.features.forEach((f: any) => {
+          const en = f && f.properties && f.properties.name;
+          if (typeof en === 'string' && WORLD_NAME_MAP[en]) {
+            f.properties.name = WORLD_NAME_MAP[en];
+          }
+        });
+        echarts.registerMap('world', json);
+        return true;
+      })
+      .catch(() => {
+        worldMapPromise = null;
+        return false;
+      })
+      .finally(() => clearTimeout(timer));
+  }
+  return worldMapPromise;
+}
+
+const MAP_VISUAL_RANGE = ['#e6f4ff', '#bae0ff', '#69b1ff', '#1677ff', '#0958d9'];
+
+const buildVisualMap = (max: number) => ({
+  type: 'piecewise' as const,
+  min: 0,
+  max,
+  splitNumber: 5,
+  left: 12,
+  bottom: 12,
+  text: ['高', '低'],
+  textStyle: { color: '#8a94a6', fontSize: 11 },
+  inRange: { color: MAP_VISUAL_RANGE },
+});
+
+const buildMapTooltip = () => ({
+  trigger: 'item' as const,
+  formatter: (p: any) => {
+    const v = p && typeof p.value === 'number' && Number.isFinite(p.value) ? p.value : 0;
+    return `${p.name}<br/>请求数：${v.toLocaleString()}`;
+  },
+});
+
 const buildMapOption = (items: GeoItem[], nameMap: Record<string, string>): echarts.EChartsOption => {
   const max = items.reduce((m, x) => Math.max(m, x.value), 0) || 1;
   return {
     animation: false,
-    tooltip: {
-      trigger: 'item',
-      formatter: (p: any) => {
-        const v = p && typeof p.value === 'number' && Number.isFinite(p.value) ? p.value : 0;
-        return `${p.name}<br/>请求数：${v.toLocaleString()}`;
-      },
-    },
-    visualMap: {
-      type: 'piecewise',
-      min: 0,
-      max,
-      splitNumber: 5,
-      left: 12,
-      bottom: 12,
-      text: ['高', '低'],
-      textStyle: { color: '#8a94a6', fontSize: 11 },
-      inRange: { color: ['#e6f4ff', '#bae0ff', '#69b1ff', '#1677ff', '#0958d9'] },
-    },
+    tooltip: buildMapTooltip(),
+    visualMap: buildVisualMap(max),
     series: [
       {
         type: 'map',
@@ -98,6 +151,38 @@ const buildMapOption = (items: GeoItem[], nameMap: Record<string, string>): echa
           name: nameMap[normalizeProvince(x.name)] || nameMap[x.name] || x.name,
           value: x.value,
         })),
+      },
+    ],
+  };
+};
+
+const buildWorldMapOption = (items: GeoItem[]): echarts.EChartsOption => {
+  // 过滤 None/内网IP 等非国家取值；同名归一化后合并计数。
+  const merged = new Map<string, number>();
+  items.forEach((x) => {
+    if (!x.name || NON_COUNTRY_NAMES.has(x.name.trim())) return;
+    const name = normalizeCountry(x.name);
+    merged.set(name, (merged.get(name) || 0) + (Number(x.value) || 0));
+  });
+  const data = Array.from(merged, ([name, value]) => ({ name, value }));
+  const max = data.reduce((m, x) => Math.max(m, x.value), 0) || 1;
+  return {
+    animation: false,
+    tooltip: buildMapTooltip(),
+    visualMap: buildVisualMap(max),
+    series: [
+      {
+        type: 'map',
+        map: 'world',
+        roam: false,
+        label: { show: false },
+        itemStyle: { areaColor: '#f0f5ff', borderColor: '#ffffff', borderWidth: 0.5 },
+        emphasis: {
+          // 世界地图跨日期线国家（俄罗斯/美国等）emphasis 标签中心易偏移，统一用 tooltip 展示。
+          label: { show: false },
+          itemStyle: { areaColor: '#faad14' },
+        },
+        data,
       },
     ],
   };
@@ -152,12 +237,17 @@ const buildBarOption = (items: GeoItem[], dimLabel: string): echarts.EChartsOpti
   };
 };
 
+type MapView = 'china' | 'world';
+
 const TrafficMap = () => {
   const [loading, setLoading] = useState(true);
   const [geo, setGeo] = useState<TrafficGeo | null>(null);
   const [failed, setFailed] = useState(false); // geo 接口失败
+  const [view, setView] = useState<MapView>('china');
   const [mapReady, setMapReady] = useState(false); // 中国底图注册成功
-  const [mapFailed, setMapFailed] = useState(false); // 底图加载失败 → 条形降级
+  const [mapFailed, setMapFailed] = useState(false); // 中国底图加载失败 → 条形降级
+  const [worldReady, setWorldReady] = useState(false); // 世界底图注册成功
+  const [worldFailed, setWorldFailed] = useState(false); // 世界底图加载失败 → 条形降级
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
   const nameMapRef = useRef<Record<string, string>>({});
@@ -181,7 +271,7 @@ const TrafficMap = () => {
     return () => clearInterval(timer);
   }, [load]);
 
-  // 懒加载中国 geoJSON（模块级缓存，失败降级为条形图）
+  // 懒加载中国/世界 geoJSON（模块级缓存，失败降级为条形图）；两张底图都预加载，切换视图无需等待。
   useEffect(() => {
     let cancelled = false;
     loadChinaMap().then((nameMap) => {
@@ -191,6 +281,14 @@ const TrafficMap = () => {
         setMapReady(true);
       } else {
         setMapFailed(true);
+      }
+    });
+    loadWorldMap().then((ok) => {
+      if (cancelled) return;
+      if (ok) {
+        setWorldReady(true);
+      } else {
+        setWorldFailed(true);
       }
     });
     return () => {
@@ -207,7 +305,7 @@ const TrafficMap = () => {
     const el = containerRef.current;
     const prov = (geo && geo.provinces) || [];
     const ctry = (geo && geo.countries) || [];
-    const items = prov.length > 0 ? prov : ctry;
+    const items = view === 'world' ? ctry : prov.length > 0 ? prov : ctry;
     // 接口失败但已有旧数据时保留图表（渲染层仍展示旧数据）；无容器/无数据才释放。
     if (!el || items.length === 0) {
       if (chartRef.current) {
@@ -216,7 +314,7 @@ const TrafficMap = () => {
       }
       return;
     }
-    // 容器曾卸载重建（如 empty→有数据）时，旧实例已脱离 DOM，需重新初始化。
+    // 容器曾卸载重建（如 empty→有数据、视图切换）时，旧实例已脱离 DOM，需重新初始化。
     if (chartRef.current && chartRef.current.getDom() !== el) {
       chartRef.current.dispose();
       chartRef.current = null;
@@ -225,15 +323,20 @@ const TrafficMap = () => {
       chartRef.current = echarts.init(el);
     }
     const chart = chartRef.current;
-    const option =
-      mapReady && prov.length > 0
-        ? buildMapOption(prov, nameMapRef.current)
-        : buildBarOption(items, prov.length > 0 ? '省份' : '国家/地区');
+    let option: echarts.EChartsOption;
+    if (view === 'world') {
+      option = worldReady ? buildWorldMapOption(ctry) : buildBarOption(ctry, '国家/地区');
+    } else {
+      option =
+        mapReady && prov.length > 0
+          ? buildMapOption(prov, nameMapRef.current)
+          : buildBarOption(items, prov.length > 0 ? '省份' : '国家/地区');
+    }
     chart.setOption(option, true);
     const onResize = () => chart.resize();
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, [geo, mapReady]);
+  }, [geo, mapReady, worldReady, view]);
 
   // 组件卸载时销毁图表实例
   useEffect(() => {
@@ -270,7 +373,11 @@ const TrafficMap = () => {
   );
 
   let modeNote = '';
-  if (mapFailed && provinces.length > 0) {
+  if (view === 'world') {
+    if (worldFailed && countries.length > 0) {
+      modeNote = '全球底图加载失败，已切换为国家/地区 Top10 条形图';
+    }
+  } else if (mapFailed && provinces.length > 0) {
     modeNote = '地图底图加载失败，已切换为省份 Top10 条形图';
   } else if (provinces.length === 0 && countries.length > 0) {
     modeNote = '暂无省份数据，展示国家/地区 Top10';
@@ -285,12 +392,27 @@ const TrafficMap = () => {
       ) : (
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'stretch' }}>
           <div style={{ flex: '1 1 420px', minWidth: 0 }}>
-            {modeNote ? (
-              <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12, marginBottom: 4 }}>
-                {modeNote}
-              </Typography.Text>
-            ) : null}
-            <div ref={containerRef} style={{ width: '100%', height: 360 }} />
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 8, flexWrap: 'wrap' }}>
+              <Segmented
+                size="small"
+                value={view}
+                onChange={(v) => setView(v as MapView)}
+                options={[
+                  { label: '中国地图', value: 'china' },
+                  { label: '全球地图', value: 'world' },
+                ]}
+              />
+              {modeNote ? (
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {modeNote}
+                </Typography.Text>
+              ) : null}
+            </div>
+            {view === 'world' && countries.length === 0 ? (
+              <Empty style={{ padding: '48px 0' }} description="暂无国家/地区数据" />
+            ) : (
+              <div ref={containerRef} style={{ width: '100%', height: 360 }} />
+            )}
           </div>
           <div style={{ flex: '0 1 260px', minWidth: 220 }}>
             <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12, marginBottom: 8 }}>
