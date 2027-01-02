@@ -22,6 +22,8 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -52,9 +54,10 @@ import lombok.extern.slf4j.Slf4j;
 /**
  * Built-in native monitoring collector. Every 15s it scrapes the Envoy admin Prometheus endpoint, diffs counter
  * snapshots into per-second rates (gauges keep the last value, histogram buckets yield p50/p90/p99 estimates) and
- * upserts minute buckets into {@link MonitorStore}. Every 5s it incrementally tails the gateway access log (offset
- * persisted in meta), inserts access rows and derives connection open/close/fail/tls_fail events. Every hour it
- * prunes expired data according to the configured retention.
+ * upserts minute buckets into {@link MonitorStore}. On the same 15s cycle it reads cgroup memory/CPU counters
+ * (v2 with a v1 fallback) to collect container resource metrics natively, replacing cadvisor. Every 5s it
+ * incrementally tails the gateway access log (offset persisted in meta), inserts access rows and derives connection
+ * open/close/fail/tls_fail events. Every hour it prunes expired data according to the configured retention.
  */
 @Slf4j
 @Service
@@ -65,6 +68,10 @@ public class MonitorCollector {
     private static final String CLUSTER_EXTERNAL_PREFIX = "envoy_cluster_external_upstream_";
     private static final int HTTP_TIMEOUT_MS = 5000;
     private static final long MAX_INGEST_BYTES = 8L * 1024L * 1024L;
+    private static final String CGROUP_ROOT = "/sys/fs/cgroup";
+    // cgroup v1 reports a value close to Long.MAX_VALUE when no memory limit is set.
+    private static final long CGROUP_V1_UNLIMITED_MEMORY = Long.MAX_VALUE / 2;
+    private static final long DEFAULT_CPU_PERIOD_US = 100000L;
     private static final Pattern LABEL_PATTERN = Pattern.compile("(\\w+)=\"((?:[^\"\\\\]|\\\\.)*)\"");
     private static final String[] START_TIME_PATTERNS = {
         "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
@@ -97,6 +104,13 @@ public class MonitorCollector {
     private final Map<String, double[]> minuteRateAccum = new HashMap<>();
     // key "metric|labels" -> accumulated counter delta within the minute (count metrics).
     private final Map<String, Double> minuteCountAccum = new HashMap<>();
+    // Previous cgroup CPU snapshot (cumulative usage in microseconds) and its wall-clock time, kept in memory only.
+    private long prevContainerCpuUsec = -1L;
+    private long prevContainerTs;
+    // Minute accumulator for container CPU percent, averaged into the minute bucket like the other rate metrics.
+    private long containerCpuMinute = -1L;
+    private double containerCpuSum;
+    private int containerCpuSamples;
 
     @Resource
     public void setMonitorStore(MonitorStore monitorStore) {
@@ -176,6 +190,33 @@ public class MonitorCollector {
         prevBuckets.putAll(bucketSums);
         prevScrapeTs = now;
         monitorStore.metaSet(MonitorStore.META_LAST_COLLECT_TS, String.valueOf(now));
+    }
+
+    /**
+     * Native container resource collection (replaces cadvisor). Runs on the same 15s cycle as the Envoy scrape:
+     * reads cgroup v2 files (memory.current / memory.max / cpu.stat usage_usec / cpu.max) with a cgroup v1 fallback
+     * (memory.usage_in_bytes / memory.limit_in_bytes / cpuacct.usage / cpu.cfs_quota_us / cpu.cfs_period_us) and
+     * upserts container_memory_bytes, container_memory_percent and container_cpu_percent (labels='') into the minute
+     * store. CPU percent is diffed from the in-memory snapshot: delta_usec / 1e6 / delta_seconds / cores * 100.
+     * Read failures (e.g. non-Linux hosts or missing cgroup files) are skipped silently at debug level.
+     */
+    @Scheduled(fixedDelay = 15000)
+    public synchronized void collectContainerMetrics() {
+        if (!monitorStore.isAvailable()) {
+            return;
+        }
+        ContainerSnapshot snapshot = readContainerSnapshot();
+        if (snapshot == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long tsMin = now / 60000L * 60000L;
+        monitorStore.upsertMinute(tsMin, "container_memory_bytes", "", snapshot.memoryBytes);
+        if (snapshot.memoryLimitBytes > 0) {
+            monitorStore.upsertMinute(tsMin, "container_memory_percent", "",
+                snapshot.memoryBytes / (double)snapshot.memoryLimitBytes * 100d);
+        }
+        collectContainerCpu(tsMin, now, snapshot);
     }
 
     @Scheduled(fixedDelay = 5000)
@@ -796,6 +837,141 @@ public class MonitorCollector {
         }
     }
 
+    /**
+     * Read the current cgroup memory/CPU snapshot, preferring the unified v2 hierarchy and falling back to v1.
+     * Returns null when no cgroup memory accounting is readable (the collection cycle is then skipped).
+     */
+    private ContainerSnapshot readContainerSnapshot() {
+        // cgroup v2 (unified hierarchy).
+        Long memoryBytes = readCgroupLong(CGROUP_ROOT + "/memory.current");
+        if (memoryBytes != null) {
+            Long memoryLimit = readCgroupLong(CGROUP_ROOT + "/memory.max");
+            Long cpuUsec = readCpuStatUsageUsec(CGROUP_ROOT + "/cpu.stat");
+            double cores = readCpuMaxCores(CGROUP_ROOT + "/cpu.max");
+            return new ContainerSnapshot(memoryBytes, memoryLimit == null ? 0L : memoryLimit,
+                cpuUsec == null ? -1L : cpuUsec, cores);
+        }
+        // cgroup v1 fallback.
+        memoryBytes = readCgroupLong(CGROUP_ROOT + "/memory/memory.usage_in_bytes");
+        if (memoryBytes == null) {
+            log.debug("Container metrics skipped: no cgroup memory accounting found under {}", CGROUP_ROOT);
+            return null;
+        }
+        Long memoryLimit = readCgroupLong(CGROUP_ROOT + "/memory/memory.limit_in_bytes");
+        if (memoryLimit != null && memoryLimit >= CGROUP_V1_UNLIMITED_MEMORY) {
+            memoryLimit = null;
+        }
+        // v1 cpuacct.usage is cumulative nanoseconds; normalize to microseconds like v2 usage_usec.
+        Long cpuUsageNs = readCgroupLong(CGROUP_ROOT + "/cpuacct/cpuacct.usage");
+        if (cpuUsageNs == null) {
+            cpuUsageNs = readCgroupLong(CGROUP_ROOT + "/cpu,cpuacct/cpuacct.usage");
+        }
+        double cores = readV1CpuCores();
+        return new ContainerSnapshot(memoryBytes, memoryLimit == null ? 0L : memoryLimit,
+            cpuUsageNs == null ? -1L : cpuUsageNs / 1000L, cores);
+    }
+
+    /**
+     * Diff the cumulative CPU usage against the previous in-memory snapshot and upsert the averaged CPU percent
+     * of the current minute bucket. The first snapshot only primes the baseline; counter resets are skipped.
+     */
+    private void collectContainerCpu(long tsMin, long now, ContainerSnapshot snapshot) {
+        if (snapshot.cpuUsageUsec < 0 || snapshot.cpuCores <= 0) {
+            return;
+        }
+        long prevUsec = prevContainerCpuUsec;
+        long prevTs = prevContainerTs;
+        prevContainerCpuUsec = snapshot.cpuUsageUsec;
+        prevContainerTs = now;
+        if (prevUsec < 0 || now <= prevTs) {
+            return;
+        }
+        long deltaUsec = snapshot.cpuUsageUsec - prevUsec;
+        if (deltaUsec < 0) {
+            // Counter reset (e.g. the cgroup was recreated): skip this cycle.
+            return;
+        }
+        double elapsedSeconds = (now - prevTs) / 1000d;
+        double percent = deltaUsec / 1000000d / elapsedSeconds / snapshot.cpuCores * 100d;
+        if (tsMin != containerCpuMinute) {
+            containerCpuMinute = tsMin;
+            containerCpuSum = 0d;
+            containerCpuSamples = 0;
+        }
+        containerCpuSum += percent;
+        containerCpuSamples++;
+        monitorStore.upsertMinute(tsMin, "container_cpu_percent", "", containerCpuSum / containerCpuSamples);
+    }
+
+    private static String readCgroupFile(String path) {
+        try {
+            return new String(Files.readAllBytes(Paths.get(path)), StandardCharsets.UTF_8).trim();
+        } catch (IOException e) {
+            log.debug("Failed to read cgroup file {}: {}", path, e.getMessage());
+            return null;
+        }
+    }
+
+    private static Long readCgroupLong(String path) {
+        String content = readCgroupFile(path);
+        if (content == null) {
+            return null;
+        }
+        try {
+            return Long.parseLong(content.split("\\s+")[0]);
+        } catch (NumberFormatException e) {
+            // Non-numeric values such as the cgroup v2 "max" sentinel mean unlimited.
+            return null;
+        }
+    }
+
+    private static Long readCpuStatUsageUsec(String path) {
+        String content = readCgroupFile(path);
+        if (content == null) {
+            return null;
+        }
+        for (String line : content.split("\n")) {
+            String[] parts = line.trim().split("\\s+");
+            if (parts.length >= 2 && "usage_usec".equals(parts[0])) {
+                try {
+                    return Long.parseLong(parts[1]);
+                } catch (NumberFormatException e) {
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static double readCpuMaxCores(String path) {
+        String content = readCgroupFile(path);
+        if (content != null) {
+            String[] parts = content.split("\\s+");
+            if (parts.length >= 2) {
+                // "max" (unlimited) parses to -1 and falls back to the JVM-visible processor count.
+                return coresFromQuota(parseLong(parts[0], -1L), parseLong(parts[1], -1L));
+            }
+        }
+        return Runtime.getRuntime().availableProcessors();
+    }
+
+    private static double readV1CpuCores() {
+        Long quota = readCgroupLong(CGROUP_ROOT + "/cpu/cpu.cfs_quota_us");
+        Long period = readCgroupLong(CGROUP_ROOT + "/cpu/cpu.cfs_period_us");
+        if (quota == null) {
+            quota = readCgroupLong(CGROUP_ROOT + "/cpu,cpuacct/cpu.cfs_quota_us");
+            period = readCgroupLong(CGROUP_ROOT + "/cpu,cpuacct/cpu.cfs_period_us");
+        }
+        return coresFromQuota(quota == null ? -1L : quota, period == null ? DEFAULT_CPU_PERIOD_US : period);
+    }
+
+    private static double coresFromQuota(long quota, long period) {
+        if (quota <= 0 || period <= 0) {
+            return Runtime.getRuntime().availableProcessors();
+        }
+        return quota / (double)period;
+    }
+
     private static final class Sample {
 
         private final String name;
@@ -806,6 +982,23 @@ public class MonitorCollector {
             this.name = name;
             this.labels = labels;
             this.value = value;
+        }
+    }
+
+    private static final class ContainerSnapshot {
+
+        private final long memoryBytes;
+        // 0 when no memory limit is set (cgroup v2 "max" or the v1 unlimited sentinel).
+        private final long memoryLimitBytes;
+        // Cumulative CPU usage in microseconds; -1 when CPU accounting is unavailable.
+        private final long cpuUsageUsec;
+        private final double cpuCores;
+
+        private ContainerSnapshot(long memoryBytes, long memoryLimitBytes, long cpuUsageUsec, double cpuCores) {
+            this.memoryBytes = memoryBytes;
+            this.memoryLimitBytes = memoryLimitBytes;
+            this.cpuUsageUsec = cpuUsageUsec;
+            this.cpuCores = cpuCores;
         }
     }
 }

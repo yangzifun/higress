@@ -22,12 +22,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.SynchronousQueue;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 
 import javax.annotation.PostConstruct;
 import javax.annotation.Resource;
@@ -65,7 +60,6 @@ import com.alibaba.higress.console.model.DashboardInfo;
 import com.alibaba.higress.console.model.DashboardType;
 import com.alibaba.higress.sdk.exception.BusinessException;
 import com.google.common.collect.ImmutableSet;
-import com.google.common.util.concurrent.ThreadFactoryBuilder;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -94,14 +88,6 @@ public class DashboardServiceImpl implements DashboardService {
     private static final String PROM_DATASOURCE_TYPE = "prometheus";
     private static final String LOKI_DATASOURCE_TYPE = "loki";
     private static final String DATASOURCE_ACCESS = "proxy";
-
-    private static final ExecutorService EXECUTOR =
-        new ThreadPoolExecutor(1, 1, 1, TimeUnit.MINUTES, new SynchronousQueue<>(),
-            new ThreadFactoryBuilder().setDaemon(true).setNameFormat("DashboardService-Initializer-%d").build());
-
-    @Value("${" + SystemConfigKey.DASHBOARD_OVERWRITE_WHEN_STARTUP_KEY + ":"
-        + SystemConfigKey.DASHBOARD_OVERWRITE_WHEN_STARTUP_DEFAULT + "}")
-    private boolean overwriteWhenStartUp = SystemConfigKey.DASHBOARD_OVERWRITE_WHEN_STARTUP_DEFAULT;
 
     @Value("${" + SystemConfigKey.DASHBOARD_BASE_URL_KEY + ":}")
     private String apiBaseUrl;
@@ -143,13 +129,6 @@ public class DashboardServiceImpl implements DashboardService {
 
     private Map<DashboardType, DashboardConfiguration> dashboardConfigurations;
 
-    private MonitorStore monitorStore;
-
-    @Resource
-    public void setMonitorStore(MonitorStore monitorStore) {
-        this.monitorStore = monitorStore;
-    }
-
     @Resource
     public void setConfigService(ConfigService configService) {
         this.configService = configService;
@@ -184,7 +163,9 @@ public class DashboardServiceImpl implements DashboardService {
             realServerBaseUrl = apiBaseUrl.substring(0, apiBaseUrl.length() - apiBaseUrlObject.getPath().length());
 
             grafanaClient = new GrafanaClient(apiBaseUrl, username, password);
-            EXECUTOR.submit(new DashboardInitializer(overwriteWhenStartUp));
+            // Monitoring is native-only: no Grafana dashboard / Prometheus datasource is auto-provisioned at
+            // startup anymore. The legacy explicit management APIs (/dashboard/init, Grafana request forwarding)
+            // remain available when a built-in Grafana is deliberately configured.
         }
     }
 
@@ -199,13 +180,10 @@ public class DashboardServiceImpl implements DashboardService {
 
     @Override
     public DashboardInfo getDashboardInfo(DashboardType type) {
-        if (monitorStore.isNativeSource() && monitorStore.hasData()) {
-            // Native monitoring serves the built-in dashboard from the embedded store (/v1/monitor/* and the
-            // native-routed /v1/metrics APIs); no Grafana dashboard uid/url is needed. Mirrors the built-in
-            // "no Grafana dashboard" shape so existing consumers keep working.
-            return new DashboardInfo(true, null, null);
-        }
-        return isBuiltIn() ? getBuiltInDashboardInfo(type) : getConfiguredDashboardInfo(type);
+        // Monitoring is fully native: the built-in dashboard is served from the embedded store (/v1/monitor/* and
+        // the native-routed /v1/metrics APIs), so no external Grafana dashboard uid/url is needed. The same
+        // degraded "built-in without Grafana" shape is returned even when the store is temporarily unavailable.
+        return new DashboardInfo(true, null, null);
     }
 
     @Override
@@ -371,35 +349,6 @@ public class DashboardServiceImpl implements DashboardService {
         }
     }
 
-    private DashboardInfo getBuiltInDashboardInfo(DashboardType type) {
-        DashboardConfiguration configuration = dashboardConfigurations.get(type);
-        if (configuration == null) {
-            throw new IllegalArgumentException("Invalid dashboard type: " + type);
-        }
-        List<GrafanaSearchResult> results;
-        try {
-            results = grafanaClient.search(null, SearchType.DB, null, null);
-        } catch (IOException e) {
-            throw new BusinessException("Error occurs when loading dashboard info from Grafana.", e);
-        }
-        if (CollectionUtils.isEmpty(results)) {
-            return new DashboardInfo(true, null, null);
-        }
-        String expectedTitle = configuration.getDashboard().getTitle();
-        if (StringUtils.isEmpty(expectedTitle)) {
-            throw new IllegalStateException("No title is found in the configured dashboard.");
-        }
-        Optional<GrafanaSearchResult> result =
-            results.stream().filter(r -> expectedTitle.equals(r.getTitle())).findFirst();
-        return result.map(r -> new DashboardInfo(true, r.getUid(), r.getUrl())).orElse(null);
-    }
-
-    private DashboardInfo getConfiguredDashboardInfo(DashboardType type) {
-        DashboardConfiguration configuration = dashboardConfigurations.get(type);
-        String url = configService.getString(configuration.getConfigKey());
-        return new DashboardInfo(false, null, url);
-    }
-
     private String buildConfigData(String dashboardConfiguration, String datasourceUid) {
         return dashboardConfiguration.replace(DATASOURCE_UID_PLACEHOLDER, datasourceUid);
     }
@@ -433,32 +382,6 @@ public class DashboardServiceImpl implements DashboardService {
             .forEach(header -> response.setHeader(header.getName(), header.getValue()));
         response.setStatus(forwardResponse.getStatusLine().getStatusCode());
         Streams.copy(forwardResponse.getEntity().getContent(), response.getOutputStream(), false);
-    }
-
-    private class DashboardInitializer implements Runnable {
-
-        private final boolean overwrite;
-
-        private DashboardInitializer(boolean overwrite) {
-            this.overwrite = overwrite;
-        }
-
-        @Override
-        public void run() {
-            while (!Thread.interrupted()) {
-                try {
-                    initializeDashboard(overwrite);
-                    return;
-                } catch (Exception ex) {
-                    log.error("Error occurs when trying to initialize the dashboard.", ex);
-                    try {
-                        TimeUnit.SECONDS.sleep(5);
-                    } catch (InterruptedException e) {
-                        log.warn("Initialization thread is interrupted.", e);
-                    }
-                }
-            }
-        }
     }
 
     private @NotNull DashboardConfiguration getDashboardConfiguration(DashboardType type) {

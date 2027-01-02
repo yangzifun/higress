@@ -12,8 +12,6 @@
  */
 package com.alibaba.higress.console.controller;
 
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -46,12 +44,11 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
- * Built-in monitoring metrics APIs. Proxies Prometheus query/query_range so the monitoring page is fully same-origin
- * and does not depend on any external dashboard container. Also exposes a health endpoint that distinguishes gateway
- * readiness from metrics-source availability, avoiding false "abnormal" reports when Prometheus is down.
- * When the native monitor source is active and the embedded store holds data, the known dashboard/alert PromQL
- * queries are answered from {@link MonitorStore} in the same Prometheus response shape; otherwise the original
- * Prometheus proxy logic is used as a fallback.
+ * Built-in monitoring metrics APIs. Answers the known dashboard/alert PromQL queries (including container memory/CPU
+ * resource queries) directly from the native {@link MonitorStore} in the Prometheus response shape, so the monitoring
+ * page is fully same-origin and does not depend on any external monitoring service. Also exposes a health endpoint
+ * that distinguishes gateway readiness from metrics-store availability. When the store is unavailable or holds no
+ * data, queries return an empty result and health reports metricsUp=false; no external Prometheus is ever contacted.
  */
 @RestController("MetricsController")
 @RequestMapping("/v1/metrics")
@@ -66,9 +63,6 @@ public class MetricsController {
     private static final Pattern WINDOW_HOURS_PATTERN = Pattern.compile("\\[(\\d+)h\\]");
     // Timestamps below this bound are epoch seconds rather than epoch milliseconds.
     private static final long EPOCH_MS_BOUND = 100000000000L;
-
-    @Value("${higress-console.metrics.prometheus-url:http://172.17.0.1:19090}")
-    private String prometheusUrl;
 
     @Value("${higress-console.metrics.gateway-ready-url:http://127.0.0.1:15020/healthz/ready}")
     private String gatewayReadyUrl;
@@ -89,26 +83,18 @@ public class MetricsController {
         .build();
 
     @GetMapping("/query")
-    @Operation(summary = "Instant query against Prometheus (same-origin proxy)")
+    @Operation(summary = "Instant query answered from the native monitor store (Prometheus response shape)")
     public ResponseEntity<String> query(@RequestParam("query") String query) {
-        if (useNative()) {
-            return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(nativeInstant(query));
-        }
-        String url = prometheusUrl + "/api/v1/query?query=" + enc(query);
-        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(fetchOrEmpty(url));
+        String body = monitorStore.hasData() ? nativeInstant(query) : emptyResult();
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body);
     }
 
     @GetMapping("/query_range")
-    @Operation(summary = "Range query against Prometheus (same-origin proxy)")
+    @Operation(summary = "Range query answered from the native monitor store (Prometheus response shape)")
     public ResponseEntity<String> queryRange(@RequestParam("query") String query, @RequestParam("start") String start,
         @RequestParam("end") String end, @RequestParam("step") String step) {
-        if (useNative()) {
-            return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON)
-                .body(nativeRange(query, start, end, step));
-        }
-        String url = prometheusUrl + "/api/v1/query_range?query=" + enc(query) + "&start=" + enc(start) + "&end="
-            + enc(end) + "&step=" + enc(step);
-        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(fetchOrEmpty(url));
+        String body = monitorStore.hasData() ? nativeRange(query, start, end, step) : emptyMatrix();
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body);
     }
 
     @GetMapping("/health")
@@ -116,18 +102,13 @@ public class MetricsController {
     public ResponseEntity<Response<Map<String, Object>>> health() {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("gatewayUp", probe(gatewayReadyUrl));
-        data.put("metricsUp", useNative() || probe(prometheusUrl + "/-/ready"));
+        data.put("metricsUp", monitorStore.hasData());
         return ResponseEntity.ok(Response.success(data));
-    }
-
-    private boolean useNative() {
-        return monitorStore.isNativeSource() && monitorStore.hasData();
     }
 
     /**
      * Answer the known instant PromQL queries from the native store, preserving the Prometheus vector response
-     * shape. Unrecognized queries (e.g. container_* resource metrics that Envoy does not expose) degrade to an
-     * empty result, exactly like an upstream failure.
+     * shape. Unrecognized queries degrade to an empty result.
      */
     private String nativeInstant(String query) {
         String q = normalize(query);
@@ -173,6 +154,17 @@ public class MetricsController {
         if (q.contains("envoy_cluster_external_upstream_rq_5")) {
             return instantScalar(now, latest.get("upstream_rq_5xx"));
         }
+        // Container resource metrics collected natively from cgroup (mirrors the dashboard query strings:
+        // container_memory_usage_bytes, container_memory_usage_bytes/container_spec_memory_limit_bytes*100 and
+        // sum(rate(container_cpu_usage_seconds_total...))*100).
+        if (q.contains("container_memory_usage_bytes") || q.contains("container_memory_working_set_bytes")) {
+            String metric = q.contains("container_spec_memory_limit_bytes") ? "container_memory_percent"
+                : "container_memory_bytes";
+            return instantScalar(now, latest.get(metric));
+        }
+        if (q.contains("container_cpu_usage_seconds_total")) {
+            return instantScalar(now, latest.get("container_cpu_percent"));
+        }
         return emptyResult();
     }
 
@@ -207,6 +199,14 @@ public class MetricsController {
         }
         if (q.contains("envoy_cluster_external_upstream_rq_5")) {
             return rangeSingle("upstream_rq_5xx", fromMs, toMs, stepSeconds);
+        }
+        if (q.contains("container_memory_usage_bytes") || q.contains("container_memory_working_set_bytes")) {
+            String metric = q.contains("container_spec_memory_limit_bytes") ? "container_memory_percent"
+                : "container_memory_bytes";
+            return rangeSingle(metric, fromMs, toMs, stepSeconds);
+        }
+        if (q.contains("container_cpu_usage_seconds_total")) {
+            return rangeSingle("container_cpu_percent", fromMs, toMs, stepSeconds);
         }
         return emptyMatrix();
     }
@@ -332,29 +332,7 @@ public class MetricsController {
         }
     }
 
-    private String fetchOrEmpty(String url) {
-        HttpGet get = new HttpGet(url);
-        try (CloseableHttpResponse resp = httpClient.execute(get)) {
-            String body = resp.getEntity() == null ? "" : EntityUtils.toString(resp.getEntity(), StandardCharsets.UTF_8);
-            int code = resp.getStatusLine().getStatusCode();
-            if (code >= 200 && code < 300 && !body.isEmpty()) {
-                return body;
-            }
-            return emptyResult();
-        } catch (Exception e) {
-            return emptyResult();
-        }
-    }
-
     private static String emptyResult() {
         return "{\"status\":\"error\",\"data\":{\"resultType\":\"vector\",\"result\":[]}}";
-    }
-
-    private static String enc(String v) {
-        try {
-            return URLEncoder.encode(v, StandardCharsets.UTF_8.name());
-        } catch (Exception e) {
-            return v;
-        }
     }
 }

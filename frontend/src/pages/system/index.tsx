@@ -245,7 +245,6 @@ const MonitorStoragePanel: React.FC = () => {
   const [settings, setSettings] = useState<MonitorSettings | null>(null);
   const [settingsError, setSettingsError] = useState('');
   const [overview, setOverview] = useState<MonitorOverview | null>(null);
-  const [source, setSource] = useState<MonitorSource>('native');
   const [metricsRetentionDays, setMetricsRetentionDays] = useState<number | null>(30);
   const [logRetentionDays, setLogRetentionDays] = useState<number | null>(7);
   const [saving, setSaving] = useState(false);
@@ -255,7 +254,6 @@ const MonitorStoragePanel: React.FC = () => {
     setSettings(res || null);
     setSettingsError('');
     if (res) {
-      setSource(res.source === 'prometheus' ? 'prometheus' : 'native');
       setMetricsRetentionDays(res.metricsRetentionDays);
       setLogRetentionDays(res.logRetentionDays);
     }
@@ -321,7 +319,7 @@ const MonitorStoragePanel: React.FC = () => {
     }
     setSaving(true);
     try {
-      const res = await putMonitorSettings({ source, metricsRetentionDays, logRetentionDays });
+      const res = await putMonitorSettings({ source: 'native', metricsRetentionDays, logRetentionDays });
       applySettings(res);
       message.success('监控存储配置已保存');
       runOverview(); // 保存后刷新 DB 状态展示
@@ -333,7 +331,7 @@ const MonitorStoragePanel: React.FC = () => {
     <Spin spinning={loading}>
       <SectionCard
         title="监控存储"
-        description="配置监控数据来源与保留策略：native 为控制台内置采集 + SQLite 存储（挂载卷持久化，零外部依赖）；prometheus 回退外部 TSDB。"
+        description="监控全原生：控制台内置采集 + PostgreSQL 存储（独立容器持久化），零外部监控服务依赖；只读展示数据来源，可配置保留策略。"
         extra={(
           <Button
             shape="circle"
@@ -356,16 +354,14 @@ const MonitorStoragePanel: React.FC = () => {
           />
         )}
         <Space wrap size={[8, 4]}>
-          <Tag color={settings?.source === 'prometheus' ? 'blue' : 'green'}>
-            数据来源：{settings?.source === 'prometheus' ? 'Prometheus（外部）' : 'native（SQLite）'}
-          </Tag>
+          <Tag color="green">数据来源：native（PostgreSQL）</Tag>
           {dbBad ? <Tag color="red">DB：异常</Tag> : dbOk ? <Tag color="green">DB：正常</Tag> : <Tag>DB：未知</Tag>}
           <Tag>指标保留：{settings ? `${settings.metricsRetentionDays} 天` : '-'}</Tag>
           <Tag>日志保留：{settings ? `${settings.logRetentionDays} 天` : '-'}</Tag>
         </Space>
         {hasDbDetail ? (
           <div style={MONITOR_HINT_STYLE}>
-            DB 文件：{dbPath || '-'} ｜ 大小：{fmtBytes(dbSizeBytes)} ｜ 指标行数：{metricsRows ?? '-'} ｜ 访问日志行数：{accessLogRows ?? '-'} ｜ 连接事件行数：{connectionEventRows ?? '-'} ｜ 最近采集：{fmtEpoch(lastCollectTs)}
+            DB（PostgreSQL）：{dbPath || '-'} ｜ 大小：{fmtBytes(dbSizeBytes)} ｜ 指标行数：{metricsRows ?? '-'} ｜ 访问日志行数：{accessLogRows ?? '-'} ｜ 连接事件行数：{connectionEventRows ?? '-'} ｜ 最近采集：{fmtEpoch(lastCollectTs)}
           </div>
         ) : (
           <div style={MONITOR_HINT_STYLE}>DB 状态明细：接口未返回（overview 未提供 DB 字段）</div>
@@ -373,17 +369,8 @@ const MonitorStoragePanel: React.FC = () => {
 
         <div style={MONITOR_ROW_STYLE}>
           <div style={MONITOR_LABEL_STYLE}>数据来源（source）</div>
-          <Select
-            value={source}
-            onChange={(v: MonitorSource) => setSource(v)}
-            disabled={disabled}
-            style={{ width: '100%', maxWidth: 420 }}
-            options={[
-              { value: 'native', label: 'native（控制台内置 SQLite）' },
-              { value: 'prometheus', label: 'prometheus（外部 TSDB）' },
-            ]}
-          />
-          <div style={MONITOR_HINT_STYLE}>native：内置采集 + SQLite，零外部依赖；prometheus：外置 TSDB 回退（多副本 HA 部署建议）</div>
+          <Tag color="green">native（内置采集 + PostgreSQL，零外部依赖）</Tag>
+          <div style={MONITOR_HINT_STYLE}>监控数据全部存于 PostgreSQL；Envoy 指标/访问日志/连接日志/容器 cgroup 指标均由控制台内置采集，不再依赖 Prometheus/Grafana/cadvisor。</div>
         </div>
         <div style={MONITOR_ROW_STYLE}>
           <div style={MONITOR_LABEL_STYLE}>指标保留天数</div>

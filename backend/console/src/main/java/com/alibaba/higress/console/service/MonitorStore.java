@@ -39,22 +39,20 @@ import lombok.extern.slf4j.Slf4j;
 
 /**
  * PostgreSQL store for native monitoring: minute-bucket metrics, access logs, connection events, alert state
- * and a meta key/value table (collector offset, retention settings, source switch). A single JDBC connection guarded
- * by synchronized methods keeps writes serialized. All queries use prepared statements.
- * When the database cannot be reached the store degrades to an unavailable no-op so callers can fall back to the
- * legacy Prometheus / log-file logic.
+ * and a meta key/value table (collector offset, retention settings). A single JDBC connection guarded by
+ * synchronized methods keeps writes serialized. All queries use prepared statements.
+ * Monitoring is native-only: when the database cannot be reached the store degrades to an unavailable no-op so
+ * callers return empty results (or fall back to local log files); no external monitoring service is contacted.
  */
 @Slf4j
 @Service
 public class MonitorStore {
 
-    public static final String META_SOURCE = "monitor.source";
     public static final String META_METRICS_RETENTION_DAYS = "monitor.metricsRetentionDays";
     public static final String META_LOG_RETENTION_DAYS = "monitor.logRetentionDays";
     public static final String META_LOG_OFFSET = "log_offset";
     public static final String META_LAST_COLLECT_TS = "last_collect_ts";
     public static final String SOURCE_NATIVE = "native";
-    public static final String SOURCE_PROMETHEUS = "prometheus";
 
     private static final int DEFAULT_METRICS_RETENTION_DAYS = 30;
     private static final int DEFAULT_LOG_RETENTION_DAYS = 7;
@@ -111,9 +109,6 @@ public class MonitorStore {
     @Value("${higress-console.monitor.pg.password:}")
     private String pgPassword;
 
-    @Value("${higress-console.monitor.source:native}")
-    private String defaultSource;
-
     private Connection connection;
 
     @PostConstruct
@@ -143,19 +138,11 @@ public class MonitorStore {
     }
 
     /**
-     * Effective monitoring source: the meta override (PUT /v1/monitor/settings) wins over the configured default.
-     * Only an explicit "prometheus" switches away from native.
+     * Monitoring source is fixed to native: the embedded PostgreSQL store plus the built-in collector is the only
+     * metrics source. Any legacy meta override is ignored.
      */
-    public synchronized String getEffectiveSource() {
-        String source = StringUtils.trimToNull(metaGet(META_SOURCE));
-        if (source == null) {
-            source = defaultSource;
-        }
-        return SOURCE_PROMETHEUS.equalsIgnoreCase(source) ? SOURCE_PROMETHEUS : SOURCE_NATIVE;
-    }
-
-    public boolean isNativeSource() {
-        return SOURCE_NATIVE.equals(getEffectiveSource());
+    public String getEffectiveSource() {
+        return SOURCE_NATIVE;
     }
 
     public synchronized boolean hasData() {

@@ -69,8 +69,8 @@ import lombok.extern.slf4j.Slf4j;
 /**
  * Observability APIs: access-log search and visitor geo aggregation over the gateway log, tracing switch/sampling
  * management backed by the higress-config ConfigMap, and the recent console write-operation audit trail.
- * Logs and geo are answered from the native monitor store when it is the active source and holds data; otherwise
- * the original log-file tail logic (resolveLogFile) is used as a fallback.
+ * Logs and geo are answered from the native monitor store when it holds data; otherwise the local log-file tail
+ * logic (resolveLogFile) is used as a fallback. No external monitoring service is involved.
  */
 @Slf4j
 @RestController("ObservabilityController")
@@ -120,7 +120,7 @@ public class ObservabilityController {
     }
 
     @GetMapping("/logs")
-    @Operation(summary = "Search recent gateway access logs (tail of /var/log/higress/gateway.log), newest first")
+    @Operation(summary = "Search recent gateway access logs (native store, local log-file fallback), newest first")
     public ResponseEntity<Response<List<Map<String, Object>>>> logs(
         @RequestParam(value = "limit", required = false, defaultValue = "50") int limit,
         @RequestParam(value = "host", required = false) String host,
@@ -234,7 +234,7 @@ public class ObservabilityController {
     }
 
     private boolean useNative() {
-        return monitorStore.isNativeSource() && monitorStore.hasData();
+        return monitorStore.hasData();
     }
 
     /**

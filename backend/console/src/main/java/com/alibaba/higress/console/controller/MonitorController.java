@@ -37,9 +37,9 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * Native monitoring query APIs backed by the PostgreSQL store ({@link MonitorStore}). All endpoints reuse the
- * standard Response envelope and the existing session authentication. Settings (source switch and retention days)
- * are persisted in the meta table and take effect immediately, including for the legacy metrics / WAF /
- * observability endpoints that route to the native store when it holds data.
+ * standard Response envelope and the existing session authentication. The monitoring source is fixed to native;
+ * retention days are persisted in the meta table and take effect immediately. The metrics / WAF / observability
+ * endpoints route to the native store when it holds data.
  */
 @RestController("MonitorController")
 @RequestMapping("/v1/monitor")
@@ -168,13 +168,13 @@ public class MonitorController {
     }
 
     @GetMapping("/settings")
-    @Operation(summary = "Monitoring settings (source switch, retention days) and read-only store status")
+    @Operation(summary = "Monitoring settings (source fixed to native, retention days) and read-only store status")
     public ResponseEntity<Response<Map<String, Object>>> settings() {
         return ResponseEntity.ok(Response.success(buildSettings()));
     }
 
     @PutMapping("/settings")
-    @Operation(summary = "Update monitoring settings: source=native|prometheus and retention days (1..3650)")
+    @Operation(summary = "Update monitoring settings: source must be native; retention days (1..3650)")
     public ResponseEntity<Response<Map<String, Object>>> updateSettings(@RequestBody Map<String, Object> body) {
         if (body == null || body.isEmpty()) {
             throw new ValidationException("Nothing to update: provide source and/or retention days.");
@@ -182,11 +182,10 @@ public class MonitorController {
         boolean updated = false;
         if (body.containsKey("source")) {
             String source = StringUtils.trimToEmpty(String.valueOf(body.get("source"))).toLowerCase();
-            if (!MonitorStore.SOURCE_NATIVE.equals(source) && !MonitorStore.SOURCE_PROMETHEUS.equals(source)) {
+            if (!MonitorStore.SOURCE_NATIVE.equals(source)) {
                 throw new ValidationException("Invalid source: " + body.get("source")
-                    + ". Use native or prometheus.");
+                    + ". Monitoring is native-only; the only supported source is native.");
             }
-            monitorStore.metaSet(MonitorStore.META_SOURCE, source);
             updated = true;
         }
         if (body.containsKey("metricsRetentionDays")) {
