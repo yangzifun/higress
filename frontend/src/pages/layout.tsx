@@ -31,7 +31,7 @@ interface Route {
   routes?: Route[];
   children?: Route[];
 }
-import { Badge, Button, ConfigProvider, Dropdown, Popover, Result, theme as antdTheme } from 'antd';
+import { Badge, Button, ConfigProvider, Dropdown, Popover, Result, Tooltip, theme as antdTheme } from 'antd';
 import enUS from 'antd/es/locale/en_US';
 import zhCN from 'antd/es/locale/zh_CN';
 import { Link, Outlet, useLocation } from 'ice';
@@ -57,7 +57,7 @@ const MENU_GROUPS = [
   { key: 'overview', zh: '概览', en: 'Overview', icon: <DashboardOutlined />, paths: ['/dashboard'] },
   { key: 'traffic', zh: '流量', en: 'Traffic', icon: <ApiOutlined />, paths: ['/listeners', '/route', '/target-group'] },
   { key: 'resources', zh: '资源', en: 'Resources', icon: <AppstoreOutlined />, paths: ['/domain', '/tls-certificate', '/consumer'] },
-  { key: 'security', zh: '安全', en: 'Security', icon: <SecurityScanOutlined />, paths: ['/waf', '/access', '/rate-limit', '/auth', '/bot', '/gray', '/canary', '/plugin'] },
+  { key: 'security', zh: '安全', en: 'Security', icon: <SecurityScanOutlined />, paths: ['/waf', '/access', '/rate-limit', '/auth', '/bot', '/gray', '/plugin'] },
   { key: 'observability', zh: '可观测', en: 'Observability', icon: <MonitorOutlined />, paths: ['/monitoring', '/logs', '/tracing', '/alerts'] },
   { key: 'ops', zh: '运维', en: 'Operations', icon: <ToolOutlined />, paths: ['/system', '/cache', '/iac', '/audit'] },
 ];
@@ -169,13 +169,14 @@ export default function Layout() {
           <span className="hg-header-title">{route && route.name ? t(route.name) : ''}</span>
         )}
         actionsRender={() => [
-          <Button
-            key="refresh"
-            shape="circle"
-            icon={<ReloadOutlined />}
-            onClick={() => window.location.reload()}
-            aria-label="Refresh"
-          />,
+          <Tooltip key="refresh" title="刷新页面">
+            <Button
+              shape="circle"
+              icon={<ReloadOutlined />}
+              onClick={() => window.location.reload()}
+              aria-label="Refresh"
+            />
+          </Tooltip>,
           <Dropdown
             key="theme"
             menu={{
@@ -205,16 +206,17 @@ export default function Layout() {
                 gap: 6,
                 borderRadius: 999,
                 paddingInline: 12,
-                height: 32,
+                height: 34, // 契约控件高 34（胶囊 r999 为壳层豁免）
               }}
             >
               {THEME_LABELS[themeMode] || '玻璃'}
-              <DownOutlined style={{ fontSize: 10 }} />
+              <DownOutlined style={{ fontSize: 12 }} />
             </Button>
           </Dropdown>,
           <Popover
             key="bell"
             title="运行状态"
+            trigger="click"
             content={
               <div>
                 <div>网关：{health?.gatewayUp ? '正常' : '异常'}</div>
@@ -222,7 +224,9 @@ export default function Layout() {
               </div>
             }
           >
-            <Button type="text" icon={<BellOutlined />} />
+            <Tooltip title="运行状态">
+              <Button type="text" icon={<BellOutlined />} aria-label="运行状态" />
+            </Tooltip>
           </Popover>,
           <LanguageDropdown key="lang" />,
           <AvatarDropdown

@@ -58,7 +58,20 @@ const AvatarDropdown: React.FC<AvatarDropdownProps> = ({ name, avatar }) => {
   };
   return (
     <Dropdown menu={menu}>
-      <span className={`${styles.action} ${styles.account}`}>
+      <span
+        className={`${styles.action} ${styles.account}`}
+        role="button"
+        tabIndex={0}
+        aria-haspopup="menu"
+        aria-label={name}
+        onKeyDown={(e) => {
+          // span 触发器非原生按钮：Enter/Space 模拟点击打开菜单（键盘可达）
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.currentTarget.click();
+          }
+        }}
+      >
         <Avatar
           size="small"
           className={styles.avatar}

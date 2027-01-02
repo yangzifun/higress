@@ -1,18 +1,20 @@
 .action {
   display: flex;
   align-items: center;
-  height: 48px;
+  height: 34px; /* 契约控件高 34 */
   padding: 0 12px;
+  border-radius: var(--hg-radius, 12px);
+  color: var(--hg-text);
   cursor: pointer;
   transition: all 0.3s;
 
 
   &:hover {
-    background: rgba(0, 0, 0, 0.025);
+    background: var(--hg-menu-hover-bg); /* hover 底走主题变量（玻璃/深色自适应） */
   }
 
   &:global(.opened) {
-    background: rgba(0, 0, 0, 0.025);
+    background: var(--hg-menu-hover-bg);
   }
 }
 
@@ -23,7 +25,7 @@
 .account > .avatar {
   margin-right: 8px;
   vertical-align: top;
-  background: rgba(255, 255, 255, 0.85);
+  background: var(--hg-card-bg); /* 头像底色走主题表面变量 */
 }
 
 .menu {

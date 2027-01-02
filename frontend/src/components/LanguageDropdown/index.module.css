@@ -1,20 +1,25 @@
+/* 语言切换触发器：高 34 / 圆角 12，边框与文字色走主题变量（玻璃/深色自适应）。 */
 .language-switch {
-  display: inline-block;
-  border: 1px solid #333;
-  color: #333;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   box-sizing: border-box;
-  min-width: 24px;
-  height: 24px;
-  line-height: 20px;
-  text-align: center;
-  border-radius: 2px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--hg-glass-border);
+  border-radius: var(--hg-radius, 12px);
+  color: var(--hg-text);
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
-  font-family: PingFangSC-Medium;
-  font-size: 14px;
-  opacity: 0.6;
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
   margin-right: 30px;
+
   &:hover {
-    opacity: 1;
+    background: var(--hg-menu-hover-bg);
+    color: var(--hg-accent);
+    border-color: var(--hg-accent);
   }
 }
 

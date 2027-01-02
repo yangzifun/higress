@@ -6,8 +6,9 @@ const Footer: React.FC = () => {
   const cleanVersion = (systemState.version || '').split('-dev')[0];
 
   return (
-    <div style={{ textAlign: 'center', margin: 10, color: 'rgba(0,0,0,0.45)', fontSize: 12 }}>
-      &copy; {currentYear} Higress{cleanVersion ? ` · v${cleanVersion}` : ''}
+    // 页脚弱文字色走主题变量；品牌文案统一「ALB 控制台」（与侧栏 logo 栏一致）。
+    <div style={{ textAlign: 'center', margin: 10, color: 'var(--hg-text-muted)', fontSize: 12 }}>
+      &copy; {currentYear} ALB 控制台{cleanVersion ? ` · v${cleanVersion}` : ''}
     </div>
   );
 };

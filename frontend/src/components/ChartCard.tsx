@@ -24,6 +24,7 @@ const ChartCard = ({ title, extra, description, children, style }: ChartCardProp
           justifyContent: 'space-between',
           gap: 12,
           marginBottom: 12,
+          minHeight: 56, // 契约卡头 min-height 56（§1.2）
         }}
       >
         <div style={{ fontSize: TITLE_SIZE, fontWeight: 600, color: 'var(--hg-text)' }}>{title}</div>

@@ -115,6 +115,7 @@ export const glassLightTheme: ThemeConfig = {
       bodyPaddingSM: 14,
       headerPadding: 20,
       headerPaddingSM: 14,
+      headerHeight: 56, // 契约卡头 min-height 56（§1.2）
     },
     Table: {
       headerBg: 'rgba(255, 255, 255, 0.45)',
@@ -178,6 +179,17 @@ export const glassLightTheme: ThemeConfig = {
       titleColor: '#111827',
       contentColor: '#1f2329',
     },
+    // Steps：分隔线/描述文字走契约边框与弱文字色（峰巢口径）。
+    Steps: {
+      colorSplit: 'rgba(15, 23, 42, 0.10)',
+      colorTextDescription: '#5b6678',
+    },
+    // Collapse：头/内容全透明，融入玻璃卡表面（配置页统一 ghost 口径）。
+    Collapse: {
+      headerBg: 'transparent',
+      contentBg: 'transparent',
+      borderlessContentBg: 'transparent',
+    },
     Tabs: {
       cardBg: 'transparent',
       itemColor: '#4a5568',
@@ -188,21 +200,22 @@ export const glassLightTheme: ThemeConfig = {
     Tag: { defaultBg: 'rgba(15, 23, 42, 0.05)', defaultColor: '#33415a' },
     Tooltip: { colorBgSpotlight: 'rgba(23, 30, 44, 0.92)' },
     Form: { labelColor: '#1f2329', itemMarginBottom: 20 },
-    List: { itemPadding: '12px 0' },
+    List: { itemPadding: '12px 0', itemPaddingSM: '6px 0' },
     Drawer: { colorBgElevated: 'rgba(255, 255, 255, 0.88)' },
   },
 };
 
 // midnight 深色：实色不透明、无玻璃渐变/blur；darkAlgorithm。
+// 档位对齐契约（§1.4 裁定）：圆角全档 12、控件高 34、卡 body 20 / 头 56、表头半透明深色；仅色板为深色专属。
 export const midnightTheme: ThemeConfig = {
   algorithm: antdTheme.darkAlgorithm,
   token: {
-    borderRadius: 8,
-    borderRadiusLG: 10,
-    borderRadiusSM: 6,
-    borderRadiusXS: 4,
+    borderRadius: 12,
+    borderRadiusLG: 12,
+    borderRadiusSM: 12,
+    borderRadiusXS: 12,
     fontSize: 14,
-    controlHeight: 36,
+    controlHeight: 34,
     colorPrimary: '#3b82f6',
     colorInfo: '#3b82f6',
     colorSuccess: '#3fbf7f',
@@ -243,14 +256,15 @@ export const midnightTheme: ThemeConfig = {
       itemHoverBg: 'rgba(255,255,255,.06)',
       itemSelectedBg: 'rgba(59,130,246,.28)',
       groupTitleColor: '#6b7787',
-      itemBorderRadius: 6,
+      itemBorderRadius: 10, // 菜单项 10（峰巢壳层口径，豁免全档 12）
+      subMenuItemBorderRadius: 10,
       itemHeight: 40,
       activeBarBorderWidth: 0,
     },
-    Card: { headerBg: 'transparent', headerHeight: 52, bodyPadding: 16 },
+    Card: { headerBg: 'transparent', headerHeight: 56, bodyPadding: 20, headerPadding: 20 },
     Button: { defaultBg: '#171b22', defaultBorderColor: '#2b333f', fontWeight: 500 },
     Table: {
-      headerBg: '#141821',
+      headerBg: 'rgba(255,255,255,0.06)', // 表头半透明深色（契约 §1.1），弃实色
       headerColor: '#9aa7b6',
       rowHoverBg: 'rgba(255,255,255,.04)',
       borderColor: '#1c222b',
@@ -258,6 +272,23 @@ export const midnightTheme: ThemeConfig = {
     },
     Segmented: { trackBg: '#0b0d10', itemSelectedBg: '#171b22' },
     Modal: { contentBg: '#12151a', headerBg: 'transparent', footerBg: 'transparent' },
+    // Steps/Descriptions/Collapse 与 glass 同构，色值取深色契约档。
+    Steps: {
+      colorSplit: '#1c222b',
+      colorTextDescription: '#6b7787',
+    },
+    Descriptions: {
+      labelBg: 'rgba(255, 255, 255, 0.06)', // label 底半透明（峰巢口径）
+      labelColor: '#9aa7b6',
+      titleColor: '#e6edf6',
+      contentColor: '#e6edf6',
+    },
+    Collapse: {
+      headerBg: 'transparent',
+      contentBg: 'transparent',
+      borderlessContentBg: 'transparent',
+    },
+    List: { itemPadding: '12px 0', itemPaddingSM: '6px 0' },
   },
 };
 

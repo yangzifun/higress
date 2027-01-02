@@ -3,6 +3,7 @@ import * as echarts from 'echarts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getTrafficGeo, GeoItem, TrafficGeo } from '@/services/geo';
 import WORLD_NAME_MAP from './worldNameMap';
+import { CHART_TEXT_FALLBACK, getChartPalette, getMapBaseColors, getMapVisualRange, resolveCssVar } from '../chartPalette';
 
 // 流量地图：中国视图按省份着色、全球视图按国家/地区着色（ECharts map）+ 省份/国家 Top5 列表。
 // 底图 geoJSON 懒加载失败或无对应维度数据时降级为横向条形 Top10；自管 60s 刷新。
@@ -107,8 +108,7 @@ function loadWorldMap(): Promise<boolean> {
   return worldMapPromise;
 }
 
-const MAP_VISUAL_RANGE = ['#e6f4ff', '#bae0ff', '#69b1ff', '#1677ff', '#0958d9'];
-
+// 色板/文字色一律主题派生（chartPalette 常量 + CSS 变量解析），不再硬编码 hex。
 const buildVisualMap = (max: number) => ({
   type: 'piecewise' as const,
   min: 0,
@@ -117,8 +117,8 @@ const buildVisualMap = (max: number) => ({
   left: 12,
   bottom: 12,
   text: ['高', '低'],
-  textStyle: { color: '#8a94a6', fontSize: 11 },
-  inRange: { color: MAP_VISUAL_RANGE },
+  textStyle: { color: resolveCssVar('--hg-text-muted', CHART_TEXT_FALLBACK.textMuted), fontSize: 12 }, // 契约禁止 <12px
+  inRange: { color: getMapVisualRange() },
 });
 
 const buildMapTooltip = () => ({
@@ -131,6 +131,7 @@ const buildMapTooltip = () => ({
 
 const buildMapOption = (items: GeoItem[], nameMap: Record<string, string>): echarts.EChartsOption => {
   const max = items.reduce((m, x) => Math.max(m, x.value), 0) || 1;
+  const base = getMapBaseColors();
   return {
     animation: false,
     tooltip: buildMapTooltip(),
@@ -141,10 +142,10 @@ const buildMapOption = (items: GeoItem[], nameMap: Record<string, string>): echa
         map: 'china',
         roam: false,
         label: { show: false },
-        itemStyle: { areaColor: '#f0f5ff', borderColor: '#ffffff', borderWidth: 1 },
+        itemStyle: { areaColor: base.areaColor, borderColor: base.borderColor, borderWidth: 1 },
         emphasis: {
-          label: { show: true, color: '#1f2733' },
-          itemStyle: { areaColor: '#faad14' },
+          label: { show: true, color: base.emphasisLabelColor },
+          itemStyle: { areaColor: base.emphasisAreaColor },
         },
         // 后端短名/全名统一映射到 geoJSON 全名（如 广东→广东省）；未匹配项不着色。
         data: items.map((x) => ({
@@ -166,6 +167,7 @@ const buildWorldMapOption = (items: GeoItem[]): echarts.EChartsOption => {
   });
   const data = Array.from(merged, ([name, value]) => ({ name, value }));
   const max = data.reduce((m, x) => Math.max(m, x.value), 0) || 1;
+  const base = getMapBaseColors();
   return {
     animation: false,
     tooltip: buildMapTooltip(),
@@ -176,11 +178,11 @@ const buildWorldMapOption = (items: GeoItem[]): echarts.EChartsOption => {
         map: 'world',
         roam: false,
         label: { show: false },
-        itemStyle: { areaColor: '#f0f5ff', borderColor: '#ffffff', borderWidth: 0.5 },
+        itemStyle: { areaColor: base.areaColor, borderColor: base.borderColor, borderWidth: 0.5 },
         emphasis: {
           // 世界地图跨日期线国家（俄罗斯/美国等）emphasis 标签中心易偏移，统一用 tooltip 展示。
           label: { show: false },
-          itemStyle: { areaColor: '#faad14' },
+          itemStyle: { areaColor: base.emphasisAreaColor },
         },
         data,
       },
@@ -191,13 +193,18 @@ const buildWorldMapOption = (items: GeoItem[]): echarts.EChartsOption => {
 const buildBarOption = (items: GeoItem[], dimLabel: string): echarts.EChartsOption => {
   // 横向条形取 Top10；y 轴类目自下而上，故反转使最大值在顶部。
   const top = [...items].sort((a, b) => b.value - a.value).slice(0, 10).reverse();
+  // 轴/文字/分隔线走 CSS 变量，条形主色取统一色板首位（accent）。
+  const textMuted = resolveCssVar('--hg-text-muted', CHART_TEXT_FALLBACK.textMuted);
+  const textColor = resolveCssVar('--hg-text', CHART_TEXT_FALLBACK.text);
+  const splitColor = resolveCssVar('--hg-glass-border', CHART_TEXT_FALLBACK.split);
+  const accent = getChartPalette()[0];
   return {
     animation: false,
     title: {
       text: `${dimLabel} Top10`,
       left: 0,
       top: 0,
-      textStyle: { fontSize: 12, color: '#8a94a6', fontWeight: 400 },
+      textStyle: { fontSize: 12, color: textMuted, fontWeight: 400 },
     },
     tooltip: {
       trigger: 'axis',
@@ -210,13 +217,13 @@ const buildBarOption = (items: GeoItem[], dimLabel: string): echarts.EChartsOpti
     grid: { left: 8, right: 48, top: 32, bottom: 8, containLabel: true },
     xAxis: {
       type: 'value',
-      axisLabel: { color: '#8a94a6' },
-      splitLine: { lineStyle: { color: '#f0f0f0' } },
+      axisLabel: { color: textMuted },
+      splitLine: { lineStyle: { color: splitColor } },
     },
     yAxis: {
       type: 'category',
       data: top.map((x) => x.name),
-      axisLabel: { color: '#1f2733' },
+      axisLabel: { color: textColor },
       axisLine: { show: false },
       axisTick: { show: false },
     },
@@ -225,11 +232,11 @@ const buildBarOption = (items: GeoItem[], dimLabel: string): echarts.EChartsOpti
         type: 'bar',
         data: top.map((x) => x.value),
         barMaxWidth: 18,
-        itemStyle: { color: '#1677ff', borderRadius: [0, 4, 4, 0] },
+        itemStyle: { color: accent, borderRadius: [0, 4, 4, 0] },
         label: {
           show: true,
           position: 'right',
-          color: '#8a94a6',
+          color: textMuted,
           formatter: (p: any) => Number(p.value || 0).toLocaleString(),
         },
       },
@@ -248,6 +255,8 @@ const TrafficMap = () => {
   const [mapFailed, setMapFailed] = useState(false); // 中国底图加载失败 → 条形降级
   const [worldReady, setWorldReady] = useState(false); // 世界底图注册成功
   const [worldFailed, setWorldFailed] = useState(false); // 世界底图加载失败 → 条形降级
+  // 主题切换计数：ECharts 不读 CSS 变量，监听 <html data-hg-theme> 变化后重建图表取新色板。
+  const [themeTick, setThemeTick] = useState(0);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
   const nameMapRef = useRef<Record<string, string>>({});
@@ -270,6 +279,13 @@ const TrafficMap = () => {
     const timer = setInterval(load, REFRESH_MS);
     return () => clearInterval(timer);
   }, [load]);
+
+  // 监听主题属性变化（layout.tsx 镜像 data-hg-theme），触发图表 effect 重建以应用新主题色。
+  useEffect(() => {
+    const observer = new MutationObserver(() => setThemeTick((n) => n + 1));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-hg-theme'] });
+    return () => observer.disconnect();
+  }, []);
 
   // 懒加载中国/世界 geoJSON（模块级缓存，失败降级为条形图）；两张底图都预加载，切换视图无需等待。
   useEffect(() => {
@@ -336,7 +352,7 @@ const TrafficMap = () => {
     const onResize = () => chart.resize();
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, [geo, mapReady, worldReady, view]);
+  }, [geo, mapReady, worldReady, view, themeTick]);
 
   // 组件卸载时销毁图表实例
   useEffect(() => {
@@ -350,18 +366,17 @@ const TrafficMap = () => {
 
   const renderTopList = (title: string, items: GeoItem[]) => (
     <div style={{ marginBottom: 12 }}>
-      <div style={{ fontSize: 13, fontWeight: 600, color: '#1f2733', marginBottom: 4 }}>{title}</div>
+      <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--hg-text)', marginBottom: 4 }}>{title}</div>
       {items.length === 0 ? (
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          暂无数据
-        </Typography.Text>
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} className="hg-empty-section" />
       ) : (
+        // List.Item padding 走主题 List.itemPaddingSM（删内联覆盖）。
         <List
           size="small"
           dataSource={items.slice(0, 5)}
           renderItem={(x) => (
-            <List.Item style={{ padding: '6px 0' }}>
-              <span style={{ color: '#1f2733', fontSize: 13 }}>{x.name}</span>
+            <List.Item>
+              <span style={{ color: 'var(--hg-text)', fontSize: 13 }}>{x.name}</span>
               <Tag color="blue" style={{ marginRight: 0 }}>
                 {x.value.toLocaleString()}
               </Tag>
@@ -386,15 +401,14 @@ const TrafficMap = () => {
   return (
     <Spin spinning={loading && !geo}>
       {failed && !geo ? (
-        <Empty style={{ padding: '48px 0' }} description="流量地理数据加载失败，请稍后重试" />
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} className="hg-empty-chart" description="流量地理数据加载失败，请稍后重试" />
       ) : !hasData && !loading ? (
-        <Empty style={{ padding: '48px 0' }} description="暂无流量地理数据" />
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} className="hg-empty-chart" description="暂无流量地理数据" />
       ) : (
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'stretch' }}>
           <div style={{ flex: '1 1 420px', minWidth: 0 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 8, flexWrap: 'wrap' }}>
               <Segmented
-                size="small"
                 value={view}
                 onChange={(v) => setView(v as MapView)}
                 options={[
@@ -409,7 +423,7 @@ const TrafficMap = () => {
               ) : null}
             </div>
             {view === 'world' && countries.length === 0 ? (
-              <Empty style={{ padding: '48px 0' }} description="暂无国家/地区数据" />
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} className="hg-empty-chart" description="暂无国家/地区数据" />
             ) : (
               <div ref={containerRef} style={{ width: '100%', height: 360 }} />
             )}

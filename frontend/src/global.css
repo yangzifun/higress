@@ -36,6 +36,19 @@
   --hg-accent: #1f6feb;
   --hg-accent-soft: rgba(31, 111, 235, 0.12);
   --hg-row-hover: rgba(31, 111, 235, 0.06);
+  /* 语义色 + soft 底（StatCard tone / 图表色板 / 状态 Tag；与 theme/vulnhub.ts、chartPalette.ts 同源） */
+  --hg-success: #1a7f4b;
+  --hg-warning: #965a00;
+  --hg-error: #cf1322;
+  --hg-info: #1f6feb;
+  --hg-purple: #722ed1;
+  --hg-cyan: #13c2c2;
+  --hg-success-soft: rgba(26, 127, 75, 0.12);
+  --hg-warning-soft: rgba(150, 90, 0, 0.12);
+  --hg-error-soft: rgba(207, 19, 34, 0.10);
+  --hg-info-soft: rgba(31, 111, 235, 0.12);
+  --hg-purple-soft: rgba(114, 46, 209, 0.10);
+  --hg-cyan-soft: rgba(19, 194, 194, 0.12);
 }
 
 /* midnight 深色：实色不透明、无玻璃渐变/blur */
@@ -64,12 +77,25 @@
   --hg-card-shadow: 0 1px 0 rgba(255, 255, 255, 0.02), 0 2px 8px rgba(0, 0, 0, 0.35);
   --hg-card-shadow-hover: 0 8px 24px rgba(0, 0, 0, 0.45);
   --hg-btn-hover-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
-  --hg-radius: 8px;
+  --hg-radius: 12px; /* 圆角全档 12（§1.4 midnight 对齐契约档位） */
   --hg-text: #e6edf6;
   --hg-text-muted: #9aa7b6;
   --hg-accent: #3b82f6;
   --hg-accent-soft: rgba(59, 130, 246, 0.18);
   --hg-row-hover: rgba(255, 255, 255, 0.04);
+  /* 深色语义色提亮一档，soft 底用半透明主色（无浅色字面量残留） */
+  --hg-success: #3fbf7f;
+  --hg-warning: #e0a33a;
+  --hg-error: #ef5350;
+  --hg-info: #3b82f6;
+  --hg-purple: #b37feb;
+  --hg-cyan: #5cdbd3;
+  --hg-success-soft: rgba(63, 191, 127, 0.16);
+  --hg-warning-soft: rgba(224, 163, 58, 0.16);
+  --hg-error-soft: rgba(239, 83, 80, 0.16);
+  --hg-info-soft: rgba(59, 130, 246, 0.18);
+  --hg-purple-soft: rgba(179, 127, 235, 0.16);
+  --hg-cyan-soft: rgba(92, 219, 211, 0.16);
 }
 
 /* body 背景：网格 + 三光斑 + 纵向渐变（fixed），玻璃半透明表面才有内容可模糊 */
@@ -356,9 +382,17 @@ body {
   }
 }
 
-/* 表头密度 */
-.ant-table-thead > tr > th {
+/* 表格字号阶梯（契约 §1.2）：表头 12/600、正文 13。
+   hg-glass-table 为玻璃主题 className；深色不挂该 class，故并写 .ant-table-wrapper 兜底。
+   字号直接落在 th/td 上，优先于 antd 容器的继承字号。 */
+.hg-glass-table .ant-table-thead > tr > th,
+.ant-table-wrapper .ant-table-thead > tr > th {
+  font-size: 12px;
   font-weight: 600;
+}
+.hg-glass-table .ant-table-tbody > tr > td,
+.ant-table-wrapper .ant-table-tbody > tr > td {
+  font-size: 13px;
 }
 
 /* 筛选行不显示「（可选）」标记（全局 optional 只作用于编辑表单）；
@@ -379,11 +413,66 @@ body {
 }
 .hg-glass-card .ant-divider-horizontal {
   border-block-start-color: var(--hg-glass-border);
+  border-block-start-style: dashed; /* 卡内 Divider 一律虚线（§1.3.5） */
 }
+/* 深色主题不挂 hg-glass-card class，用 .ant-card 兜底保证卡内 Divider 同样 dashed + token 色 */
+.ant-card .ant-divider-horizontal {
+  border-block-start-color: var(--hg-glass-border);
+  border-block-start-style: dashed;
+}
+
+/* 保存栏工具类（配置页底部右对齐豁免，§1.4）：顶部虚线 + token 边框色 */
+.hg-save-bar {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--hg-glass-border);
+}
+
+/* SubSection 透明节区（替代卡中卡，§1.3.5）：无背景/阴影/blur，标题 14/600，顶部 1px 虚线 */
+.hg-subsection {
+  background: transparent;
+  background-image: none;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: none;
+  border-top: 1px dashed var(--hg-glass-border);
+  padding: 12px 0;
+}
+.hg-subsection-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--hg-text);
+  margin-bottom: 12px;
+}
+
+/* Empty 固定高工具类（EMPTY_H：图表 260 / 列表 160 / 节区 120），flex 居中；
+   可直接挂 Empty className，也可用于包裹 Empty 的容器 */
+.hg-empty-chart,
+.hg-empty-list,
+.hg-empty-section {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+}
+.hg-empty-chart { height: 260px; }
+.hg-empty-list { height: 160px; }
+.hg-empty-section { height: 120px; }
+
 .ant-tabs-top > .ant-tabs-nav,
 .ant-tabs-top > div > .ant-tabs-nav {
   min-height: 48px;
-  margin-bottom: 12px;
+  margin-bottom: 16px; /* Tabs nav 与内容间距统一 GAP=16 */
 }
 :root[data-hg-theme='glass'] .ant-tabs-top > .ant-tabs-nav,
 :root[data-hg-theme='compact'] .ant-tabs-top > .ant-tabs-nav {
@@ -394,14 +483,6 @@ body {
 /* 页脚 */
 .ant-pro-layout .ant-pro-layout-footer {
   padding: 12px 0 16px;
-}
-
-/* 监控统计值单行 */
-.hg-stat .ant-statistic-content {
-  white-space: nowrap;
-}
-.hg-stat .ant-statistic-title {
-  white-space: nowrap;
 }
 
 /* 侧栏菜单：圆角 10 / 高 40 / marginInline 8；选中主色浅底 */
