@@ -1,13 +1,14 @@
 /* eslint-disable */
 // @ts-nocheck
 import IconAction, { IconConfirmAction } from '@/components/IconAction';
+import ListToolbar from '@/components/ListToolbar';
 import SectionCard from '@/components/SectionCard';
-import { DRAWER_W, FILTER_PAD, MODAL_W } from '@/components/tokens';
+import { DRAWER_W, MODAL_W } from '@/components/tokens';
 import FilterTable from '@/components/FilterTable';
 import { TlsCertificate, TlsCertificateResponse } from '@/interfaces/tls-certificate';
 import { addTlsCertificate, deleteTlsCertificate, getCertContent, getGatewayDomains, getTlsCertificates, updateTlsCertificate } from '@/services';
 import { AcmeCaOption, AcmeJob, AcmeState, deleteAcmeJob, getAcmeJobs, getAcmeState, issueAcme, refreshAcmeDns, setAcmeAuto, setAcmeAutoIssue, setupAcme, verifyAcmeDns } from '@/services/acme';
-import { DeleteOutlined, DownOutlined, EditOutlined, ExclamationCircleOutlined, EyeOutlined, RedoOutlined, SearchOutlined } from '@ant-design/icons';
+import { DeleteOutlined, DownOutlined, EditOutlined, ExclamationCircleOutlined, EyeOutlined, RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
 import { Alert, AutoComplete, Button, Collapse, Descriptions, Drawer, Dropdown, Empty, Input, Modal, Select, Space, Spin, Steps, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
@@ -1370,34 +1371,50 @@ const TlsCertificateList: React.FC = () => {
 
   return (
     <PageContainer>
+      {/* 峰巢形态：全局关键字搜索左 / 刷新右，置于列表卡之上 */}
+      <ListToolbar
+        search={(
+          <Input.Search
+            allowClear
+            placeholder="搜索名称 / 域名 / CA / 类型"
+            aria-label="搜索名称 / 域名 / CA / 类型"
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            onSearch={(value) => setKeyword(value)}
+            style={{ width: 260 }}
+          />
+        )}
+        extra={(
+          <Space>
+            <span style={{ fontSize: 12, color: 'var(--hg-text-muted)' }}>每 60 秒自动刷新</span>
+            <Button
+              shape="circle"
+              icon={<RedoOutlined />}
+              onClick={() => { refresh(); refreshAcmeJobs(); }}
+              aria-label={t('misc.refresh', '刷新')}
+              title={t('misc.refresh', '刷新')}
+            />
+          </Space>
+        )}
+      />
       {/* 删除局部实色表头覆盖：表头半透明/行 hover 由全局主题 token 统一（峰巢对齐 §3.9） */}
         <SectionCard
           title={t('menu.certManagement')}
           description="支持上传已有证书，或 ACME 自动签发（Worker 代签 DCV）；列表统一展示已上传、签发中与已签发的证书"
           extra={
-            <Space>
-              <Dropdown
-                menu={{
-                  items: [
-                    { key: 'upload', label: '上传证书' },
-                    { key: 'issue', label: '签发证书' },
-                  ],
-                  onClick: ({ key }) => onShowDrawer(key as 'upload' | 'issue'),
-                }}
-              >
-                <Button type="primary">
-                  {t('tlsCertificate.createTlsCertificate')} <DownOutlined />
-                </Button>
-              </Dropdown>
-              <span style={{ fontSize: 12, color: 'var(--hg-text-muted)' }}>每 60 秒自动刷新</span>
-              <Button
-                shape="circle"
-                icon={<RedoOutlined />}
-                onClick={() => { refresh(); refreshAcmeJobs(); }}
-                aria-label={t('misc.refresh', '刷新')}
-                title={t('misc.refresh', '刷新')}
-              />
-            </Space>
+            <Dropdown
+              menu={{
+                items: [
+                  { key: 'upload', label: '上传证书' },
+                  { key: 'issue', label: '签发证书' },
+                ],
+                onClick: ({ key }) => onShowDrawer(key as 'upload' | 'issue'),
+              }}
+            >
+              <Button type="primary">
+                {t('tlsCertificate.createTlsCertificate')} <DownOutlined />
+              </Button>
+            </Dropdown>
           }
         >
           <FilterTable
@@ -1408,39 +1425,28 @@ const TlsCertificateList: React.FC = () => {
             rowKey="key"
             size="middle"
             locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无证书" className="hg-empty-list" /> }}
-            filterBar={(
-              <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
-                <Input
-                  allowClear
-                  prefix={<SearchOutlined />}
-                  placeholder="搜索名称 / 域名 / CA / 类型"
-                  aria-label="搜索名称 / 域名 / CA / 类型"
-                  value={keyword}
-                  onChange={(e) => setKeyword(e.target.value)}
-                  style={{ width: 260 }}
+            headerFilters={{
+              // 状态 → status 列
+              status: (
+                <Select
+                  aria-label="状态筛选"
+                  value={statusFilter}
+                  onChange={(value) => setStatusFilter(value || '')}
+                  options={CERT_STATUS_FILTER_OPTIONS}
+                  style={{ width: 110 }}
                 />
-                <Space size={6}>
-                  <Typography.Text type="secondary" style={{ fontSize: 13 }}>状态</Typography.Text>
-                  <Select
-                    aria-label="状态筛选"
-                    value={statusFilter}
-                    onChange={(value) => setStatusFilter(value || '')}
-                    options={CERT_STATUS_FILTER_OPTIONS}
-                    style={{ width: 110 }}
-                  />
-                </Space>
-                <Space size={6}>
-                  <Typography.Text type="secondary" style={{ fontSize: 13 }}>来源</Typography.Text>
-                  <Select
-                    aria-label="来源筛选"
-                    value={sourceFilter}
-                    onChange={(value) => setSourceFilter(value || '')}
-                    options={CERT_SOURCE_FILTER_OPTIONS}
-                    style={{ width: 120 }}
-                  />
-                </Space>
-              </Space>
-            )}
+              ),
+              // 来源（上传/自动签发 Tag 渲染于名称列）→ name 列
+              name: (
+                <Select
+                  aria-label="来源筛选"
+                  value={sourceFilter}
+                  onChange={(value) => setSourceFilter(value || '')}
+                  options={CERT_SOURCE_FILTER_OPTIONS}
+                  style={{ width: 120 }}
+                />
+              ),
+            }}
             expandable={{
               expandedRowKeys,
               onExpand: (expanded, record) => setExpandedRowKeys((prev) => (expanded ? [...prev, record.key] : prev.filter((k) => k !== record.key))),

@@ -5,6 +5,7 @@ import { PageContainer } from '@ant-design/pro-components';
 import dayjs from 'dayjs';
 import { useTranslation } from 'react-i18next';
 import FilterTable from '@/components/FilterTable';
+import ListToolbar from '@/components/ListToolbar';
 import SectionCard from '@/components/SectionCard';
 import { DESC_COLOR, GAP } from '@/components/tokens';
 import { exportOpsBundle, importOpsBundle, OpsImportFailure, OpsImportResult } from '@/services/ops';
@@ -135,9 +136,12 @@ const Iac: React.FC = () => {
       <Space direction="vertical" size={GAP} style={{ width: '100%' }}>
         <SectionCard title={t('iac.exportCard')}>
           <Alert type="info" showIcon style={{ marginBottom: GAP }} message={t('iac.exportDesc')} />
-          <Button type="primary" icon={<DownloadOutlined />} loading={exporting} onClick={doExport}>
-            {t('iac.export')}
-          </Button>
+          {/* 导出/导入按钮统一右对齐保存栏（.hg-save-bar：顶部虚线 + 右对齐，§1.4） */}
+          <div className="hg-save-bar">
+            <Button type="primary" icon={<DownloadOutlined />} loading={exporting} onClick={doExport}>
+              {t('iac.export')}
+            </Button>
+          </div>
         </SectionCard>
 
         <SectionCard title={t('iac.importCard')}>
@@ -183,16 +187,11 @@ const Iac: React.FC = () => {
               {failedList.length > 0 && (
                 <div style={{ marginTop: 12 }}>
                   <Text strong>{t('iac.failedTitle')}</Text>
-                  <FilterTable
+                  {/* 峰巢形态：仅失败列表存在时渲染工具条，关键字搜索在左 */}
+                  <ListToolbar
                     style={{ marginTop: 8 }}
-                    size="middle"
-                    rowKey={(r, idx) => `${r.kind || ''}-${r.name || ''}-${idx}`}
-                    columns={failedColumns}
-                    dataSource={filteredFailedList}
-                    pagination={false}
-                    locale={failedKeyword.trim() ? { emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的失败明细" className="hg-empty-list" /> } : undefined}
-                    filterBar={
-                      <Space size={8} wrap>
+                    search={(
+                      <>
                         <Input
                           allowClear
                           aria-label="搜索失败明细"
@@ -206,8 +205,16 @@ const Iac: React.FC = () => {
                             匹配 {filteredFailedList.length} / {failedList.length} 条
                           </Text>
                         ) : null}
-                      </Space>
-                    }
+                      </>
+                    )}
+                  />
+                  <FilterTable
+                    size="middle"
+                    rowKey={(r, idx) => `${r.kind || ''}-${r.name || ''}-${idx}`}
+                    columns={failedColumns}
+                    dataSource={filteredFailedList}
+                    pagination={false}
+                    locale={failedKeyword.trim() ? { emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的失败明细" className="hg-empty-list" /> } : undefined}
                   />
                 </div>
               )}

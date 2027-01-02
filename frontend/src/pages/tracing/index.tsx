@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { PageContainer } from '@ant-design/pro-components';
 import { useTranslation } from 'react-i18next';
 import SectionCard from '@/components/SectionCard';
+import ListToolbar from '@/components/ListToolbar';
 import StatCard from '@/components/StatCard';
 import { DESC_COLOR, GAP, GUTTER } from '@/components/tokens';
 import { getTracingConfig, putTracingConfig, TracingConfig } from '@/services/observability';
@@ -76,10 +77,13 @@ const Tracing: React.FC = () => {
         </Col>
       </Row>
 
-      <SectionCard
-        title="链路追踪配置"
+      {/* 刷新移 ListToolbar extra 右（配置卡之上，峰巢形态）；其余保持 */}
+      <ListToolbar
         style={{ marginTop: GAP }}
         extra={<Button icon={<ReloadOutlined />} loading={loading} onClick={load}>刷新</Button>}
+      />
+      <SectionCard
+        title="链路追踪配置"
       >
         <Spin spinning={loading}>
           <Space direction="vertical" size={GAP} style={{ width: '100%' }}>

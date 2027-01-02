@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { history } from 'ice';
 import { PageContainer } from '@ant-design/pro-components';
 import ChartCard from '@/components/ChartCard';
+import ListToolbar from '@/components/ListToolbar';
 import SegmentedRange from '@/components/SegmentedRange';
 import StatCard from '@/components/StatCard';
 import TrafficMap from '@/components/TrafficMap';
@@ -85,7 +86,8 @@ const Dashboard: React.FC = () => {
     try {
       const h = await getMetricsHealth();
       setHealth(h || { gatewayUp: false, metricsUp: false });
-      const [live, qps, cx, mem, cpu, qpsListener, lat, proto, upQps, memRatio, protoPieI, sec, latDist] =
+      // 底部内存 Gauge / 协议 Pie 卡已删除：对应 memRatio / protoPieI 查询与字段一并清理
+      const [live, qps, cx, mem, cpu, qpsListener, lat, proto, upQps, sec, latDist] =
         await Promise.all([
           instant('envoy_server_live'),
           instant(`sum(rate(envoy_http_downstream_rq_total{${BIZ}}[5m]))`),
@@ -96,8 +98,6 @@ const Dashboard: React.FC = () => {
           Promise.all([0.5, 0.9, 0.99].map((p) => R(`histogram_quantile(${p}, sum by (le) (rate(envoy_http_downstream_rq_time_bucket{${BIZ}}[5m])))`))),
           Promise.all(['http1', 'http2', 'http3'].map((v) => R(`sum(rate(envoy_http_downstream_rq_${v}_total{${BIZ}}[5m]))`))),
           instant('sum by (cluster_name) (rate(envoy_cluster_external_upstream_rq[5m]))'),
-          instant('container_memory_usage_bytes{name="higress-ai-gateway"}/container_spec_memory_limit_bytes{name="higress-ai-gateway"}*100'),
-          Promise.all(['http1', 'http2', 'http3'].map((v) => instant(`sum(rate(envoy_http_downstream_rq_${v}_total{${BIZ}}[5m]))`))),
           Promise.all([
             R('sum(rate(envoy_cluster_external_upstream_rq_403[5m]))'),
             R('sum(rate(envoy_cluster_external_upstream_rq_404[5m]))'),
@@ -122,7 +122,6 @@ const Dashboard: React.FC = () => {
         cx: scalar(cx),
         mem: scalar(mem),
         cpu: scalar(cpu),
-        memRatio: scalar(memRatio),
         block403,
         qpsListener: toSeries(qpsListener, fmt).map((x) => ({ ...x, series: listenerLabel(x.series) })),
         lat: latSeries,
@@ -135,10 +134,6 @@ const Dashboard: React.FC = () => {
             cluster: backendLabel(s.metric.cluster_name || ''),
             value: parseFloat(s.value ? s.value[1] : '0'),
           })),
-        protoPie: ['http1', 'http2', 'http3'].map((v, i) => ({
-          type: ['HTTP/1.1', 'HTTP/2', 'HTTP/3'][i],
-          value: scalar(protoPieI[i]) || 0,
-        })),
       });
     } catch (e) {
       // degrade gracefully; health banner explains the state
@@ -156,7 +151,7 @@ const Dashboard: React.FC = () => {
   // so a Prometheus outage no longer produces a false "abnormal".
   const gatewayNormal = health.gatewayUp;
 
-  // 当前主题语义色：Gauge 区间/指针与 Column 单色序列共用（渲染时取值，主题切换后随重渲染更新）
+  // 当前主题语义色：Column 单色序列等使用（渲染时取值，主题切换后随重渲染更新）
   const chartSem = getChartSemantic();
 
   // 空数据时以固定高度 Empty 占位，避免图表卡片整块留白、行高塌陷。
@@ -171,34 +166,29 @@ const Dashboard: React.FC = () => {
 
   return (
     <PageContainer title={t('menu.dashboard')}>
-      {/* 顶部说明行（左，12px 弱色，PageContainer content 描述迁移）+ 页面级工具条（右对齐），§1.3.1/§1.3.2 */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: GAP,
-          marginBottom: GAP,
-        }}
-      >
-        <span style={{ fontSize: 12, color: 'var(--hg-text-muted)', lineHeight: 1.5 }}>
-          网关流量、延迟、协议、上游后端、安全拦截与资源水位总览，30s 自动刷新。
-        </span>
-        <Space>
-          <span>{t('dashboard.timeRange') || '时间范围'}</span>
-          <SegmentedRange
-            value={hours}
-            onChange={(v) => setHours(Number(v))}
-            options={[
-              { value: 1, label: '近 1 小时' },
-              { value: 6, label: '近 6 小时' },
-              { value: 24, label: '近 24 小时' },
-            ]}
-          />
-          <Tag color={loading ? 'processing' : 'success'}>{loading ? '刷新中' : '30s 自动刷新'}</Tag>
-        </Space>
-      </div>
+      {/* 工具条统一 ListToolbar：左页面描述说明行（12px 弱色），右时间范围 + 刷新态 Tag（保持），§1.3.1/§1.3.2 */}
+      <ListToolbar
+        search={
+          <span style={{ fontSize: 12, color: 'var(--hg-text-muted)', lineHeight: 1.5 }}>
+            网关流量、延迟、协议、上游后端、安全拦截与资源水位总览，30s 自动刷新。
+          </span>
+        }
+        extra={
+          <Space>
+            <span>{t('dashboard.timeRange') || '时间范围'}</span>
+            <SegmentedRange
+              value={hours}
+              onChange={(v) => setHours(Number(v))}
+              options={[
+                { value: 1, label: '近 1 小时' },
+                { value: 6, label: '近 6 小时' },
+                { value: 24, label: '近 24 小时' },
+              ]}
+            />
+            <Tag color={loading ? 'processing' : 'success'}>{loading ? '刷新中' : '30s 自动刷新'}</Tag>
+          </Space>
+        }
+      />
 
       {!health.metricsUp && (
         <Alert

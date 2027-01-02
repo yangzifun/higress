@@ -4,8 +4,9 @@ import { DeleteOutlined, EditOutlined, PlusOutlined, RedoOutlined, SearchOutline
 import { PageContainer } from '@ant-design/pro-components';
 import FilterTable from '@/components/FilterTable';
 import IconAction, { IconConfirmAction } from '@/components/IconAction';
+import ListToolbar from '@/components/ListToolbar';
 import SectionCard from '@/components/SectionCard';
-import { DESC_COLOR, DRAWER_W, FILTER_PAD, GAP } from '@/components/tokens';
+import { DESC_COLOR, DRAWER_W, GAP } from '@/components/tokens';
 import { BotDetectConfig, deleteSecurityInstance, getBotDetectInstance, putBotDetectInstance, BOT_DETECT_PLUGIN } from '@/services/security';
 import { getGatewayDomains } from '@/services/domain';
 
@@ -228,14 +229,24 @@ const Bot: React.FC = () => {
       <div style={{ fontSize: 12, color: DESC_COLOR, lineHeight: 1.5, marginBottom: GAP }}>
         以域名为作用域配置 bot-detect 插件：allow/deny 均为匹配 User-Agent 的正则（每行一条），allow 命中放行、deny 命中屏蔽，均留空时执行插件内置默认爬虫判断；blocked_code/blocked_message 控制屏蔽应答。列表仅展示已配置的域名。
       </div>
+      {/* 峰巢形态：工具条在卡之上，左关键字搜索，右刷新；状态筛选集成「启用」列头；新增域名配置保留卡 extra */}
+      <ListToolbar
+        search={(
+          <Input
+            allowClear
+            prefix={<SearchOutlined />}
+            placeholder="搜索域名"
+            aria-label="搜索域名"
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            style={{ width: 200 }}
+          />
+        )}
+        extra={<Button icon={<RedoOutlined />} onClick={load}>刷新</Button>}
+      />
       <SectionCard
         style={{ marginBottom: GAP }}
-        extra={(
-          <Space>
-            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新增域名配置</Button>
-            <Button icon={<RedoOutlined />} onClick={load}>刷新</Button>
-          </Space>
-        )}
+        extra={<Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新增域名配置</Button>}
       >
         <FilterTable
           rowKey="domain"
@@ -244,18 +255,8 @@ const Bot: React.FC = () => {
           dataSource={filteredRows}
           size="middle"
           pagination={false}
-          filterBar={(
-            <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
-              <Input
-                allowClear
-                prefix={<SearchOutlined />}
-                placeholder="搜索域名"
-                aria-label="搜索域名"
-                value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-                style={{ width: 200 }}
-              />
-              <span>状态</span>
+          headerFilters={{
+            enabled: (
               <Select
                 value={statusFilter}
                 onChange={(v) => setStatusFilter(v)}
@@ -266,8 +267,8 @@ const Bot: React.FC = () => {
                   { value: 'disabled', label: '停用' },
                 ]}
               />
-            </Space>
-          )}
+            ),
+          }}
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={hasRowFilter ? '无匹配的域名配置' : '暂无域名配置，点击「新增域名配置」开始'} className="hg-empty-list" /> }}
         />
       </SectionCard>

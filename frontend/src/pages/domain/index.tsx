@@ -1,8 +1,9 @@
 /* eslint-disable */
 // @ts-nocheck
 import IconAction from '@/components/IconAction';
+import ListToolbar from '@/components/ListToolbar';
 import SectionCard from '@/components/SectionCard';
-import { DRAWER_W, FILTER_PAD, MODAL_W } from '@/components/tokens';
+import { DRAWER_W, MODAL_W } from '@/components/tokens';
 import FilterTable from '@/components/FilterTable';
 import { DEFAULT_DOMAIN, Domain, DomainResponse, EnableHttpsValue, Protocol } from '@/interfaces/domain';
 import {
@@ -13,7 +14,7 @@ import {
   getWasmPlugins,
   getDomainPluginInstances
 } from '@/services';
-import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, RedoOutlined, SearchOutlined, SettingOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, RedoOutlined, SettingOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
 import { Button, Drawer, Empty, Input, message, Modal, Select, Space, Table, Tag, Typography } from 'antd';
@@ -282,22 +283,36 @@ const DomainList: React.FC = () => {
 
   return (
     <PageContainer>
+      {/* 峰巢形态：全局关键字搜索左 / 刷新右，置于列表卡之上 */}
+      <ListToolbar
+        search={(
+          <Input.Search
+            allowClear
+            placeholder="搜索域名 / 证书"
+            aria-label="搜索域名 / 证书"
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            onSearch={(value) => setKeyword(value)}
+            style={{ width: 240 }}
+          />
+        )}
+        extra={(
+          <Button
+            shape="circle"
+            icon={<RedoOutlined />}
+            onClick={refresh}
+            aria-label={t('misc.refresh', '刷新')}
+            title={t('misc.refresh', '刷新')}
+          />
+        )}
+      />
       {/* 删除局部实色表头覆盖：表头半透明/行 hover 由全局主题 token 统一（峰巢对齐 §3.8） */}
         <SectionCard
           title={t('menu.domainManagement')}
           extra={
-            <Space>
-              <Button type="primary" onClick={onShowDrawer}>
-                {t('domain.createDomain')}
-              </Button>
-              <Button
-                shape="circle"
-                icon={<RedoOutlined />}
-                onClick={refresh}
-                aria-label={t('misc.refresh', '刷新')}
-                title={t('misc.refresh', '刷新')}
-              />
-            </Space>
+            <Button type="primary" onClick={onShowDrawer}>
+              {t('domain.createDomain')}
+            </Button>
           }
         >
           <FilterTable
@@ -307,33 +322,22 @@ const DomainList: React.FC = () => {
             pagination={false}
             size="middle"
             locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无域名" className="hg-empty-list" /> }}
-            filterBar={(
-              <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
-                <Input
-                  allowClear
-                  prefix={<SearchOutlined />}
-                  placeholder="搜索域名 / 证书"
-                  aria-label="搜索域名 / 证书"
-                  value={keyword}
-                  onChange={(e) => setKeyword(e.target.value)}
-                  style={{ width: 220 }}
+            headerFilters={{
+              // 协议 → protocol 列
+              protocol: (
+                <Select
+                  aria-label="协议筛选"
+                  value={protocolFilter}
+                  onChange={(value) => setProtocolFilter(value || '')}
+                  options={[
+                    { value: '', label: '全部' },
+                    { value: 'http', label: 'HTTP' },
+                    { value: 'https', label: 'HTTPS' },
+                  ]}
+                  style={{ width: 110 }}
                 />
-                <Space size={6}>
-                  <Typography.Text type="secondary" style={{ fontSize: 13 }}>协议</Typography.Text>
-                  <Select
-                    aria-label="协议筛选"
-                    value={protocolFilter}
-                    onChange={(value) => setProtocolFilter(value || '')}
-                    options={[
-                      { value: '', label: '全部' },
-                      { value: 'http', label: 'HTTP' },
-                      { value: 'https', label: 'HTTPS' },
-                    ]}
-                    style={{ width: 110 }}
-                  />
-                </Space>
-              </Space>
-            )}
+              ),
+            }}
             expandable={{
               expandedRowKeys: expandedKeys,
               onExpand: async (expanded, record) => {

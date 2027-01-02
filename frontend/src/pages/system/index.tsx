@@ -1,9 +1,10 @@
 import CodeEditor, { CodeEditorRef } from '@/components/CodeEditor';
+import ListToolbar from '@/components/ListToolbar';
 import SectionCard, { SubSection } from '@/components/SectionCard';
 import { DESC_COLOR, GAP, GUTTER } from '@/components/tokens';
 import { Mode } from '@/interfaces/config';
 import { AcmeCaOption, AcmeState, getAcmeState, setupAcme } from '@/services/acme';
-import { MonitorOverview, MonitorSettings, MonitorSource, getMonitorOverview, getMonitorSettings, putMonitorSettings } from '@/services/monitor';
+import { MonitorOverview, MonitorSettings, getMonitorOverview, getMonitorSettings, putMonitorSettings } from '@/services/monitor';
 import { getHigressConfig, updateHigressConfig } from '@/services/system';
 import store from '@/store';
 import { stripTrailingSpaces } from '@/utils';
@@ -110,10 +111,9 @@ const AcmeSettingsPanel: React.FC = () => {
 
   return (
     <Spin spinning={loading}>
-      <SectionCard
-        title="证书签发配置（ACME）"
+      {/* 刷新钮统一移 ListToolbar extra 右（Tab 内容卡之上，峰巢形态）；默认 34 + Tooltip/aria */}
+      <ListToolbar
         extra={(
-          // 刷新钮去 circle/small→默认 34，补 Tooltip（§3.23）
           <Tooltip title="刷新 ACME 状态">
             <Button
               icon={<RedoOutlined />}
@@ -123,6 +123,9 @@ const AcmeSettingsPanel: React.FC = () => {
             />
           </Tooltip>
         )}
+      />
+      <SectionCard
+        title="证书签发配置（ACME）"
       >
         {alertMessage && (
           <Alert
@@ -331,9 +334,8 @@ const MonitorStoragePanel: React.FC = () => {
 
   return (
     <Spin spinning={loading}>
-      <SectionCard
-        title="监控存储"
-        description="监控全原生：控制台内置采集 + PostgreSQL 存储（独立容器持久化），零外部监控服务依赖；只读展示数据来源，可配置保留策略。"
+      {/* 刷新钮统一移 ListToolbar extra 右（Tab 内容卡之上，峰巢形态） */}
+      <ListToolbar
         extra={(
           <Tooltip title="刷新监控存储状态">
             <Button
@@ -344,6 +346,10 @@ const MonitorStoragePanel: React.FC = () => {
             />
           </Tooltip>
         )}
+      />
+      <SectionCard
+        title="监控存储"
+        description="监控全原生：控制台内置采集 + PostgreSQL 存储（独立容器持久化），零外部监控服务依赖；只读展示数据来源，可配置保留策略。"
       >
         {settingsError && (
           <Alert
@@ -581,7 +587,7 @@ const SystemSettings: React.FC = () => {
     setMode(properties.mode || Mode.K8S);
   }, [configModel]);
 
-  useRequest(getHigressConfig, {
+  const { loading: configLoading, refresh: refreshConfig } = useRequest(getHigressConfig, {
     onSuccess: (result, params) => {
       setLoaded(true);
       const draft = configDraftStorageKey ? sessionStorage.getItem(configDraftStorageKey) : null;
@@ -706,6 +712,19 @@ const SystemSettings: React.FC = () => {
             label: '网关配置',
             children: (
               <Form form={form} layout="vertical">
+                {/* 刷新钮统一移 ListToolbar extra 右（Tab 内容卡之上）；Segmented(表单/YAML) 保留卡 extra */}
+                <ListToolbar
+                  extra={(
+                    <Tooltip title="刷新网关配置">
+                      <Button
+                        icon={<RedoOutlined />}
+                        onClick={refreshConfig}
+                        disabled={configLoading}
+                        aria-label="刷新网关配置"
+                      />
+                    </Tooltip>
+                  )}
+                />
                 <SectionCard
                   title={t('system.higress-config.title')}
                   extra={(

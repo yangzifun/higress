@@ -6,10 +6,11 @@ import { PageContainer } from '@ant-design/pro-components';
 import { useTranslation } from 'react-i18next';
 import ChartCard from '@/components/ChartCard';
 import FilterTable from '@/components/FilterTable';
+import ListToolbar from '@/components/ListToolbar';
 import SectionCard from '@/components/SectionCard';
 import StatCard from '@/components/StatCard';
 import IconAction from '@/components/IconAction';
-import { DESC_COLOR, FILTER_PAD, GAP, GUTTER } from '@/components/tokens';
+import { DESC_COLOR, GAP, GUTTER } from '@/components/tokens';
 import { getChartSemantic } from '@/components/chartPalette';
 import { getWafConfig, getWafLogs, getWafStats, getWafTop, putWafConfig, testWaf, WafConfig, WafLogEntry, WafScope, WafFailStrategy, WafTopEntry, WafTopWindow } from '@/services/waf';
 import { getGatewayDomains } from '@/services/domain';
@@ -474,8 +475,23 @@ const Waf: React.FC = () => {
         </div>
       </SectionCard>
 
-      <SectionCard title="拦截明细" description="近期 WAF 拦截日志明细" style={{ marginTop: GAP }}
-        extra={<Button icon={<ReloadOutlined />} loading={logsLoading} onClick={loadLogs}>刷新</Button>}>
+      {/* 峰巢形态：拦截明细工具条在该卡之上，左关键字搜索，右刷新；方法筛选集成「方法」列头 */}
+      <ListToolbar
+        style={{ marginTop: GAP }}
+        search={(
+          <Input
+            allowClear
+            prefix={<SearchOutlined />}
+            placeholder="搜索 Host / 路径 / 路由 / 方法"
+            aria-label="搜索 Host、路径、路由或方法"
+            value={logKeyword}
+            onChange={(e) => setLogKeyword(e.target.value)}
+            style={{ width: 240 }}
+          />
+        )}
+        extra={<Button icon={<ReloadOutlined />} loading={logsLoading} onClick={loadLogs}>刷新</Button>}
+      />
+      <SectionCard title="拦截明细" description="近期 WAF 拦截日志明细">
         <FilterTable
           rowKey={(r, i) => `${r.time || ''}-${r.path || ''}-${i}`}
           size="middle"
@@ -483,18 +499,8 @@ const Waf: React.FC = () => {
           dataSource={filteredLogs}
           pagination={{ pageSize: 10, showSizeChanger: false }}
           scroll={{ x: 1040 }}
-          filterBar={(
-            <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
-              <Input
-                allowClear
-                prefix={<SearchOutlined />}
-                placeholder="搜索 Host / 路径 / 路由 / 方法"
-                aria-label="搜索 Host、路径、路由或方法"
-                value={logKeyword}
-                onChange={(e) => setLogKeyword(e.target.value)}
-                style={{ width: 240 }}
-              />
-              <span>方法</span>
+          headerFilters={{
+            method: (
               <Select
                 value={logMethod}
                 onChange={(v) => setLogMethod(v)}
@@ -508,8 +514,8 @@ const Waf: React.FC = () => {
                   { value: 'other', label: '其它' },
                 ]}
               />
-            </Space>
-          )}
+            ),
+          }}
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={hasLogFilter ? '暂无匹配的拦截日志' : '暂无拦截日志'} className="hg-empty-list" /> }}
           columns={[
             { title: '时间', dataIndex: 'time', key: 'time', width: 180, render: (v: string) => v || '-' },

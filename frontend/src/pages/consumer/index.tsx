@@ -3,12 +3,13 @@
 import CreatedSecretModal, { SecretEntry } from '@/components/CreatedSecretModal';
 import FilterTable from '@/components/FilterTable';
 import IconAction from '@/components/IconAction';
+import ListToolbar from '@/components/ListToolbar';
 import SectionCard from '@/components/SectionCard';
-import { DRAWER_W, FILTER_PAD, MODAL_W } from '@/components/tokens';
+import { DRAWER_W, MODAL_W } from '@/components/tokens';
 import { Consumer, CredentialType, ServiceSourceFormProps as FormProps } from '@/interfaces/consumer';
 import { addConsumer, deleteConsumer, getConsumers, updateConsumer } from '@/services/consumer';
 import { redactForLog } from '@/utils/redact-secrets';
-import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, RedoOutlined, SearchOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
 import { Button, Drawer, Empty, Input, message, Modal, Space, Tag } from 'antd';
@@ -218,25 +219,42 @@ const ConsumerList: React.FC = () => {
 
   return (
     <PageContainer>
+      {/* 峰巢形态：全局关键字（名称）搜索左 / 重置+刷新右，置于列表卡之上 */}
+      <ListToolbar
+        search={(
+          <Input.Search
+            placeholder={t('consumer.columns.name')}
+            aria-label={t('consumer.columns.name')}
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            onSearch={(value) => setKeyword(value)}
+            allowClear
+            style={{ width: 220 }}
+          />
+        )}
+        extra={(
+          <Space>
+            <Button onClick={handleReset}>{t('misc.reset')}</Button>
+            <Button
+              shape="circle"
+              icon={<RedoOutlined />}
+              onClick={refresh}
+              aria-label={t('misc.refresh', '刷新')}
+              title={t('misc.refresh', '刷新')}
+            />
+          </Space>
+        )}
+      />
       {/* 删除局部实色表头覆盖：表头半透明/行 hover 由全局主题 token 统一（峰巢对齐 §3.10） */}
         <SectionCard
           title={t('menu.consumerManagement')}
           extra={
-            <Space>
-              <Button
-                type="primary"
-                onClick={onShowDrawer}
-              >
-                {t('consumer.create')}
-              </Button>
-              <Button
-                shape="circle"
-                icon={<RedoOutlined />}
-                onClick={refresh}
-                aria-label={t('misc.refresh', '刷新')}
-                title={t('misc.refresh', '刷新')}
-              />
-            </Space>
+            <Button
+              type="primary"
+              onClick={onShowDrawer}
+            >
+              {t('consumer.create')}
+            </Button>
           }
         >
           <FilterTable
@@ -244,29 +262,20 @@ const ConsumerList: React.FC = () => {
             dataSource={dataSource}
             columns={columns}
             size="middle"
-            filterBar={(
-              <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
-                <Input
-                  placeholder={t('consumer.columns.name')}
-                  aria-label={t('consumer.columns.name')}
-                  value={keyword}
-                  onChange={(e) => setKeyword(e.target.value)}
-                  allowClear
-                  prefix={<SearchOutlined />}
-                  style={{ width: 200 }}
-                />
-                <Input
+            headerFilters={{
+              // 密钥搜索 → credentials（认证方式）列
+              credentials: (
+                <Input.Search
                   placeholder={t('consumer.key')}
                   aria-label={t('consumer.key')}
                   value={keySearch}
                   onChange={(e) => setKeySearch(e.target.value)}
+                  onSearch={(value) => setKeySearch(value)}
                   allowClear
-                  prefix={<SearchOutlined />}
                   style={{ width: 200 }}
                 />
-                <Button onClick={handleReset}>{t('misc.reset')}</Button>
-              </Space>
-            )}
+              ),
+            }}
             locale={{
               emptyText: (
                 <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无消费者" className="hg-empty-list">

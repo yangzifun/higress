@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Empty, Select, Space, Tag, Typography } from 'antd';
+import { Button, Empty, Select, Tag, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import dayjs from 'dayjs';
 import { useTranslation } from 'react-i18next';
 import FilterTable from '@/components/FilterTable';
+import ListToolbar from '@/components/ListToolbar';
 import SectionCard from '@/components/SectionCard';
-import { FILTER_PAD, GAP } from '@/components/tokens';
+import { GAP } from '@/components/tokens';
 import { AuditRecord, getAuditLogs } from '@/services/ops';
 
 // 操作审计页：GET /v1/observability/audit?limit=100 → Array<{time,user,method,path,status}>，
@@ -119,15 +120,18 @@ const Audit: React.FC = () => {
   return (
     // 描述迁移 + 补卡标题「操作审计」（峰巢对齐 §3.22）
     <PageContainer>
+      {/* 峰巢形态：工具条在卡之上，右侧刷新；方法/用户筛选集成列头漏斗下拉 */}
+      <ListToolbar
+        extra={(
+          <Button icon={<ReloadOutlined />} loading={loading} onClick={load}>
+            {t('audit.refresh')}
+          </Button>
+        )}
+      />
       <SectionCard
         title={t('audit.title')}
         description={t('audit.description')}
         style={{ marginBottom: GAP }}
-        extra={
-          <Button icon={<ReloadOutlined />} loading={loading} onClick={load}>
-            {t('audit.refresh')}
-          </Button>
-        }
       >
         <FilterTable
           rowKey={(r, idx) => [r.time, r.user, r.method, r.path, idx].join('|')}
@@ -135,9 +139,8 @@ const Audit: React.FC = () => {
           columns={columns}
           dataSource={filtered}
           size="middle"
-          filterBar={(
-            <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
-              <Text>{t('audit.methodFilter')}</Text>
+          headerFilters={{
+            method: (
               <Select
                 allowClear
                 style={{ width: 140 }}
@@ -146,7 +149,8 @@ const Audit: React.FC = () => {
                 value={methodFilter}
                 onChange={(v) => setMethodFilter(v)}
               />
-              <Text>{t('audit.userFilter')}</Text>
+            ),
+            user: (
               <Select
                 allowClear
                 showSearch
@@ -156,8 +160,8 @@ const Audit: React.FC = () => {
                 value={userFilter}
                 onChange={(v) => setUserFilter(v)}
               />
-            </Space>
-          )}
+            ),
+          }}
           scroll={{ x: 760 }}
           locale={{
             emptyText: (

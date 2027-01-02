@@ -1,13 +1,13 @@
 import FilterTable from '@/components/FilterTable';
+import ListToolbar from '@/components/ListToolbar';
 import SectionCard from '@/components/SectionCard';
-import { FILTER_PAD } from '@/components/tokens';
 import { OptionItem } from '@/interfaces/common';
 import { Service, serviceToString } from '@/interfaces/service';
 import { getGatewayServices } from '@/services';
-import { RedoOutlined, SearchOutlined } from '@ant-design/icons';
+import { RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Button, Empty, Form, Input, Select, Space, Tag } from 'antd';
+import { Button, Empty, Input, Select, Space, Tag } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -57,7 +57,9 @@ const ServiceList: React.FC = () => {
   const [dataSource, setDataSource] = useState<Service[]>([]);
   const [namespaces, setNamespaces] = useState<OptionItem[]>();
   const servicesRef = useRef<Service[] | null>();
-  const [form] = Form.useForm();
+  // 列表筛选（峰巢形态）：名称关键字 → toolbar 全局搜索；命名空间 → namespace 列头漏斗下拉。
+  const [nameKeyword, setNameKeyword] = useState('');
+  const [namespaceFilter, setNamespaceFilter] = useState<string>();
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
   const getServiceList = async (): Promise<Service[]> => (getGatewayServices());
@@ -88,11 +90,9 @@ const ServiceList: React.FC = () => {
     run();
   }, []);
 
-  const onSearch = () => {
-    const values = form.getFieldsValue();
+  const onSearch = (name = nameKeyword, namespace = namespaceFilter) => {
     setIsLoading(true);
     const factor = {};
-    const { name, namespace } = values;
     let _dataSource: Service[] = servicesRef.current as Service[];
     if (name) {
       Object.assign(factor, { name });
@@ -113,14 +113,33 @@ const ServiceList: React.FC = () => {
     setIsLoading(false);
   };
 
-  const onReset = () => form.resetFields();
+  const onReset = () => {
+    setNameKeyword('');
+    setNamespaceFilter(undefined);
+    onSearch('', undefined);
+  };
 
   return (
     <PageContainer>
-      {/* 删除局部实色表头覆盖：表头半透明/行 hover 由全局主题 token 统一（峰巢对齐 §3.11） */}
-        <SectionCard
-          title={t('menu.serviceList')}
-          extra={
+      {/* 峰巢形态：全局关键字搜索左 / 重置+刷新右，置于列表卡之上 */}
+      <ListToolbar
+        search={(
+          <Input.Search
+            allowClear
+            placeholder={t('service.namePlaceholder') || ''}
+            aria-label={t('service.name')}
+            value={nameKeyword}
+            onChange={(e) => {
+              setNameKeyword(e.target.value);
+              onSearch(e.target.value, namespaceFilter);
+            }}
+            onSearch={(value) => onSearch(value, namespaceFilter)}
+            style={{ width: 240 }}
+          />
+        )}
+        extra={(
+          <Space>
+            <Button onClick={onReset}>{t('misc.reset')}</Button>
             <Button
               shape="circle"
               icon={<RedoOutlined />}
@@ -128,7 +147,12 @@ const ServiceList: React.FC = () => {
               aria-label={t('misc.refresh', '刷新')}
               title={t('misc.refresh', '刷新')}
             />
-          }
+          </Space>
+        )}
+      />
+      {/* 删除局部实色表头覆盖：表头半透明/行 hover 由全局主题 token 统一（峰巢对齐 §3.11） */}
+        <SectionCard
+          title={t('menu.serviceList')}
         >
           <FilterTable
             loading={loading || isLoading}
@@ -136,47 +160,23 @@ const ServiceList: React.FC = () => {
             columns={columns}
             size="middle"
             locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无服务" className="hg-empty-list" /> }}
-            filterBar={(
-              // 筛选 Form 去 inline（继承全局 vertical，峰巢对齐 §3.11）；控件去 small 统一 34 高
-              <Form form={form}>
-                <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
-                  <Form.Item
-                    label={t('service.name')}
-                    name="name"
-                    style={{ marginBottom: 0, marginInlineEnd: 0 }}
-                  >
-                    <Input
-                      allowClear
-                      prefix={<SearchOutlined />}
-                      placeholder={t('service.namePlaceholder') || ''}
-                      style={{ width: 200 }}
-                    />
-                  </Form.Item>
-                  <Form.Item
-                    label={t('service.columns.namespace')}
-                    name="namespace"
-                    style={{ marginBottom: 0, marginInlineEnd: 0 }}
-                  >
-                    <Select
-                      showSearch
-                      allowClear
-                      placeholder={t('service.namespacePlaceholder')}
-                      options={namespaces}
-                      style={{ minWidth: 160 }}
-                    />
-                  </Form.Item>
-                  <Button
-                    type="primary"
-                    onClick={onSearch}
-                  >
-                    {t('misc.search')}
-                  </Button>
-                  <Button onClick={onReset}>
-                    {t('misc.reset')}
-                  </Button>
-                </Space>
-              </Form>
-            )}
+            headerFilters={{
+              // 命名空间 → namespace 列
+              namespace: (
+                <Select
+                  showSearch
+                  allowClear
+                  placeholder={t('service.namespacePlaceholder')}
+                  value={namespaceFilter}
+                  onChange={(value) => {
+                    setNamespaceFilter(value);
+                    onSearch(nameKeyword, value);
+                  }}
+                  options={namespaces}
+                  style={{ minWidth: 160 }}
+                />
+              ),
+            }}
             pagination={{
               defaultPageSize: 10,
               showSizeChanger: true,

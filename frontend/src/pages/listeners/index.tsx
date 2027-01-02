@@ -1,4 +1,5 @@
 import IconAction from '@/components/IconAction';
+import ListToolbar from '@/components/ListToolbar';
 import SectionCard, { SubSection } from '@/components/SectionCard';
 import { DESC_COLOR, GAP, GUTTER, MODAL_W } from '@/components/tokens';
 import { EnableHttpsValue, Protocol } from '@/interfaces/domain';
@@ -629,11 +630,20 @@ const ListenerList: React.FC = () => {
           </Form>
         </SectionCard>
 
-        <SectionCard
-          title="监听列表"
+        {/* 监听为卡片列表无统一表头：筛选不进列头漏斗，改 ListToolbar 置于列表卡之上（搜索左 / 协议+状态+刷新右） */}
+        <ListToolbar
+          search={
+            <Input
+              allowClear
+              aria-label="搜索监听"
+              placeholder="搜索端口/协议"
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+              style={{ width: 220 }}
+            />
+          }
           extra={
-            <Space size={8} wrap>
-              {/* 卡 extra 筛选保留（监听为卡片列表，无统一表头，§1.4 裁定）；控件去 small→34 */}
+            <>
               <Select
                 aria-label="按协议筛选监听"
                 value={protocolFilter}
@@ -644,14 +654,6 @@ const ListenerList: React.FC = () => {
                   { value: Protocol.http, label: 'HTTP' },
                   { value: Protocol.https, label: 'HTTPS' },
                 ]}
-              />
-              <Input
-                allowClear
-                aria-label="搜索监听"
-                placeholder="搜索端口/协议"
-                value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-                style={{ width: 160 }}
               />
               <Select
                 aria-label="按状态筛选监听"
@@ -664,8 +666,18 @@ const ListenerList: React.FC = () => {
                   { value: 'disabled', label: '停用' },
                 ]}
               />
-            </Space>
+              <Tooltip title="刷新">
+                <Button
+                  icon={<RedoOutlined />}
+                  aria-label="刷新监听数据"
+                  onClick={() => { run(); runRoutes(); fetchTlsEntries().then(applyTlsEntries); }}
+                />
+              </Tooltip>
+            </>
           }
+        />
+        <SectionCard
+          title="监听列表"
         >
           {filteredListeners.length > 0 ? (
             <Space direction="vertical" size={GAP} style={{ width: '100%' }}>
@@ -681,9 +693,6 @@ const ListenerList: React.FC = () => {
                       <Space>
                         <Button icon={<SettingOutlined />} onClick={() => openTlsModal(l)}>TLS/协议设置</Button>
                         <Switch checked={l.enabled} onChange={(v) => toggleListener(l.port, l.protocol, v)} />
-                        <Tooltip title="刷新">
-                          <Button icon={<RedoOutlined />} aria-label="刷新监听数据" onClick={() => { run(); runRoutes(); fetchTlsEntries().then(applyTlsEntries); }} />
-                        </Tooltip>
                         <Button danger icon={<DeleteOutlined />} onClick={() => removeListener(l.port, l.protocol)}>{t('listeners.remove')}</Button>
                       </Space>
                     }
