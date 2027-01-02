@@ -921,7 +921,7 @@ const ListenerList: React.FC = () => {
           showIcon
           style={{ marginBottom: 12 }}
           message="浏览器与网关之间存在阿里云 ESA/CDN 时，用于识别 ESA 传递的访客真实 IP。"
-          description="开启后在 HTTP 过滤器链最前插入 Lua 过滤器：当配置头携带合法 IP 时，重写 x-envoy-external-address 与 X-Forwarded-For 为该 IP，geo-ip / WAF / 限流 / X-Client-IP 注入随之识别真实访客；访问日志客户端 IP 同步切换为该头解析值。无该头的请求保持原有 XFF 行为。"
+          description="开启后在 HTTP 过滤器链最前插入 Lua 过滤器：当配置头携带合法 IP 时，重写 x-envoy-external-address 与 X-Forwarded-For 为该 IP，geo-ip / WAF / 限流 / X-Client-IP 注入即时识别真实访客。访问日志的客户端 IP 字段同步切换为该头解析值（该字段在网关重启/重载后生效）。无该头的请求保持原有 XFF 行为。"
         />
         {!esaLoading && !esaMeta && (
           <Alert
