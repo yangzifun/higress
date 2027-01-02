@@ -24,9 +24,10 @@ const HeaderWrapper = ({ children, ...rest }: any) => {
           <th
             colSpan={colSpan}
             style={{
-              padding: '8px 12px',
+              // 与列名行同处一个表头色块：同灰底、无分隔线、收紧下留白，视觉上是一体的列表头。
+              padding: '6px 12px 0',
               background: '#fafafa',
-              borderBottom: '1px solid #f0f0f0',
+              borderBottom: 'none',
               fontWeight: 400,
               textAlign: 'left',
               color: '#3d4f6b',
