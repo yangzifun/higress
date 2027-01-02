@@ -140,6 +140,23 @@ body {
 .hg-with-sider .ant-layout-header:not(.ant-pro-layout-header) {
   display: none !important;
 }
+/* 宽表格（scroll.x）会经 grid/flex 子项 min-width:auto 撑破内容区 → 逐级 min-width:0，
+   让表格在自身容器内横向滚动，而非撑出页面横向滚动条（waf/logs 实测溢出修复） */
+.hg-page-fade,
+.ant-pro-page-container,
+.ant-pro-grid-content,
+.ant-pro-grid-content-children,
+.ant-pro-page-container-children-container,
+.ant-pro-page-container-children-content,
+.ant-spin-container,
+.ant-tabs,
+.ant-tabs-body-holder,
+.ant-tabs-body {
+  min-width: 0;
+}
+.ant-table-wrapper {
+  max-width: 100%;
+}
 
 /* 侧栏 logo 栏（VulnHub 56px 高、padding 0 20、底边线；logo 高 34、品牌字 15/600） */
 .hg-sider-logo {
