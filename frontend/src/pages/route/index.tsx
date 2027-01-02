@@ -23,6 +23,7 @@ import switches from '@/switches';
 import { isInternalResource } from '@/utils';
 import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, RedoOutlined, SettingOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
+import FilterTable from '@/components/FilterTable';
 import { useRequest } from 'ahooks';
 import { Alert, Button, Drawer, Form, message, Modal, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import { history } from 'ice';
@@ -517,15 +518,15 @@ const RouteList: React.FC = () => {
           </Space>
         }
       >
-      <Table
+      <FilterTable
         loading={loading || isLoading}
         dataSource={dataSource}
         columns={columns}
         size="middle"
         locale={{ emptyText: '暂无数据' }}
         pagination={false}
-        title={() => (
-          // 筛选控件移入表格 title（表头之上）；保留 Form/Form.Item 绑定，刷新时 form.setFieldsValue 清空筛选仍生效
+        filterBar={(
+          // 筛选行渲染进表格头部 <thead>；保留 Form/Form.Item 绑定，刷新时 form.setFieldsValue 清空筛选仍生效
           <Form form={form}>
             <Space wrap size={8} style={{ padding: '8px 0' }}>
               {/* 路由名称 */}
