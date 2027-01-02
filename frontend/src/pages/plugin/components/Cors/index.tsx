@@ -1,7 +1,8 @@
 import { Checkbox, Form, Row, Col, Switch, Radio, InputNumber, Input } from 'antd';
 import { useEffect, forwardRef, useImperativeHandle } from 'react';
 import { useTranslation } from 'react-i18next';
-import styles from './index.module.css';
+import { GUTTER } from '@/components/tokens';
+// 缺失的 ./index.module.css 导入已删除（文件不存在且 styles 零引用，§3.19）
 
 const { TextArea } = Input;
 
@@ -49,7 +50,8 @@ const Cors = forwardRef((props, ref) => {
     return {
       cors: {
         enabled: !!formData.enabled,
-        allowCredentials: !!formData.allowCredentials,
+        // Radio 值为字符串 'true'/'false'，按语义转布尔（'false' 不再被 !! 误判为 true）
+        allowCredentials: formData.allowCredentials === true || formData.allowCredentials === 'true',
         allowHeaders: formData.allowHeaders ? formData.allowHeaders?.split(';') : null,
         allowMethods: formData.allowMethods?.length ? formData.allowMethods : null,
         allowOrigins: formData.allowOrigins?.length ? formData.allowOrigins?.split(';') : null,
@@ -65,7 +67,8 @@ const Cors = forwardRef((props, ref) => {
 
   return (
     <div>
-      <Form name="basic" form={form} autoComplete="off" layout="horizontal">
+      {/* Form horizontal→vertical（继承全局 optional，§3.19）；labelCol/wrapperCol 横向占位一并移除 */}
+      <Form name="basic" form={form} autoComplete="off" layout="vertical">
         <Form.Item label={t('plugins.configForm.enableStatus')} name="enabled" valuePropName="checked">
           <Switch />
         </Form.Item>
@@ -73,8 +76,6 @@ const Cors = forwardRef((props, ref) => {
           label={t('plugins.builtIns.cors.allowOrigins')}
           name="allowOrigins"
           rules={[{ required: true, message: t('plugins.builtIns.cors.allowOriginsRequired') || '' }]}
-          labelCol={{ span: 24 }}
-          wrapperCol={{ span: 24 }}
         >
           <TextArea />
         </Form.Item>
@@ -82,15 +83,14 @@ const Cors = forwardRef((props, ref) => {
           label={t('plugins.builtIns.cors.allowMethods')}
           name="allowMethods"
           rules={[{ required: true, message: t('plugins.builtIns.cors.allowMethodsRequired') || '' }]}
-          labelCol={{ span: 24 }}
-          wrapperCol={{ span: 24 }}
         >
           <Checkbox.Group>
-            <Row>
+            <Row gutter={GUTTER}>
               {list.map((item) => {
                 return (
-                  <Col span={8} key={item}>
-                    <Checkbox value={item} style={{ lineHeight: '32px' }}>
+                  <Col xs={12} sm={8} key={item}>
+                    {/* 行高对齐控件高 34（§1.2） */}
+                    <Checkbox value={item} style={{ lineHeight: '34px' }}>
                       {item}
                     </Checkbox>
                   </Col>
@@ -104,8 +104,6 @@ const Cors = forwardRef((props, ref) => {
           label={t('plugins.builtIns.cors.allowHeaders')}
           name="allowHeaders"
           rules={[{ required: true, message: t('plugins.builtIns.cors.allowHeadersRequired') || '' }]}
-          labelCol={{ span: 24 }}
-          wrapperCol={{ span: 24 }}
         >
           <TextArea />
         </Form.Item>
@@ -113,19 +111,16 @@ const Cors = forwardRef((props, ref) => {
           label={t('plugins.builtIns.cors.exposeHeaders')}
           name="exposeHeaders"
           rules={[{ required: true, message: t('plugins.builtIns.cors.exposeHeadersRequired') || '' }]}
-          labelCol={{ span: 24 }}
-          wrapperCol={{ span: 24 }}
         >
           <TextArea />
         </Form.Item>
         <Form.Item
           label={t('plugins.builtIns.cors.allowCredentials')}
           name="allowCredentials"
-          valuePropName="checked"
-          labelCol={{ span: 24 }}
-          wrapperCol={{ span: 24 }}
+          initialValue="true"
         >
-          <Radio.Group defaultValue="true">
+          {/* Radio.Group 由 Form 受控（initialValue 替代 defaultValue）；valuePropName 用默认 value */}
+          <Radio.Group>
             <Radio value="true">{t('plugins.builtIns.cors.allow')}</Radio>
             <Radio value="false">{t('plugins.builtIns.cors.disallow')}</Radio>
           </Radio.Group>
@@ -134,8 +129,6 @@ const Cors = forwardRef((props, ref) => {
           label={t('plugins.builtIns.cors.maxAge')}
           name="maxAge"
           rules={[{ required: true, message: t('plugins.builtIns.cors.maxAgeRequired') || '' }]}
-          labelCol={{ span: 24 }}
-          wrapperCol={{ span: 24 }}
         >
           <InputNumber addonAfter={t('misc.seconds')} />
         </Form.Item>

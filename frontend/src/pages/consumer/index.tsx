@@ -4,14 +4,14 @@ import CreatedSecretModal, { SecretEntry } from '@/components/CreatedSecretModal
 import FilterTable from '@/components/FilterTable';
 import IconAction from '@/components/IconAction';
 import SectionCard from '@/components/SectionCard';
-import { DRAWER_W, MODAL_W } from '@/components/tokens';
+import { DRAWER_W, FILTER_PAD, MODAL_W } from '@/components/tokens';
 import { Consumer, CredentialType, ServiceSourceFormProps as FormProps } from '@/interfaces/consumer';
 import { addConsumer, deleteConsumer, getConsumers, updateConsumer } from '@/services/consumer';
 import { redactForLog } from '@/utils/redact-secrets';
 import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, RedoOutlined, SearchOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Button, ConfigProvider, Drawer, Empty, Input, message, Modal, Space, Tag } from 'antd';
+import { Button, Drawer, Empty, Input, message, Modal, Space, Tag } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import ConsumerForm from './components/ConsumerForm';
@@ -53,7 +53,8 @@ const ConsumerList: React.FC = () => {
             {
               supportedCredentialTypes.map(function (type) {
                 const credentialType = Object.values(CredentialType).find(t => t.enabled && t.key === type)
-                  || { key: type, displayName: type, displayColor: 'black' };
+                  // 未知凭据类型回落 default 语义色（弃 'black' 字面量）
+                  || { key: type, displayName: type, displayColor: 'default' };
                 return (<Tag color={credentialType.displayColor} key={credentialType.key}>{credentialType.displayName}</Tag>);
               })
             }
@@ -84,6 +85,8 @@ const ConsumerList: React.FC = () => {
   const [openDrawer, setOpenDrawer] = useState(false);
   const [openModal, setOpenModal] = useState(false);
   const [confirmLoading, setConfirmLoading] = useState(false);
+  // Drawer 保存 loading（峰巢对齐 §3.10：OK 补 loading）
+  const [drawerSubmitting, setDrawerSubmitting] = useState(false);
   const [createdSecretVisible, setCreatedSecretVisible] = useState(false);
   const [createdSecrets, setCreatedSecrets] = useState<SecretEntry[]>([]);
 
@@ -128,12 +131,14 @@ const ConsumerList: React.FC = () => {
   };
 
   const handleDrawerOK = async () => {
-    const values: FormProps = formRef.current ? await formRef.current.handleSubmit() : {} as FormProps;
-    if (!values) {
-      return;
-    };
-
+    setDrawerSubmitting(true);
+    // 校验与提交整体包在 try/finally：validateFields 拒绝时也能复位 loading，避免按钮卡死
     try {
+      const values: FormProps = formRef.current ? await formRef.current.handleSubmit() : {} as FormProps;
+      if (!values) {
+        return;
+      }
+
       if (currentConsumer) {
         await updateConsumer({ version: currentConsumer.version, ...values } as Consumer);
         setOpenDrawer(false);
@@ -154,6 +159,8 @@ const ConsumerList: React.FC = () => {
       formRef.current && formRef.current.reset();
     } catch (errInfo) {
       console.error('Save failed: ', redactForLog(errInfo));
+    } finally {
+      setDrawerSubmitting(false);
     }
   };
 
@@ -211,7 +218,7 @@ const ConsumerList: React.FC = () => {
 
   return (
     <PageContainer>
-      <ConfigProvider theme={{ components: { Table: { headerBg: '#f5f7fa', rowHoverBg: '#e6f4ff' } } }}>
+      {/* 删除局部实色表头覆盖：表头半透明/行 hover 由全局主题 token 统一（峰巢对齐 §3.10） */}
         <SectionCard
           title={t('menu.consumerManagement')}
           extra={
@@ -238,9 +245,8 @@ const ConsumerList: React.FC = () => {
             columns={columns}
             size="middle"
             filterBar={(
-              <Space wrap size={8} style={{ padding: '8px 0' }}>
+              <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
                 <Input
-                  size="small"
                   placeholder={t('consumer.columns.name')}
                   aria-label={t('consumer.columns.name')}
                   value={keyword}
@@ -250,7 +256,6 @@ const ConsumerList: React.FC = () => {
                   style={{ width: 200 }}
                 />
                 <Input
-                  size="small"
                   placeholder={t('consumer.key')}
                   aria-label={t('consumer.key')}
                   value={keySearch}
@@ -259,12 +264,12 @@ const ConsumerList: React.FC = () => {
                   prefix={<SearchOutlined />}
                   style={{ width: 200 }}
                 />
-                <Button size="small" onClick={handleReset}>{t('misc.reset')}</Button>
+                <Button onClick={handleReset}>{t('misc.reset')}</Button>
               </Space>
             )}
             locale={{
               emptyText: (
-                <Empty description="暂无消费者">
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无消费者" className="hg-empty-list">
                   <Button type="primary" onClick={onShowDrawer}>{t('consumer.create')}</Button>
                 </Empty>
               ),
@@ -275,7 +280,6 @@ const ConsumerList: React.FC = () => {
             }}
           />
         </SectionCard>
-      </ConfigProvider>
       <Drawer
         title={t(currentConsumer ? "consumer.edit" : "consumer.create")}
         placement="right"
@@ -286,7 +290,7 @@ const ConsumerList: React.FC = () => {
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
             <Space>
               <Button onClick={handleDrawerCancel}>{t('misc.cancel')}</Button>
-              <Button type="primary" onClick={handleDrawerOK}>
+              <Button type="primary" loading={drawerSubmitting} onClick={handleDrawerOK}>
                 {t('misc.confirm')}
               </Button>
             </Space>
@@ -296,7 +300,7 @@ const ConsumerList: React.FC = () => {
         <ConsumerForm ref={formRef} value={currentConsumer} />
       </Drawer>
       <Modal
-        title={<div><ExclamationCircleOutlined style={{ color: '#ffde5c', marginRight: 8 }} />{t('misc.delete')}</div>}
+        title={<div><ExclamationCircleOutlined style={{ color: 'var(--hg-warning)', marginRight: 8 }} />{t('misc.delete')}</div>}
         open={openModal}
         onOk={handleModalOk}
         confirmLoading={confirmLoading}
@@ -307,7 +311,7 @@ const ConsumerList: React.FC = () => {
       >
         <p>
           <Trans t={t} i18nKey="consumer.deleteConfirmation">
-            确定删除 <span style={{ color: '#0070cc' }}>{{ currentConsumerName: (currentConsumer && currentConsumer.name) || '' }}</span> 吗？
+            确定删除 <span style={{ color: 'var(--hg-info)' }}>{{ currentConsumerName: (currentConsumer && currentConsumer.name) || '' }}</span> 吗？
           </Trans>
         </p>
       </Modal>

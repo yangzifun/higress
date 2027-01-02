@@ -1,12 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { Alert, Button, Input, Space, Tag, Typography, Upload, message } from 'antd';
+import { Alert, Button, Empty, Input, Space, Tag, Typography, Upload, message } from 'antd';
 import { DownloadOutlined, UploadOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import dayjs from 'dayjs';
 import { useTranslation } from 'react-i18next';
 import FilterTable from '@/components/FilterTable';
 import SectionCard from '@/components/SectionCard';
-import { GAP } from '@/components/tokens';
+import { DESC_COLOR, GAP } from '@/components/tokens';
 import { exportOpsBundle, importOpsBundle, OpsImportFailure, OpsImportResult } from '@/services/ops';
 
 // IaC 导入导出页（契约与后端 backend-complete 确认，见 services/ops.ts）：
@@ -127,18 +127,23 @@ const Iac: React.FC = () => {
   ];
 
   return (
-    <PageContainer title={t('iac.title')} content={t('iac.description')}>
+    <PageContainer>
+      {/* 描述迁移：PageContainer content 被壳层隐藏，改内容顶部 12px 说明行（契约 §1.3.1） */}
+      <div style={{ fontSize: 12, color: DESC_COLOR, lineHeight: 1.5, marginBottom: GAP }}>
+        {t('iac.description')}
+      </div>
       <Space direction="vertical" size={GAP} style={{ width: '100%' }}>
         <SectionCard title={t('iac.exportCard')}>
-          <Alert type="info" showIcon style={{ marginBottom: 16 }} message={t('iac.exportDesc')} />
+          <Alert type="info" showIcon style={{ marginBottom: GAP }} message={t('iac.exportDesc')} />
           <Button type="primary" icon={<DownloadOutlined />} loading={exporting} onClick={doExport}>
             {t('iac.export')}
           </Button>
         </SectionCard>
 
         <SectionCard title={t('iac.importCard')}>
-          <Alert type="info" showIcon style={{ marginBottom: 16 }} message={t('iac.importDesc')} />
-          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          <Alert type="info" showIcon style={{ marginBottom: GAP }} message={t('iac.importDesc')} />
+          {/* 区块间距统一 GAP（峰巢对齐 §3.21） */}
+          <Space direction="vertical" size={GAP} style={{ width: '100%' }}>
             <Space wrap>
               <Upload accept=".yaml,.yml" maxCount={1} showUploadList={false} beforeUpload={beforeUpload}>
                 <Button icon={<UploadOutlined />}>{t('iac.upload')}</Button>
@@ -156,7 +161,8 @@ const Iac: React.FC = () => {
               placeholder={t('iac.importPlaceholder')}
               style={{ fontFamily: 'monospace' }}
             />
-            <div>
+            {/* 导入钮右对齐保存栏（.hg-save-bar：顶部虚线 + 右对齐，§1.4 配置页豁免） */}
+            <div className="hg-save-bar">
               <Button type="primary" loading={importing} disabled={!bundle.trim()} onClick={doImport}>
                 {t('iac.import')}
               </Button>
@@ -164,7 +170,7 @@ const Iac: React.FC = () => {
           </Space>
 
           {result && (
-            <div style={{ marginTop: 16 }}>
+            <div style={{ marginTop: GAP }}>
               <Alert
                 type={failedList.length === 0 ? 'success' : 'warning'}
                 showIcon
@@ -184,11 +190,10 @@ const Iac: React.FC = () => {
                     columns={failedColumns}
                     dataSource={filteredFailedList}
                     pagination={false}
-                    locale={failedKeyword.trim() ? { emptyText: '没有匹配的失败明细' } : undefined}
+                    locale={failedKeyword.trim() ? { emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的失败明细" className="hg-empty-list" /> } : undefined}
                     filterBar={
                       <Space size={8} wrap>
                         <Input
-                          size="small"
                           allowClear
                           aria-label="搜索失败明细"
                           placeholder="搜索类型 / 名称 / 原因"
@@ -211,7 +216,8 @@ const Iac: React.FC = () => {
         </SectionCard>
 
         <SectionCard title={t('iac.noteTitle')}>
-          <Space direction="vertical" size={6} style={{ width: '100%' }}>
+          {/* 间距走刻度 4（弃 size=6 字面量，§1.2） */}
+          <Space direction="vertical" size={4} style={{ width: '100%' }}>
             <Text>· {t('iac.note1')}</Text>
             <Text>· {t('iac.note2')}</Text>
             <Text>· {t('iac.note3')}</Text>

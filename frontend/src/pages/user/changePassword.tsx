@@ -1,5 +1,5 @@
-/* eslint-disable */
-// @ts-nocheck
+import SectionCard from '@/components/SectionCard';
+import { MODAL_W } from '@/components/tokens';
 import { ChangePasswordParams } from '@/interfaces/user';
 import { changePassword } from '@/services';
 import store from '@/store';
@@ -21,16 +21,23 @@ const ChangePasswordForm: React.FC = () => {
   const { t } = useTranslation();
   const [form] = Form.useForm();
   const [showSuccessModal, setShowSuccessModal] = useState(false);
+  // 提交中：按钮 loading + SectionCard Spin 双重加载反馈，避免重复提交
+  const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async () => {
+    setSubmitting(true);
     try {
-      const values: ChangePasswordFormProps = await form.validateFields();
+      const values = (await form.validateFields()) as ChangePasswordFormProps;
       const { oldPassword, newPassword } = values;
       const data = { oldPassword, newPassword };
       await changePassword(data as ChangePasswordParams);
       setShowSuccessModal(true);
     } catch (errInfo) {
+      // 校验失败或接口错误：停留在表单，错误由表项/请求层提示
+      // eslint-disable-next-line no-console
       console.log('Change password failed.', errInfo);
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -42,22 +49,19 @@ const ChangePasswordForm: React.FC = () => {
 
   useEffect(() => {
     form.resetFields();
-  }, [])
+  }, [form]);
 
   return (
     <PageContainer>
-      <div
-        style={{
-          background: '#fff',
-          padding: 16,
-        }}
-      >
+      {/* 白底 div → SectionCard：玻璃材质/圆角/阴影/body20 走统一原语；loading 统一 Spin（§1.4） */}
+      <SectionCard loading={submitting}>
+        {/* horizontal → vertical（契约 §1.3 / §5.4）；单控件宽 ≤360（§1.2） */}
         <Form
           form={form}
-          labelCol={{ span: 12 }}
-          wrapperCol={{ span: 12 }}
+          layout="vertical"
           style={{
-            width: 600,
+            width: '100%',
+            maxWidth: 360,
           }}
         >
           <Form.Item
@@ -76,7 +80,7 @@ const ChangePasswordForm: React.FC = () => {
               },
             ]}
           >
-            <Input allowClear maxLength={256} type="password" />
+            <Input.Password allowClear maxLength={256} />
           </Form.Item>
           <Form.Item
             label={t('user.changePassword.newPassword')}
@@ -89,7 +93,7 @@ const ChangePasswordForm: React.FC = () => {
               },
             ]}
           >
-            <Input allowClear maxLength={256} type="password" />
+            <Input.Password allowClear maxLength={256} />
           </Form.Item>
           <Form.Item
             label={t('user.changePassword.confirmPassword')}
@@ -114,28 +118,29 @@ const ChangePasswordForm: React.FC = () => {
               }
             ]}
           >
-            <Input allowClear maxLength={256} type="password" />
+            <Input.Password allowClear maxLength={256} />
           </Form.Item>
           <Form.Item
             style={{
               marginBottom: 0
             }}
-            wrapperCol={{ offset: 12, span: 12 }}
           >
-            <Button type="primary" onClick={handleSubmit}>
+            <Button type="primary" loading={submitting} onClick={handleSubmit}>
               {t('misc.submit')}
             </Button>
           </Form.Item>
         </Form>
-      </div>
+      </SectionCard>
+      {/* 成功提示 Modal：显式宽度档 MODAL_W.form；footer 走 i18n（zh-CN 即「确定」） */}
       <Modal
         open={showSuccessModal}
         title={t('misc.information')}
+        width={MODAL_W.form}
         onOk={relogin}
         onCancel={relogin}
         footer={[
           <Button key="submit" type="primary" onClick={relogin}>
-            OK
+            {t('misc.confirm')}
           </Button>
         ]}
       >

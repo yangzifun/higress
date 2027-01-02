@@ -1,6 +1,7 @@
 import { Button, Modal, Typography } from 'antd';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
+import { GAP, MODAL_W } from '@/components/tokens';
 
 const { Paragraph, Text } = Typography;
 
@@ -22,6 +23,7 @@ const CreatedSecretModal: React.FC<CreatedSecretModalProps> = ({ open, entries, 
     <Modal
       title={t('createdSecret.title')}
       open={open}
+      width={MODAL_W.form}
       closable={false}
       maskClosable={false}
       keyboard={false}
@@ -33,7 +35,8 @@ const CreatedSecretModal: React.FC<CreatedSecretModalProps> = ({ open, entries, 
     >
       <Paragraph>{t('createdSecret.description')}</Paragraph>
       {entries.map((entry) => (
-        <div key={entry.label} style={{ marginBottom: '0.75rem' }}>
+        // 条目间距走 GAP token（弃 rem 字面量，峰巢对齐 §3.10）
+        <div key={entry.label} style={{ marginBottom: GAP }}>
           <Text strong>{entry.label}</Text>
           <Paragraph copyable={{ text: entry.value }} style={{ marginBottom: 0, wordBreak: 'break-all' }}>
             <Text code>{entry.value}</Text>

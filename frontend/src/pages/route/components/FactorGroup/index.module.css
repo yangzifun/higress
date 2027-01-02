@@ -6,7 +6,7 @@
 
 .nonAsciiError {
   font-size: 12px;
-  color: #ff4d4f;
+  color: var(--hg-error); /* 语义色走主题变量（峰巢对齐 §3.6） */
   margin-top: 4px;
   display: flex;
   align-items: center;
@@ -14,5 +14,5 @@
 }
 
 .decodedLabel {
-  color: #52c41a;
+  color: var(--hg-success);
 }

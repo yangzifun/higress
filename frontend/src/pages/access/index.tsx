@@ -274,12 +274,13 @@ const Access: React.FC = () => {
             <Input placeholder="Your IP address is blocked." style={{ width: 360 }} />
           </Form.Item>
         </Form>
-        <Space style={{ display: 'flex', width: '100%', justifyContent: 'flex-end', marginTop: GAP }}>
+        {/* 保存栏统一 .hg-save-bar：底部右对齐 + 顶部虚线（§1.4 配置页豁免） */}
+        <div className="hg-save-bar">
           <Button onClick={load}>重新加载</Button>
           <Button type="primary" loading={saving} onClick={save}>
             保存
           </Button>
-        </Space>
+        </div>
       </SectionCard>
 
       <SectionCard title="Geo/IP 地理（geo-ip）" loading={geoLoading} style={{ marginBottom: GAP }}>
@@ -352,12 +353,12 @@ const Access: React.FC = () => {
             }
           </Form.Item>
         </Form>
-        <Space style={{ display: 'flex', width: '100%', justifyContent: 'flex-end', marginTop: GAP }}>
+        <div className="hg-save-bar">
           <Button onClick={loadGeo}>重新加载</Button>
           <Button type="primary" loading={geoSaving} onClick={saveGeo}>
             保存
           </Button>
-        </Space>
+        </div>
       </SectionCard>
 
       <SectionCard title="安全基线说明">
@@ -369,7 +370,8 @@ const Access: React.FC = () => {
           <Text>· Bot 拦截（bot-detect）：留空 allow/deny，执行默认爬虫拦截逻辑。</Text>
           <Text>· IP 访问控制（ip-restriction）：启用插件，黑白名单可在上方继续补充。</Text>
           <Text>· Key 限流（key-rate-limit）：下发占位高阈值规则（x-ca-key=default，1000 QPS），可在“限流”页调整。</Text>
-          <Divider style={{ margin: '8px 0' }} />
+          {/* 卡内 Divider 一律 dashed（§1.3.5） */}
+          <Divider dashed style={{ margin: '8px 0' }} />
           <Text type="secondary">
             说明：ip-restriction 插件仅支持 IP/CIDR 黑白名单，不含 Geo 字段；地理信息 enrich 请使用上方“Geo/IP 地理（geo-ip）”段（不在一键基线内，可单独启用），地域拦截需再配合 request-block 等规则。
           </Text>

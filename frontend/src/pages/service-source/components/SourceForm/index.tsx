@@ -1,4 +1,6 @@
 /* eslint-disable max-lines */
+import IconAction from '@/components/IconAction';
+import { CARD_RADIUS, GAP } from '@/components/tokens';
 import { OptionItem } from '@/interfaces/common';
 import { ProxyServer } from '@/interfaces/proxy-server';
 import { Route } from '@/interfaces/route';
@@ -413,29 +415,30 @@ const SourceForm: React.FC = forwardRef((props, ref) => {
                         </Form.Item>
                         <Form.List name="vportFormServices">
                           {(fields, { add, remove }) => (
-                            <div style={{ marginBottom: 24 }}>
+                            // 伪表格全量 token 化：边框/文字色走主题变量，圆角/区块间距走 tokens（峰巢对齐 §3.12）
+                            <div style={{ marginBottom: GAP }}>
                               <div style={{
                                 border: 'none',
-                                borderRadius: '0',
+                                borderRadius: CARD_RADIUS,
                                 backgroundColor: 'transparent',
                               }}
                               >
-                                {/* Table Header */}
+                                {/* 伪表格表头：对齐契约表头 12/600 + 主题文字色 */}
                                 <div style={{
                                   display: 'flex',
                                   padding: '12px 0',
-                                  borderBottom: '1px solid #f0f0f0',
+                                  borderBottom: '1px solid var(--hg-glass-border)',
                                   backgroundColor: 'transparent',
-                                  fontSize: '14px',
-                                  fontWeight: '500',
-                                  color: '#262626',
+                                  fontSize: 12,
+                                  fontWeight: 600,
+                                  color: 'var(--hg-text)',
                                 }}
                                 >
                                   <div style={{
                                     flex: 1,
                                     display: 'flex',
                                     alignItems: 'center',
-                                    borderRight: '1px solid #f0f0f0',
+                                    borderRight: '1px solid var(--hg-glass-border)',
                                     paddingRight: '16px',
                                   }}
                                   >
@@ -446,7 +449,7 @@ const SourceForm: React.FC = forwardRef((props, ref) => {
                                         size="small"
                                         icon={<QuestionCircleOutlined />}
                                         style={{
-                                          color: '#8c8c8c',
+                                          color: 'var(--hg-text-muted)',
                                           minWidth: 'auto',
                                           width: '16px',
                                           height: '16px',
@@ -459,7 +462,7 @@ const SourceForm: React.FC = forwardRef((props, ref) => {
                                     width: '150px',
                                     display: 'flex',
                                     alignItems: 'center',
-                                    borderRight: '1px solid #f0f0f0',
+                                    borderRight: '1px solid var(--hg-glass-border)',
                                     paddingLeft: '16px',
                                     paddingRight: '16px',
                                   }}
@@ -471,7 +474,7 @@ const SourceForm: React.FC = forwardRef((props, ref) => {
                                         size="small"
                                         icon={<QuestionCircleOutlined />}
                                         style={{
-                                          color: '#8c8c8c',
+                                          color: 'var(--hg-text-muted)',
                                           minWidth: 'auto',
                                           width: '16px',
                                           height: '16px',
@@ -490,7 +493,7 @@ const SourceForm: React.FC = forwardRef((props, ref) => {
                                   </div>
                                 </div>
 
-                                {/* Table Content */}
+                                {/* 伪表格内容行：分隔线走主题边框变量 */}
                                 {fields.length > 0 ? (
                                   fields.map((field, fieldIndex) => (
                                     <div
@@ -498,7 +501,7 @@ const SourceForm: React.FC = forwardRef((props, ref) => {
                                       style={{
                                         display: 'flex',
                                         alignItems: 'center',
-                                        borderBottom: fieldIndex === fields.length - 1 ? 'none' : '1px solid #f0f0f0',
+                                        borderBottom: fieldIndex === fields.length - 1 ? 'none' : '1px solid var(--hg-glass-border)',
                                       }}
                                     >
                                       <Form.Item
@@ -579,40 +582,29 @@ const SourceForm: React.FC = forwardRef((props, ref) => {
                                           paddingLeft: '16px',
                                         }}
                                       >
-                                        <Tooltip title={t('serviceSource.serviceSourceForm.vportRemove')}>
-                                          <Button
-                                            type="text"
-                                            onClick={() => remove(field.name)}
-                                            icon={<DeleteOutlined />}
-                                            style={{ color: '#000000' }}
-                                          />
-                                        </Tooltip>
+                                        {/* 表单行删除统一 IconAction（Tooltip + aria 内置，弃 #000000） */}
+                                        <IconAction
+                                          icon={<DeleteOutlined />}
+                                          tip={t('serviceSource.serviceSourceForm.vportRemove')}
+                                          danger
+                                          onClick={() => remove(field.name)}
+                                        />
                                       </div>
                                     </div>
                                   ))
                                 ) : (
-                                  <div style={{
-                                    padding: '20px 0',
-                                    borderLeft: 'none',
-                                    borderRight: 'none',
-                                  }}
-                                  >
-                                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />
-                                  </div>
+                                  // 空态统一 Empty simple + 节区固定高（契约 §1.3.6）
+                                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} className="hg-empty-section" />
                                 )}
                               </div>
 
+                              {/* 添加钮统一 dashed block（峰巢对齐 §3.12，弃 link + #1890ff） */}
                               <Button
-                                type="link"
+                                type="dashed"
                                 onClick={() => add()}
+                                block
                                 icon={<PlusOutlined />}
-                                style={{
-                                  color: '#1890ff',
-                                  padding: '4px 0',
-                                  height: 'auto',
-                                  fontSize: '14px',
-                                  marginTop: '8px',
-                                }}
+                                style={{ marginTop: 8 }}
                               >
                                 {t('serviceSource.serviceSourceForm.vportAdd')}
                               </Button>

@@ -1,5 +1,7 @@
 import CodeEditor from '@/components/CodeEditor';
-import { Alert, Button, Card, Form, Input, message, Modal, Select, Space, Spin, Switch, Tabs, Typography } from 'antd';
+import { SubSection } from '@/components/SectionCard';
+import { CARD_RADIUS, GAP, MODAL_W } from '@/components/tokens';
+import { Alert, Button, Empty, Form, Input, InputNumber, message, Modal, Space, Spin, Switch, Tabs, Typography } from 'antd';
 import { FullscreenOutlined } from '@ant-design/icons';
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
@@ -16,7 +18,6 @@ import ArrayForm from './ArrayForm';
 import styles from './GlobalPluginDetail.module.css';
 
 const { Text } = Typography;
-const { TabPane } = Tabs;
 
 const QUERY_TYPE_2_MESSAGE_KEY = {};
 QUERY_TYPE_2_MESSAGE_KEY[QueryType.DOMAIN] = 'plugins.configForm.targetDomain';
@@ -112,7 +113,8 @@ const GlobalPluginDetail = forwardRef((props: IProps, ref) => {
 
   const [pluginData, setPluginData] = useState<IPluginData>();
   const [configData, setConfigData] = useState();
-  const [schema, setSchema] = useState('');
+  // schema 实为后端返回的 JSON Schema 对象（初始空串占位），显式 any 避免字符串类型误用
+  const [schema, setSchema] = useState<any>('');
 
   const [rawConfigurations, setRawConfigurations] = useState('');
   const [defaultValue, setDefaultValue] = useState('');
@@ -242,18 +244,15 @@ const GlobalPluginDetail = forwardRef((props: IProps, ref) => {
       }
       const isRequired = requiredFields.includes(key);
       if (property.type === 'object' && property.properties) {
-        // If it's a nested object, recursively generate the sub-form
+        // 嵌套对象分组用 SubSection 透明节区（禁止卡中卡，§1.3.5），递归生成子表单
         return (
-          <Card
+          <SubSection
             title={translatedTitle}
-            style={{
-              marginBottom: 12,
-              padding: '8px',
-            }}
+            style={{ marginBottom: GAP }}
             key={fullKey}
           >
             {generateFields(property, fullKey)}
-          </Card>
+          </SubSection>
         );
       }
 
@@ -273,31 +272,28 @@ const GlobalPluginDetail = forwardRef((props: IProps, ref) => {
           );
           break;
         case 'integer':
+          // 数字字段统一 InputNumber（§3.19）
           fieldComponent = (
-            <Input
-              type="number"
+            <InputNumber
               placeholder={tip || ''}
-              onChange={(e) => handleInputChange(fullKey, parseInt(e.target.value, 10))}
+              precision={0}
+              style={{ width: '100%' }}
+              onChange={(v) => handleInputChange(fullKey, typeof v === 'number' ? v : null)}
             />
           );
           break;
         case 'number':
           fieldComponent = (
-            <Input
-              type="number"
-              step="any"
+            <InputNumber
               placeholder={tip || ''}
-              onChange={(e) => handleInputChange(fullKey, parseFloat(e.target.value))}
+              style={{ width: '100%' }}
+              onChange={(v) => handleInputChange(fullKey, typeof v === 'number' ? v : null)}
             />
           );
           break;
         case 'boolean':
-          fieldComponent = (
-            <Select placeholder={tip || ''}>
-              <Select.Option value>true</Select.Option>
-              <Select.Option value={false}>false</Select.Option>
-            </Select>
-          );
+          // 布尔字段统一 Switch（§3.19），Form.Item 以 checked 收集
+          fieldComponent = <Switch />;
           break;
         case 'array':
           if (!validateArrayTypes(property.items)) {
@@ -333,6 +329,8 @@ const GlobalPluginDetail = forwardRef((props: IProps, ref) => {
           name={fullKey}
           label={translatedTitle}
           rules={validationRules}
+          valuePropName={type === 'boolean' ? 'checked' : 'value'}
+          tooltip={type === 'boolean' ? (tip || undefined) : undefined}
         >
           {fieldComponent}
         </Form.Item>
@@ -615,101 +613,106 @@ const GlobalPluginDetail = forwardRef((props: IProps, ref) => {
     <div>
       <Spin spinning={getConfigLoading || getDataLoading || updateLoading}>
         {alertStatus.isShow && (
-          <Alert style={{ marginBottom: '10px' }} message={alertStatus.message} type="warning" showIcon />
+          <Alert style={{ marginBottom: GAP }} message={alertStatus.message} type="warning" showIcon />
         )}
         <Form name="basic" form={form} autoComplete="off" layout="vertical" onFieldsChange={fieldChange}>
           <Form.Item label={t('plugins.configForm.enableStatus')} name="enabled" valuePropName="checked">
             <Switch />
           </Form.Item>
-          <Tabs activeKey={currentTabKey} onChange={(key) => setCurrentTabKey(key)}>
-            <TabPane tab={t('misc.switchToForm')} key="form">
-              {!getConfigLoading && !getDataLoading && schema && (
-                tryCatchRender(schema.jsonSchema)
-              )}
-            </TabPane>
-            <TabPane tab={t('misc.switchToYAML')} key="yaml">
-              {!getConfigLoading && !getDataLoading && (
-                <CodeEditor
-                  defaultValue={defaultValue}
-                  autoHeight
-                  onChange={(val) => {
-                    setRawConfigurations(val);
-                  }}
-                />
-              )}
-            </TabPane>
-            <TabPane tab={t('plugins.readme.tabTitle')} key="readme">
+          {/* 统一 items API（弃 TabPane，§5.8） */}
+          <Tabs
+            activeKey={currentTabKey}
+            onChange={(key) => setCurrentTabKey(key)}
+            items={[
               {
-                readmeLoading && (
-                  <div style={{ textAlign: 'center', padding: '40px' }}>
-                    <Spin />
-                  </div>
-                )
-              }
+                key: 'form',
+                label: t('misc.switchToForm'),
+                children: !getConfigLoading && !getDataLoading && schema ? tryCatchRender(schema.jsonSchema) : null,
+              },
               {
-                !readmeLoading && readmeMode === ReadmeMode.MARKDOWN && (
-                  <div style={{ position: 'relative' }}>
-                    <Button
-                      className="readme-expand-btn"
-                      type="text"
-                      icon={<FullscreenOutlined />}
-                      onClick={() => setReadmeModalVisible(true)}
-                      title={t('plugins.readme.expandView')}
-                    />
-                    {
-                      readmeUrl && (
-                        <div style={{ marginBottom: 8 }}>
-                          <a href={readmeUrl} target="_blank" rel="noopener noreferrer">
-                            {t('plugins.readme.openOnline')}
-                          </a>
+                key: 'yaml',
+                label: t('misc.switchToYAML'),
+                children: !getConfigLoading && !getDataLoading ? (
+                  <CodeEditor
+                    defaultValue={defaultValue}
+                    autoHeight
+                    onChange={(val) => {
+                      setRawConfigurations(val);
+                    }}
+                  />
+                ) : null,
+              },
+              {
+                key: 'readme',
+                label: t('plugins.readme.tabTitle'),
+                children: (
+                  <>
+                    {readmeLoading && (
+                      <div style={{ textAlign: 'center', padding: '40px' }}>
+                        <Spin />
+                      </div>
+                    )}
+                    {!readmeLoading && readmeMode === ReadmeMode.MARKDOWN && (
+                      <div style={{ position: 'relative' }}>
+                        <Button
+                          className="readme-expand-btn"
+                          type="text"
+                          icon={<FullscreenOutlined />}
+                          onClick={() => setReadmeModalVisible(true)}
+                          title={t('plugins.readme.expandView')}
+                        />
+                        {readmeUrl && (
+                          <div style={{ marginBottom: 8 }}>
+                            <a href={readmeUrl} target="_blank" rel="noopener noreferrer">
+                              {t('plugins.readme.openOnline')}
+                            </a>
+                          </div>
+                        )}
+                        {/* markdown 容器色/圆角走主题变量（§3.19） */}
+                        <div
+                          className={styles.readmeMarkdown}
+                          style={{
+                            maxHeight: '500px',
+                            overflow: 'auto',
+                            padding: '16px',
+                            border: '1px solid var(--hg-glass-border)',
+                            borderRadius: CARD_RADIUS,
+                            background: 'var(--hg-card-bg)',
+                          }}
+                        >
+                          <ReactMarkdown
+                            remarkPlugins={[remarkGfm]}
+                            components={{
+                              a: ({ href, children }) => {
+                                const isLocal = href?.startsWith('#');
+                                return (
+                                  <a
+                                    href={href}
+                                    target={isLocal ? undefined : '_blank'}
+                                    rel="noopener noreferrer"
+                                  >
+                                    {children}
+                                  </a>
+                                );
+                              },
+                            }}
+                          >
+                            {readmeContent}
+                          </ReactMarkdown>
                         </div>
-                      )
-                    }
-                    <div
-                      className={styles.readmeMarkdown}
-                      style={{
-                        maxHeight: '500px',
-                        overflow: 'auto',
-                        padding: '16px',
-                        border: '1px solid #f0f0f0',
-                        borderRadius: '8px',
-                        background: '#fafafa',
-                      }}
-                    >
-                      <ReactMarkdown
-                        remarkPlugins={[remarkGfm]}
-                        components={{
-                          a: ({ href, children }) => {
-                            const isLocal = href?.startsWith('#');
-                            return (
-                              <a
-                                href={href}
-                                target={isLocal ? undefined : '_blank'}
-                                rel="noopener noreferrer"
-                              >
-                                {children}
-                              </a>
-                            );
-                          },
-                        }}
-                      >
-                        {readmeContent}
-                      </ReactMarkdown>
-                    </div>
-                  </div>
-                )
-              }
-              {
-                !readmeLoading && readmeMode === ReadmeMode.EMPTY && (
-                  <div style={{ textAlign: 'center', padding: '40px', color: '#999' }}>
-                    {t('plugins.readme.empty')}
-                  </div>
-                )
-              }
-            </TabPane>
-          </Tabs>
+                      </div>
+                    )}
+                    {!readmeLoading && readmeMode === ReadmeMode.EMPTY && (
+                      // 空态统一 Empty simple + 固定高（§1.3.6）
+                      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} className="hg-empty-section" description={t('plugins.readme.empty')} />
+                    )}
+                  </>
+                ),
+              },
+            ]}
+          />
           {!getConfigLoading && !getDataLoading && isGlobalPlugin && (
-            <Space direction="horizontal" style={{ marginTop: '0.5rem' }}>
+            <Space direction="horizontal" style={{ marginTop: GAP }}>
               <Text>{t('plugins.configForm.globalConfigWarning')}</Text>
             </Space>
           )}
@@ -729,7 +732,7 @@ const GlobalPluginDetail = forwardRef((props: IProps, ref) => {
             {t('misc.cancel')}
           </Button>,
         ]}
-        width={900}
+        width={MODAL_W.detail}
       >
         <div
           className={styles.readmeMarkdown}

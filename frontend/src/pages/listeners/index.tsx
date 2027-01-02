@@ -1,6 +1,6 @@
-import ChartCard from '@/components/ChartCard';
 import IconAction from '@/components/IconAction';
-import SectionCard from '@/components/SectionCard';
+import SectionCard, { SubSection } from '@/components/SectionCard';
+import { DESC_COLOR, GAP, GUTTER, MODAL_W } from '@/components/tokens';
 import { EnableHttpsValue, Protocol } from '@/interfaces/domain';
 import { Route, upstreamServiceToString } from '@/interfaces/route';
 import { TlsCertificate } from '@/interfaces/tls-certificate';
@@ -9,7 +9,7 @@ import { AlbConnectionSettings, AlbEsaRealIp, AlbListenerTls, AlbListenerTlsPayl
 import { ArrowRightOutlined, DeleteOutlined, FieldTimeOutlined, PlusOutlined, RedoOutlined, SettingOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Alert, Button, Empty, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Typography, message } from 'antd';
+import { Alert, Button, Col, Empty, Form, Input, InputNumber, Modal, Row, Select, Space, Switch, Table, Tag, Tooltip, Typography, message } from 'antd';
 import { history } from 'ice';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -571,64 +571,70 @@ const ListenerList: React.FC = () => {
   ];
 
   return (
-    <PageContainer content={t('listeners.description')}>
-      <Space direction="vertical" size={12} style={{ width: '100%' }}>
-        <ChartCard title={t('listeners.addListener')} description={t('listeners.mappingDesc')}>
-          <Form form={form} layout="inline">
-            <Form.Item name="protocol" label={t('listeners.protocol')} initialValue={Protocol.http} rules={[{ required: true }]}>
-              <Select style={{ width: 110 }} options={[{ value: Protocol.http, label: 'HTTP' }, { value: Protocol.https, label: 'HTTPS' }]} />
-            </Form.Item>
-            <Form.Item name="port" label={t('listeners.localPort')} initialValue={80} rules={[{ required: true }]}>
-              <InputNumber min={1} max={65535} precision={0} />
-            </Form.Item>
-            <Form.Item name="enabled" label={t('listeners.enable')} valuePropName="checked" initialValue={true}>
-              <Switch />
-            </Form.Item>
-            <Form.Item>
-              <Button type="primary" icon={<PlusOutlined />} onClick={addListener}>{t('listeners.addListener')}</Button>
-            </Form.Item>
-            <Form.Item>
-              <Button icon={<FieldTimeOutlined />} onClick={openConnModal}>连接超时</Button>
-            </Form.Item>
+    <PageContainer>
+      <Space direction="vertical" size={GAP} style={{ width: '100%' }}>
+        {/* 顶部说明行 + 页面工具条：描述 12px 居左，全局设置按钮右对齐（契约 §1.3.1/2，§3.5） */}
+        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: GAP, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 12, color: DESC_COLOR, lineHeight: 1.5, flex: '1 1 320px' }}>{t('listeners.description')}</span>
+          <Space size={8} wrap>
+            <Button icon={<FieldTimeOutlined />} onClick={openConnModal}>连接超时</Button>
             {connMeta && (
-              <Form.Item>
-                <Tag color="cyan">WS 空闲 {connMeta.idleTimeout === 0 ? '不限' : `${connMeta.idleTimeout}s`}</Tag>
-              </Form.Item>
+              <Tag color="cyan">WS 空闲 {connMeta.idleTimeout === 0 ? '不限' : `${connMeta.idleTimeout}s`}</Tag>
             )}
-            <Form.Item>
-              <Button icon={<FieldTimeOutlined />} onClick={openXffModal}>XFF 配置</Button>
-            </Form.Item>
+            <Button icon={<FieldTimeOutlined />} onClick={openXffModal}>XFF 配置</Button>
             {xffMeta && (
-              <Form.Item>
-                <Space size={4} wrap>
-                  <Tag color={xffMeta.enabled ? 'green' : 'default'} title={xffMeta.source ? `配置来源：${xffMeta.source}` : undefined}>
-                    XFF {xffMeta.enabled ? '开启' : '关闭'}
-                  </Tag>
-                  {xffMeta.enabled && <Tag color="blue">{XFF_MODE_LABELS[xffMeta.mode] || xffMeta.mode}</Tag>}
-                  {xffMeta.enabled && xffMeta.insertClientIp && <Tag color="geekblue">X-Client-IP</Tag>}
-                  {xffMeta.enabled && xffMeta.insertTrueIp && <Tag color="purple">X-True-IP</Tag>}
-                </Space>
-              </Form.Item>
-            )}
-            <Form.Item>
-              <Button icon={<FieldTimeOutlined />} onClick={openEsaModal}>ESA 真实 IP</Button>
-            </Form.Item>
-            {esaMeta && esaMeta.enabled && (
-              <Form.Item>
-                <Tag color="green" title={esaMeta.source ? `配置来源：${esaMeta.source}` : undefined}>
-                  ESA 真实 IP · {esaMeta.headerName}
+              <Space size={4} wrap>
+                <Tag color={xffMeta.enabled ? 'green' : 'default'} title={xffMeta.source ? `配置来源：${xffMeta.source}` : undefined}>
+                  XFF {xffMeta.enabled ? '开启' : '关闭'}
                 </Tag>
-              </Form.Item>
+                {xffMeta.enabled && <Tag color="blue">{XFF_MODE_LABELS[xffMeta.mode] || xffMeta.mode}</Tag>}
+                {xffMeta.enabled && xffMeta.insertClientIp && <Tag color="geekblue">X-Client-IP</Tag>}
+                {xffMeta.enabled && xffMeta.insertTrueIp && <Tag color="purple">X-True-IP</Tag>}
+              </Space>
             )}
+            <Button icon={<FieldTimeOutlined />} onClick={openEsaModal}>ESA 真实 IP</Button>
+            {esaMeta && esaMeta.enabled && (
+              <Tag color="green" title={esaMeta.source ? `配置来源：${esaMeta.source}` : undefined}>
+                ESA 真实 IP · {esaMeta.headerName}
+              </Tag>
+            )}
+          </Space>
+        </div>
+
+        {/* 添加监听是表单而非图表：ChartCard→SectionCard，Form inline→vertical（§3.5） */}
+        <SectionCard title={t('listeners.addListener')} description={t('listeners.mappingDesc')}>
+          <Form form={form} layout="vertical">
+            <Row gutter={GUTTER} align="bottom">
+              <Col xs={24} sm={12} md={6}>
+                <Form.Item name="protocol" label={t('listeners.protocol')} initialValue={Protocol.http} rules={[{ required: true }]}>
+                  <Select style={{ width: '100%' }} options={[{ value: Protocol.http, label: 'HTTP' }, { value: Protocol.https, label: 'HTTPS' }]} />
+                </Form.Item>
+              </Col>
+              <Col xs={24} sm={12} md={6}>
+                <Form.Item name="port" label={t('listeners.localPort')} initialValue={80} rules={[{ required: true }]}>
+                  <InputNumber min={1} max={65535} precision={0} style={{ width: '100%' }} />
+                </Form.Item>
+              </Col>
+              <Col xs={24} sm={12} md={6}>
+                <Form.Item name="enabled" label={t('listeners.enable')} valuePropName="checked" initialValue={true}>
+                  <Switch />
+                </Form.Item>
+              </Col>
+              <Col xs={24} sm={12} md={6}>
+                <Form.Item>
+                  <Button type="primary" icon={<PlusOutlined />} onClick={addListener}>{t('listeners.addListener')}</Button>
+                </Form.Item>
+              </Col>
+            </Row>
           </Form>
-        </ChartCard>
+        </SectionCard>
 
         <SectionCard
           title="监听列表"
           extra={
             <Space size={8} wrap>
+              {/* 卡 extra 筛选保留（监听为卡片列表，无统一表头，§1.4 裁定）；控件去 small→34 */}
               <Select
-                size="small"
                 aria-label="按协议筛选监听"
                 value={protocolFilter}
                 onChange={setProtocolFilter}
@@ -640,7 +646,6 @@ const ListenerList: React.FC = () => {
                 ]}
               />
               <Input
-                size="small"
                 allowClear
                 aria-label="搜索监听"
                 placeholder="搜索端口/协议"
@@ -649,7 +654,6 @@ const ListenerList: React.FC = () => {
                 style={{ width: 160 }}
               />
               <Select
-                size="small"
                 aria-label="按状态筛选监听"
                 value={statusFilter}
                 onChange={setStatusFilter}
@@ -664,20 +668,22 @@ const ListenerList: React.FC = () => {
           }
         >
           {filteredListeners.length > 0 ? (
-            <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            <Space direction="vertical" size={GAP} style={{ width: '100%' }}>
               {filteredListeners.map((l) => {
                 const entry = tlsMap[listenerKey(l)];
                 const policy = entry?.policy;
                 return (
-                  <ChartCard
+                  // 内层分组用 SubSection 透明节区，禁止卡中卡（§1.3.5）
+                  <SubSection
                     key={`${l.protocol}-${l.port}`}
                     title={`${l.protocol} :${l.port}`}
-                    description={t('listeners.mappingDesc')}
                     extra={
                       <Space>
                         <Button icon={<SettingOutlined />} onClick={() => openTlsModal(l)}>TLS/协议设置</Button>
                         <Switch checked={l.enabled} onChange={(v) => toggleListener(l.port, l.protocol, v)} />
-                        <Button icon={<RedoOutlined />} onClick={() => { run(); runRoutes(); fetchTlsEntries().then(applyTlsEntries); }} />
+                        <Tooltip title="刷新">
+                          <Button icon={<RedoOutlined />} aria-label="刷新监听数据" onClick={() => { run(); runRoutes(); fetchTlsEntries().then(applyTlsEntries); }} />
+                        </Tooltip>
                         <Button danger icon={<DeleteOutlined />} onClick={() => removeListener(l.port, l.protocol)}>{t('listeners.remove')}</Button>
                       </Space>
                     }
@@ -701,26 +707,37 @@ const ListenerList: React.FC = () => {
                       columns={domainColumns(l)}
                       size="middle"
                       pagination={false}
+                      locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} className="hg-empty-list" /> }}
                       expandable={{
                         expandedRowRender: (d) => (
-                          <Table dataSource={routesForDomain(d.name)} rowKey="name" columns={backendColumns} size="small" pagination={false} locale={{ emptyText: t('listeners.noBackend') }} />
+                          // 嵌套后端表 small→middle；空态 Empty simple + 固定高（§3.5）
+                          <Table
+                            dataSource={routesForDomain(d.name)}
+                            rowKey="name"
+                            columns={backendColumns}
+                            size="middle"
+                            pagination={false}
+                            locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('listeners.noBackend')} className="hg-empty-section" /> }}
+                          />
                         ),
                       }}
                     />
-                  </ChartCard>
+                  </SubSection>
                 );
               })}
             </Space>
           ) : (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
+              className="hg-empty-list"
               description={listeners.length === 0 ? '暂无监听' : '没有匹配的监听'}
             />
           )}
         </SectionCard>
 
-        <Typography.Text type="secondary">{t('listeners.selectHint')}</Typography.Text>
-        <Typography.Text type="secondary">{t('listeners.note')}</Typography.Text>
+        {/* 页底辅助说明统一 12px（§3.5） */}
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('listeners.selectHint')}</Typography.Text>
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('listeners.note')}</Typography.Text>
       </Space>
 
       <Modal
@@ -730,7 +747,7 @@ const ListenerList: React.FC = () => {
         onCancel={() => setTlsOpen(false)}
         okText="保存"
         cancelText="取消"
-        width={520}
+        width={MODAL_W.form}
         forceRender
         loading={tlsLoading}
         confirmLoading={tlsSaving}
@@ -740,7 +757,7 @@ const ListenerList: React.FC = () => {
           <Alert
             type="warning"
             showIcon
-            style={{ marginBottom: 16 }}
+            style={{ marginBottom: GAP }}
             message="TLS 接口不可用，已启用本地兜底"
             description={`${tlsModalMeta.message || ''}以下配置仅保存在浏览器 localStorage（${TLS_LS_KEY}），不会下发到网关；网关级生效需部署配置（Gateway/EnvoyFilter 的 TLS 参数）。`}
           />
@@ -749,13 +766,13 @@ const ListenerList: React.FC = () => {
           <Alert
             type="info"
             showIcon
-            style={{ marginBottom: 16 }}
+            style={{ marginBottom: GAP }}
             message="TLS/协议设置将保存到服务端"
             description={`通过 GET/PUT /v1/listeners/{key}/tls 读写；若接口不可用将自动回退到浏览器本地缓存。${tlsModalMeta.backendSource ? `配置来源：${tlsModalMeta.backendSource}。` : ''}`}
           />
         )}
         {tlsEditing && tlsEditing.protocol !== Protocol.https && (
-          <Alert type="info" showIcon style={{ marginBottom: 16 }} message="当前为 HTTP 监听：TLS 最低版本/mTLS 不适用（后端会忽略）；HTTP/2、HTTP/3、HSTS 为全局配置，所有监听共用。" />
+          <Alert type="info" showIcon style={{ marginBottom: GAP }} message="当前为 HTTP 监听：TLS 最低版本/mTLS 不适用（后端会忽略）；HTTP/2、HTTP/3、HSTS 为全局配置，所有监听共用。" />
         )}
         <Form form={tlsForm} layout="vertical">
           <Form.Item name="tlsMinVersion" label="TLS 最低版本" rules={[{ required: true }]}>
@@ -809,18 +826,19 @@ const ListenerList: React.FC = () => {
         open={connOpen}
         onOk={saveConnSettings}
         onCancel={() => setConnOpen(false)}
+        width={MODAL_W.form}
         confirmLoading={connSaving}
         okButtonProps={{ disabled: connLoading || !connMeta || connMeta.writable === false }}
       >
         <Alert
           type="info"
           showIcon
-          style={{ marginBottom: 12 }}
+          style={{ marginBottom: GAP }}
           message="空闲超时决定 WebSocket/SSE/长连接静默多久被断开；0=不限；对所有监听全局生效。"
           description={connMeta?.note}
         />
         {connMeta?.writable === false && (
-          <Alert type="warning" showIcon style={{ marginBottom: 12 }} message={connMeta.message || '后端不可写。'} />
+          <Alert type="warning" showIcon style={{ marginBottom: GAP }} message={connMeta.message || '后端不可写。'} />
         )}
         <Form form={connForm} layout="vertical">
           <Form.Item
@@ -831,9 +849,10 @@ const ListenerList: React.FC = () => {
           >
             <InputNumber min={0} max={86400} precision={0} style={{ width: 200 }} addonAfter="秒" />
           </Form.Item>
-          <Space wrap style={{ marginBottom: 12 }}>
+          {/* 预设按钮去 small→34（控件高度豁免仅表内 inline，§1.3.13） */}
+          <Space wrap style={{ marginBottom: GAP }}>
             {[{ v: 180, l: '3分钟' }, { v: 600, l: '10分钟' }, { v: 1800, l: '30分钟' }, { v: 3600, l: '1小时' }, { v: 0, l: '不限' }].map((p) => (
-              <Button key={p.v} size="small" onClick={() => connForm.setFieldValue('idleTimeout', p.v)}>{p.l}</Button>
+              <Button key={p.v} onClick={() => connForm.setFieldValue('idleTimeout', p.v)}>{p.l}</Button>
             ))}
           </Space>
           <Form.Item
@@ -854,13 +873,14 @@ const ListenerList: React.FC = () => {
         onCancel={() => setXffOpen(false)}
         okText="保存"
         cancelText="取消"
+        width={MODAL_W.form}
         confirmLoading={xffSaving}
         okButtonProps={{ disabled: xffLoading || !xffMeta || xffMeta.writable === false }}
       >
         <Alert
           type="info"
           showIcon
-          style={{ marginBottom: 12 }}
+          style={{ marginBottom: GAP }}
           message="XFF 处理对所有监听全局生效；通过 GET/PUT /v1/listeners/xff 读写。"
           description="X-Client-IP 取自 XFF 经信任跳数推导的真实 IP；X-True-IP 为与网关建连的对端 IP；rewrite 模式会把 X-Forwarded-For 覆盖为真实 IP。"
         />
@@ -868,12 +888,12 @@ const ListenerList: React.FC = () => {
           <Alert
             type="warning"
             showIcon
-            style={{ marginBottom: 12 }}
+            style={{ marginBottom: GAP }}
             message="XFF 接口不可用（404）：后端尚未提供 /v1/listeners/xff 端点，保存已禁用，请先部署最新后端。"
           />
         )}
         {xffMeta?.writable === false && (
-          <Alert type="warning" showIcon style={{ marginBottom: 12 }} message={xffMeta.message || '后端不可写，保存已禁用。'} />
+          <Alert type="warning" showIcon style={{ marginBottom: GAP }} message={xffMeta.message || '后端不可写，保存已禁用。'} />
         )}
         <Form form={xffForm} layout="vertical">
           <Form.Item name="enabled" label="开启 XFF 处理" valuePropName="checked" initialValue={false}>
@@ -913,13 +933,14 @@ const ListenerList: React.FC = () => {
         onCancel={() => setEsaOpen(false)}
         okText="保存"
         cancelText="取消"
+        width={MODAL_W.form}
         confirmLoading={esaSaving}
         okButtonProps={{ disabled: esaLoading || !esaMeta || esaMeta.writable === false }}
       >
         <Alert
           type="info"
           showIcon
-          style={{ marginBottom: 12 }}
+          style={{ marginBottom: GAP }}
           message="浏览器与网关之间存在阿里云 ESA/CDN 时，用于识别 ESA 传递的访客真实 IP。"
           description="开启后在 HTTP 过滤器链最前插入 Lua 过滤器：当配置头携带合法 IP 时，重写 x-envoy-external-address 与 X-Forwarded-For 为该 IP，geo-ip / WAF / 限流 / X-Client-IP 注入即时识别真实访客。访问日志的客户端 IP 字段同步切换为该头解析值（该字段在网关重启/重载后生效）。无该头的请求保持原有 XFF 行为。"
         />
@@ -927,12 +948,12 @@ const ListenerList: React.FC = () => {
           <Alert
             type="warning"
             showIcon
-            style={{ marginBottom: 12 }}
+            style={{ marginBottom: GAP }}
             message="ESA 真实 IP 接口不可用（404）：后端尚未提供 /v1/listeners/esa-realip 端点，保存已禁用，请先部署最新后端。"
           />
         )}
         {esaMeta?.writable === false && (
-          <Alert type="warning" showIcon style={{ marginBottom: 12 }} message={esaMeta.message || '后端不可写，保存已禁用。'} />
+          <Alert type="warning" showIcon style={{ marginBottom: GAP }} message={esaMeta.message || '后端不可写，保存已禁用。'} />
         )}
         <Form form={esaForm} layout="vertical">
           <Form.Item name="enabled" label="开启 ESA 真实 IP 识别" valuePropName="checked" initialValue={false}>

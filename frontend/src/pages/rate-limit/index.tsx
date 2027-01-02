@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Card, Divider, Form, Input, InputNumber, message, Select, Space, Switch, Tabs, Typography } from 'antd';
+import { Alert, Button, Divider, Form, Input, InputNumber, message, Select, Space, Switch, Tabs, Typography } from 'antd';
 import { PageContainer } from '@ant-design/pro-components';
 import { useTranslation } from 'react-i18next';
-import SectionCard from '@/components/SectionCard';
+import SectionCard, { SubSection } from '@/components/SectionCard';
+import IconAction from '@/components/IconAction';
 import { GAP } from '@/components/tokens';
+import { DeleteOutlined } from '@ant-design/icons';
 import { AlbInstanceScope, getScopedInstance, putScopedInstance } from '@/services/alb';
 import { getGatewayDomains } from '@/services/domain';
 import { getGatewayRoutes } from '@/services/route';
@@ -476,9 +478,8 @@ const RateLimit: React.FC = () => {
                   >
                     <InputNumber min={1} precision={0} placeholder="QPS" style={{ width: 140 }} />
                   </Form.Item>
-                  <Button danger onClick={() => remove(name)} disabled={fields.length <= 1}>
-                    删除
-                  </Button>
+                  {/* 表单行删除统一图标化（§1.3.4） */}
+                  <IconAction icon={<DeleteOutlined />} tip="删除键值" danger disabled={fields.length <= 1} onClick={() => remove(name)} />
                 </Space>
               ))}
               <Form.Item>
@@ -494,12 +495,13 @@ const RateLimit: React.FC = () => {
         showIcon
         message="schema 说明：key-rate-limit 仅支持 limit_by_header / limit_by_param 二选一，键值精确匹配；consumer、rule_items、规则名属于 cluster-key-rate-limit 插件（见「集群级限流」Tab），本页不下发这些字段。域名/路由作用域分别读写 /v1/domains/{域名}/plugin-instances 与 /v1/routes/{路由}/plugin-instances。"
       />
-      <Space style={{ display: 'flex', width: '100%', justifyContent: 'flex-end', marginTop: GAP }}>
+      {/* 保存栏统一 .hg-save-bar：底部右对齐 + 顶部虚线（§1.4 配置页豁免） */}
+      <div className="hg-save-bar">
         <Button onClick={load}>重新加载</Button>
         <Button type="primary" loading={saving} disabled={needTarget} onClick={save}>
           保存
         </Button>
-      </Space>
+      </div>
     </SectionCard>
   );
 
@@ -540,7 +542,8 @@ const RateLimit: React.FC = () => {
           <Input placeholder="如 routeA-global-limit-rule" style={{ width: 320 }} />
         </Form.Item>
 
-        <Divider style={{ margin: '8px 0 12px' }} />
+        {/* 卡内 Divider 一律 dashed（§1.3.5） */}
+        <Divider dashed style={{ margin: '8px 0 12px' }} />
         <div style={{ marginBottom: 12 }}>
           <Text strong>Redis 连接（redis，必填）</Text>
         </div>
@@ -570,7 +573,7 @@ const RateLimit: React.FC = () => {
           </Form.Item>
         </Space>
 
-        <Divider style={{ margin: '8px 0 12px' }} />
+        <Divider dashed style={{ margin: '8px 0 12px' }} />
         <div style={{ marginBottom: 12 }}>
           <Text strong>全局阈值（global_threshold，选填）</Text>
         </div>
@@ -583,7 +586,7 @@ const RateLimit: React.FC = () => {
           </Form.Item>
         </Space>
 
-        <Divider style={{ margin: '8px 0 12px' }} />
+        <Divider dashed style={{ margin: '8px 0 12px' }} />
         <div style={{ marginBottom: 12 }}>
           <Text strong>规则项（rule_items，选填，最多 10 条）</Text>
         </div>
@@ -591,15 +594,13 @@ const RateLimit: React.FC = () => {
           {(fields, { add, remove }) => (
             <>
               {fields.map(({ key, name, ...restField }) => (
-                <Card
+                // 内层规则卡改 SubSection 透明节区，禁止卡中卡（§1.3.5 / §3.18）
+                <SubSection
                   key={key}
-                  size="small"
-                  style={{ marginBottom: 12 }}
+                  style={{ marginBottom: GAP }}
                   title={`规则 #${name + 1}`}
                   extra={
-                    <Button danger size="small" onClick={() => remove(name)}>
-                      删除规则
-                    </Button>
+                    <IconAction icon={<DeleteOutlined />} tip="删除规则" danger onClick={() => remove(name)} />
                   }
                 >
                   <Space wrap align="start">
@@ -684,9 +685,7 @@ const RateLimit: React.FC = () => {
                             >
                               <InputNumber min={1} precision={0} placeholder="阈值" style={{ width: 120 }} />
                             </Form.Item>
-                            <Button danger onClick={() => keyOps.remove(keyName)} disabled={keyFields.length <= 1}>
-                              删除
-                            </Button>
+                            <IconAction icon={<DeleteOutlined />} tip="删除键值" danger disabled={keyFields.length <= 1} onClick={() => keyOps.remove(keyName)} />
                           </Space>
                         ))}
                         <Form.Item>
@@ -695,7 +694,7 @@ const RateLimit: React.FC = () => {
                       </>
                     )}
                   </Form.List>
-                </Card>
+                </SubSection>
               ))}
               <Form.Item>
                 <Button
@@ -709,7 +708,7 @@ const RateLimit: React.FC = () => {
           )}
         </Form.List>
 
-        <Divider style={{ margin: '8px 0 12px' }} />
+        <Divider dashed style={{ margin: '8px 0 12px' }} />
         <div style={{ marginBottom: 12 }}>
           <Text strong>高级选项</Text>
         </div>
@@ -745,12 +744,12 @@ const RateLimit: React.FC = () => {
         showIcon
         message="schema 说明：rule_items 最多 10 条，所有命中规则叠加生效（OR），任一触发即拒绝；per_header/per_param/per_consumer/per_cookie 的键值仅接受 * 或 regexp:...；per_ip 来源为 from-header-<header名> 或 from-remote-addr，IP/CIDR 写在 limit_keys。本插件依赖 Redis，请确保 redis 服务可达。"
       />
-      <Space style={{ display: 'flex', width: '100%', justifyContent: 'flex-end', marginTop: GAP }}>
+      <div className="hg-save-bar">
         <Button onClick={loadCluster}>重新加载</Button>
         <Button type="primary" loading={clusterSaving} onClick={saveCluster}>
           保存
         </Button>
-      </Space>
+      </div>
     </SectionCard>
   );
 

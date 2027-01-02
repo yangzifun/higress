@@ -1,10 +1,11 @@
 import { WasmPluginData } from '@/interfaces/wasm-plugin';
 import { createWasmPlugin, deleteWasmPlugin, getGatewayRouteDetail, updateWasmPlugin } from '@/services';
 import { getAiRoute } from '@/services/ai-route';
+import { GAP } from '@/components/tokens';
 import { ArrowLeftOutlined, RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Button, Col, Input, Row, Spin, Typography, message } from 'antd';
+import { Button, Input, Space, Spin, Tooltip, Typography, message } from 'antd';
 import { history, useSearchParams } from 'ice';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -112,59 +113,55 @@ export default function RouteConfig() {
 
   return (
     <div className={styles.routeConfig}>
-      {!!pageHeader.title && (
-        <div
-          className="hi-page-container-warp"
-          style={{ display: 'flex', alignItems: 'center', gap: 12, background: '#fff', padding: '12px 16px', marginBottom: 16 }}
-        >
-          <Button icon={<ArrowLeftOutlined />} onClick={handleBack} />
-          <Typography.Title level={5} style={{ margin: 0 }}>{pageHeader.title}</Typography.Title>
-          <Typography.Text type="secondary">{pageHeader.subTitle}</Typography.Text>
-        </div>
-      )}
       <Spin spinning={routeLoading || aiRouteLoading}>
         <PageContainer>
+          {/* 自定义白底页头已删除（顶栏已有标题，§3.19）；返回导航与上下文说明并入工具条左侧。
+              页面工具条去白底/固定高 64，主操作右对齐置顶（契约 §1.3.2）。 */}
           <div
             style={{
-              background: '#fff',
-              height: 64,
-              paddingTop: 16,
-              marginBottom: 16,
-              paddingLeft: 16,
-              paddingRight: 16,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: GAP,
+              flexWrap: 'wrap',
+              marginBottom: GAP,
             }}
           >
-            <Row gutter={24}>
-              <Col span={4}>
-                <Button
-                  type="primary"
-                  onClick={() => {
-                    wasmFormRef?.current?.open();
-                  }}
-                >
-                  {t('plugins.addPlugin')}
-                </Button>
-              </Col>
-              <Col span={14} style={{ display: 'flex', alignItems: 'center' }}>
-                <Input.Search
-                  size="small"
-                  allowClear
-                  value={keyword}
-                  onChange={(e) => setKeyword(e.target.value)}
-                  placeholder="搜索插件名称、标识或描述"
-                  aria-label="搜索插件"
-                  style={{ width: '100%', maxWidth: 360 }}
-                />
-              </Col>
-              <Col span={6} style={{ textAlign: 'right' }}>
+            <Space size={8}>
+              {!!pageHeader.title && (
+                <>
+                  <Button icon={<ArrowLeftOutlined />} onClick={handleBack} aria-label={t('misc.return')} />
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>{pageHeader.subTitle}</Typography.Text>
+                </>
+              )}
+            </Space>
+            <Space size={8} wrap>
+              <Input.Search
+                allowClear
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+                placeholder="搜索插件名称、标识或描述"
+                aria-label="搜索插件"
+                style={{ width: 280 }}
+              />
+              <Button
+                type="primary"
+                onClick={() => {
+                  wasmFormRef?.current?.open();
+                }}
+              >
+                {t('plugins.addPlugin')}
+              </Button>
+              <Tooltip title={t('misc.refresh', '刷新')}>
                 <Button
                   icon={<RedoOutlined />}
+                  aria-label={t('misc.refresh', '刷新')}
                   onClick={() => {
                     listRef.current?.refresh();
                   }}
                 />
-              </Col>
-            </Row>
+              </Tooltip>
+            </Space>
           </div>
           <PluginList
             onOpen={handleClickPlugin}

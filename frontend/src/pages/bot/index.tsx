@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Drawer, Form, Input, InputNumber, Select, Space, Switch, Tag, Tooltip, message } from 'antd';
+import { Button, Drawer, Empty, Form, Input, InputNumber, Select, Space, Switch, Tag, Tooltip, message } from 'antd';
 import { DeleteOutlined, EditOutlined, PlusOutlined, RedoOutlined, SearchOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import FilterTable from '@/components/FilterTable';
 import IconAction, { IconConfirmAction } from '@/components/IconAction';
 import SectionCard from '@/components/SectionCard';
-import { DRAWER_W, GAP } from '@/components/tokens';
+import { DESC_COLOR, DRAWER_W, FILTER_PAD, GAP } from '@/components/tokens';
 import { BotDetectConfig, deleteSecurityInstance, getBotDetectInstance, putBotDetectInstance, BOT_DETECT_PLUGIN } from '@/services/security';
 import { getGatewayDomains } from '@/services/domain';
 
@@ -223,10 +223,11 @@ const Bot: React.FC = () => {
   ];
 
   return (
-    <PageContainer
-      title="Bot 防护（bot-detect）· 按域名配置"
-      content="以域名为作用域配置 bot-detect 插件：allow/deny 均为匹配 User-Agent 的正则（每行一条），allow 命中放行、deny 命中屏蔽，均留空时执行插件内置默认爬虫判断；blocked_code/blocked_message 控制屏蔽应答。列表仅展示已配置的域名。"
-    >
+    <PageContainer>
+      {/* 描述迁移：PageContainer content 被壳层隐藏，改内容顶部 12px 说明行（契约 §1.3.1） */}
+      <div style={{ fontSize: 12, color: DESC_COLOR, lineHeight: 1.5, marginBottom: GAP }}>
+        以域名为作用域配置 bot-detect 插件：allow/deny 均为匹配 User-Agent 的正则（每行一条），allow 命中放行、deny 命中屏蔽，均留空时执行插件内置默认爬虫判断；blocked_code/blocked_message 控制屏蔽应答。列表仅展示已配置的域名。
+      </div>
       <SectionCard
         style={{ marginBottom: GAP }}
         extra={(
@@ -244,9 +245,8 @@ const Bot: React.FC = () => {
           size="middle"
           pagination={false}
           filterBar={(
-            <Space wrap size={8} style={{ padding: '8px 0' }}>
+            <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
               <Input
-                size="small"
                 allowClear
                 prefix={<SearchOutlined />}
                 placeholder="搜索域名"
@@ -257,7 +257,6 @@ const Bot: React.FC = () => {
               />
               <span>状态</span>
               <Select
-                size="small"
                 value={statusFilter}
                 onChange={(v) => setStatusFilter(v)}
                 style={{ width: 120 }}
@@ -269,7 +268,7 @@ const Bot: React.FC = () => {
               />
             </Space>
           )}
-          locale={{ emptyText: hasRowFilter ? '无匹配的域名配置' : '暂无域名配置，点击「新增域名配置」开始' }}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={hasRowFilter ? '无匹配的域名配置' : '暂无域名配置，点击「新增域名配置」开始'} className="hg-empty-list" /> }}
         />
       </SectionCard>
       <Drawer

@@ -1,5 +1,5 @@
 import { Form, Select, Switch, InputNumber } from 'antd';
-import { useEffect, forwardRef, useImperativeHandle, useTransition } from 'react';
+import { useEffect, forwardRef, useImperativeHandle } from 'react';
 import { useTranslation } from 'react-i18next';
 
 const { Option } = Select;
@@ -44,21 +44,20 @@ const Retries = forwardRef((props, ref) => {
         initialValues={{ attempts: 3, retryOn: 'error' }}
         autoComplete="off"
         form={form}
-        layout="horizontal"
+        layout="vertical"
       >
         <Form.Item
           label={t('plugins.configForm.enableStatus')}
           name="enabled"
           valuePropName="checked"
         >
-          <Switch checked />
+          {/* 去掉硬编码 checked，由 Form 受控（§3.19） */}
+          <Switch />
         </Form.Item>
         <Form.Item
           label={t('plugins.builtIns.retries.attempts')}
           name="attempts"
           rules={[{ required: true, message: t('plugins.builtIns.retries.attemptsRequired') || '' }]}
-          labelCol={{ span: 24 }}
-          wrapperCol={{ span: 24 }}
         >
           <InputNumber style={{ width: '100%' }} max={3} />
         </Form.Item>
@@ -66,8 +65,6 @@ const Retries = forwardRef((props, ref) => {
           label={t('plugins.builtIns.retries.conditions')}
           name="conditions"
           rules={[{ required: true, message: t('plugins.builtIns.retries.conditionsRequired') || '' }]}
-          labelCol={{ span: 24 }}
-          wrapperCol={{ span: 24 }}
         >
           <Select mode="multiple">
             <Option value="error">{t('plugins.builtIns.retries.condition.error')}</Option>
@@ -79,10 +76,9 @@ const Retries = forwardRef((props, ref) => {
           label={t('plugins.builtIns.retries.timeout')}
           name="timeout"
           rules={[{ required: true, message: t('plugins.builtIns.retries.timeoutRequired') || '' }]}
-          labelCol={{ span: 24 }}
-          wrapperCol={{ span: 24 }}
         >
-          <InputNumber style={{ width: '100%' }} min={1} max={600} addonAfter="秒" />
+          {/* addonAfter 中文走 i18n（§3.19） */}
+          <InputNumber style={{ width: '100%' }} min={1} max={600} addonAfter={t('misc.seconds')} />
         </Form.Item>
       </Form>
     </div>

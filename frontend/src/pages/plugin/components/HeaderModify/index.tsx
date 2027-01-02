@@ -2,6 +2,8 @@ import { DeleteOutlined } from '@ant-design/icons';
 import { Button, Form, Input, Select, Space, Switch, Table } from 'antd';
 import { forwardRef, useEffect, useImperativeHandle } from 'react';
 import { useTranslation } from 'react-i18next';
+import IconAction from '@/components/IconAction';
+import { GAP } from '@/components/tokens';
 import styles from './index.module.css';
 import { getHeaderControlByHeaderList, getheaderListByHeaderControl } from './utils';
 
@@ -144,13 +146,8 @@ const HeaderModify = forwardRef((props, ref) => {
         className: 'action',
         width: 50,
         render(text, field) {
-          return (
-            <>
-              <Button type="link" block onClick={() => remove(field.name)}>
-                <DeleteOutlined />
-              </Button>
-            </>
-          );
+          // 删除 link 钮改 IconAction（Tooltip+aria，§1.3.4 / §3.19）
+          return <IconAction icon={<DeleteOutlined />} tip={t('misc.delete')} danger onClick={() => remove(field.name)} />;
         },
       },
     ];
@@ -175,13 +172,14 @@ const HeaderModify = forwardRef((props, ref) => {
         <Space
           size="middle"
           style={{
-            marginBottom: '10px',
+            marginBottom: GAP,
             width: '100%',
             justifyContent: 'space-between',
           }}
         >
           <Form.Item label={t('plugins.configForm.enableStatus') || ''} name="enabled" valuePropName="checked">
-            <Switch checked />
+            {/* 去掉硬编码 checked，由 Form 受控 */}
+            <Switch />
           </Form.Item>
           <Button type="link" block onClick={() => globalAddRowItemFn && globalAddRowItemFn()}>
             {t('plugins.builtIns.headerControl.addNewRule')}
@@ -189,7 +187,8 @@ const HeaderModify = forwardRef((props, ref) => {
         </Space>
         <Form.List name="headerList">
           {(fields, { add, remove }) => {
-            return <Table dataSource={fields} columns={getColumns(add, remove)} rowKey="key" pagination={false} />;
+            // 表格默认 large→middle（契约 §1.3.8）
+            return <Table dataSource={fields} columns={getColumns(add, remove)} rowKey="key" pagination={false} size="middle" />;
           }}
         </Form.List>
       </Form>

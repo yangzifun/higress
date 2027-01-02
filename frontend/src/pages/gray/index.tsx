@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Card, Collapse, Divider, Form, Input, InputNumber, message, Select, Space, Switch, Tabs, Typography } from 'antd';
+import { Alert, Button, Collapse, Divider, Form, Input, InputNumber, message, Select, Space, Switch, Tabs, Typography } from 'antd';
 import { PageContainer } from '@ant-design/pro-components';
 import { useTranslation } from 'react-i18next';
-import SectionCard from '@/components/SectionCard';
+import SectionCard, { SubSection } from '@/components/SectionCard';
+import IconAction from '@/components/IconAction';
 import { GAP } from '@/components/tokens';
+import { DeleteOutlined } from '@ant-design/icons';
 import {
   SecurityScope,
   TrafficTagCondition,
@@ -149,9 +151,8 @@ const PairFormList: React.FC<{
             >
               <Input placeholder={valuePlaceholder || '值'} style={{ width: 320 }} />
             </Form.Item>
-            <Button danger onClick={() => remove(fieldName)}>
-              删除
-            </Button>
+            {/* 表单行删除统一图标化（§1.3.4） */}
+            <IconAction icon={<DeleteOutlined />} tip="删除条目" danger onClick={() => remove(fieldName)} />
           </Space>
         ))}
         <Form.Item style={{ marginBottom: 8 }}>
@@ -727,7 +728,8 @@ const Gray: React.FC = () => {
           </Form.Item>
         </Space>
 
-        <Divider style={{ margin: '8px 0 12px' }} />
+        {/* 卡内 Divider 一律 dashed（§1.3.5） */}
+        <Divider dashed style={{ margin: '8px 0 12px' }} />
         <div style={{ marginBottom: 12 }}>
           <Text strong>权重组（weightGroups）：按权重百分比随机打标</Text>
         </div>
@@ -760,9 +762,7 @@ const Gray: React.FC = () => {
                   >
                     <InputNumber min={0} max={100} precision={0} placeholder="权重%" style={{ width: 120 }} />
                   </Form.Item>
-                  <Button danger onClick={() => remove(name)}>
-                    删除
-                  </Button>
+                  <IconAction icon={<DeleteOutlined />} tip="删除权重组" danger onClick={() => remove(name)} />
                 </Space>
               ))}
               <Form.Item>
@@ -785,7 +785,7 @@ const Gray: React.FC = () => {
           )}
         </Form.List>
 
-        <Divider style={{ margin: '8px 0 12px' }} />
+        <Divider dashed style={{ margin: '8px 0 12px' }} />
         <div style={{ marginBottom: 12 }}>
           <Text strong>条件组（conditionGroups）：按请求内容打标</Text>
         </div>
@@ -793,15 +793,13 @@ const Gray: React.FC = () => {
           {(fields, { add, remove }) => (
             <>
               {fields.map(({ key, name, ...rest }) => (
-                <Card
+                // 内层条件组卡改 SubSection 透明节区，禁止卡中卡（§1.3.5 / §3.17）
+                <SubSection
                   key={key}
-                  size="small"
-                  style={{ marginBottom: 12 }}
+                  style={{ marginBottom: GAP }}
                   title={`条件组 #${name + 1}`}
                   extra={
-                    <Button danger size="small" onClick={() => remove(name)}>
-                      删除条件组
-                    </Button>
+                    <IconAction icon={<DeleteOutlined />} tip="删除条件组" danger onClick={() => remove(name)} />
                   }
                 >
                   <Space wrap align="start">
@@ -917,9 +915,7 @@ const Gray: React.FC = () => {
                                 );
                               }}
                             </Form.Item>
-                            <Button danger onClick={() => condOps.remove(cName)} disabled={condFields.length <= 1}>
-                              删除
-                            </Button>
+                            <IconAction icon={<DeleteOutlined />} tip="删除条件" danger disabled={condFields.length <= 1} onClick={() => condOps.remove(cName)} />
                           </Space>
                         ))}
                         <Form.Item>
@@ -930,7 +926,7 @@ const Gray: React.FC = () => {
                       </>
                     )}
                   </Form.List>
-                </Card>
+                </SubSection>
               ))}
               <Form.Item>
                 <Button
@@ -956,12 +952,13 @@ const Gray: React.FC = () => {
         showIcon
         message="schema 说明：operator 支持 equal/not_equal/prefix/in/not_in/regex/percentage，仅 in/not_in 支持多值；regex 使用 RE2 引擎；percentage 基于 key 值哈希（幂等），weight 为随机分配比例（总和 ≤100，剩余权重不打标，同一请求多次匹配可能命中不同组）。defaultTagKey/defaultTagVal 需成对配置。灰度分流需配合转发规则权重，本插件仅打标。域名/路由作用域分别读写 /v1/domains/{域名}/plugin-instances 与 /v1/routes/{路由}/plugin-instances。"
       />
-      <Space style={{ display: 'flex', width: '100%', justifyContent: 'flex-end', marginTop: GAP }}>
+      {/* 保存栏统一 .hg-save-bar：底部右对齐 + 顶部虚线（§1.4 配置页豁免） */}
+      <div className="hg-save-bar">
         <Button onClick={loadTt}>重新加载</Button>
         <Button type="primary" loading={ttSaving} disabled={ttNeedTarget} onClick={saveTt}>
           保存
         </Button>
-      </Space>
+      </div>
     </SectionCard>
   );
 
@@ -1005,7 +1002,7 @@ const Gray: React.FC = () => {
           <Input placeholder="userid" style={{ width: 280 }} />
         </Form.Item>
 
-        <Divider style={{ margin: '8px 0 12px' }} />
+        <Divider dashed style={{ margin: '8px 0 12px' }} />
         <div style={{ marginBottom: 12 }}>
           <Text strong>灰度规则（rules）</Text>
         </div>
@@ -1013,15 +1010,13 @@ const Gray: React.FC = () => {
           {(fields, { add, remove }) => (
             <>
               {fields.map(({ key, name, ...rest }) => (
-                <Card
+                // 内层规则卡改 SubSection 透明节区（§1.3.5 / §3.17）
+                <SubSection
                   key={key}
-                  size="small"
-                  style={{ marginBottom: 12 }}
+                  style={{ marginBottom: GAP }}
                   title={`规则 #${name + 1}`}
                   extra={
-                    <Button danger size="small" onClick={() => remove(name)}>
-                      删除规则
-                    </Button>
+                    <IconAction icon={<DeleteOutlined />} tip="删除规则" danger onClick={() => remove(name)} />
                   }
                 >
                   <Space wrap align="start">
@@ -1059,7 +1054,7 @@ const Gray: React.FC = () => {
                       <Select mode="tags" style={{ width: 260 }} placeholder="如 level3，回车添加多个" tokenSeparators={[',']} />
                     </Form.Item>
                   </Space>
-                </Card>
+                </SubSection>
               ))}
               <Form.Item>
                 <Button onClick={() => add({ name: '', grayKeyValue: [], grayTagKey: '', grayTagValue: [] })}>添加灰度规则</Button>
@@ -1068,7 +1063,7 @@ const Gray: React.FC = () => {
           )}
         </Form.List>
 
-        <Divider style={{ margin: '8px 0 12px' }} />
+        <Divider dashed style={{ margin: '8px 0 12px' }} />
         <div style={{ marginBottom: 12 }}>
           <Text strong>基线版本（baseDeployment，兜底版本）</Text>
         </div>
@@ -1098,7 +1093,7 @@ const Gray: React.FC = () => {
           addLabel="添加版本映射"
         />
 
-        <Divider style={{ margin: '8px 0 12px' }} />
+        <Divider dashed style={{ margin: '8px 0 12px' }} />
         <div style={{ marginBottom: 12 }}>
           <Text strong>灰度版本（grayDeployments）</Text>
         </div>
@@ -1106,15 +1101,13 @@ const Gray: React.FC = () => {
           {(fields, { add, remove }) => (
             <>
               {fields.map(({ key, name, ...rest }) => (
-                <Card
+                // 内层灰度版本卡改 SubSection 透明节区（§1.3.5 / §3.17）
+                <SubSection
                   key={key}
-                  size="small"
-                  style={{ marginBottom: 12 }}
+                  style={{ marginBottom: GAP }}
                   title={`灰度版本 #${name + 1}`}
                   extra={
-                    <Button danger size="small" onClick={() => remove(name)}>
-                      删除
-                    </Button>
+                    <IconAction icon={<DeleteOutlined />} tip="删除灰度版本" danger onClick={() => remove(name)} />
                   }
                 >
                   <Space wrap align="start">
@@ -1165,7 +1158,7 @@ const Gray: React.FC = () => {
                     valuePlaceholder="版本号"
                     addLabel="添加版本映射"
                   />
-                </Card>
+                </SubSection>
               ))}
               <Form.Item>
                 <Button
@@ -1178,8 +1171,11 @@ const Gray: React.FC = () => {
           )}
         </Form.List>
 
+        {/* Collapse 与 plugin 风格统一：ghost + bordered=false（§3.17 裁定） */}
         <Collapse
-          style={{ marginBottom: 16 }}
+          ghost
+          bordered={false}
+          style={{ marginBottom: GAP }}
           items={[
             {
               key: 'identity',
@@ -1359,12 +1355,12 @@ const Gray: React.FC = () => {
         showIcon
         message="schema 说明：rules[].name 与 grayDeployments[].name 关联；未配置 weight 的启用灰度版本必须存在同名规则，否则插件拒绝加载。同时配置按用户与按比例灰度时，按比例灰度优先生效（仅第一个正权重部署生效）。rewrite 的 {version} 运行时替换为生效版本号。injection.globalConfig.key/featureKey 仅允许字母、数字、下划线。前端灰度面向静态资源版本；后端流量灰度需配合「流量染色」Tab 与转发规则权重。域名/路由作用域分别读写 /v1/domains/{域名}/plugin-instances 与 /v1/routes/{路由}/plugin-instances。"
       />
-      <Space style={{ display: 'flex', width: '100%', justifyContent: 'flex-end', marginTop: GAP }}>
+      <div className="hg-save-bar">
         <Button onClick={loadFg}>重新加载</Button>
         <Button type="primary" loading={fgSaving} disabled={fgNeedTarget} onClick={saveFg}>
           保存
         </Button>
-      </Space>
+      </div>
     </SectionCard>
   );
 

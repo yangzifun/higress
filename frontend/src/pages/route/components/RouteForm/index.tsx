@@ -1,4 +1,5 @@
 import ServiceWeightTable, { WeightedService } from '@/components/ServiceWeightTable';
+import IconAction from '@/components/IconAction';
 import { OptionItem } from '@/interfaces/common';
 import { Consumer, CredentialType } from '@/interfaces/consumer';
 import { DEFAULT_DOMAIN, Domain } from '@/interfaces/domain';
@@ -384,12 +385,15 @@ const RouteForm: React.FC = forwardRef((props, ref) => {
               style={{ flex: 1 }}
             />
           </Form.Item>
-          <Button
-            style={{ marginLeft: 8 }}
-            onClick={refreshDomains}
-            icon={<RedoOutlined />}
-            aria-label={t('route.routeForm.refreshDomains')}
-          />
+          {/* 刷新钮补 Tooltip + aria（契约 §1.3.4） */}
+          <Tooltip title={t('misc.refresh', '刷新')}>
+            <Button
+              style={{ marginLeft: 8 }}
+              onClick={refreshDomains}
+              icon={<RedoOutlined />}
+              aria-label={t('misc.refresh', '刷新')}
+            />
+          </Tooltip>
         </div>
       </Form.Item>
       <Form.Item
@@ -398,7 +402,8 @@ const RouteForm: React.FC = forwardRef((props, ref) => {
         tooltip={t('route.routeForm.matchTypeTooltip')}
       >
         <Form.Item label={t('route.routeForm.path')} required>
-          <Input.Group compact>
+          {/* Input.Group 已弃用，迁移 Space.Compact（契约 §5.8） */}
+          <Space.Compact style={{ width: '100%' }}>
             <Form.Item
               name={['path', 'matchType']}
               noStyle
@@ -443,7 +448,7 @@ const RouteForm: React.FC = forwardRef((props, ref) => {
                 style={{ width: '18%', display: 'inline-flex', marginLeft: 12, marginTop: 4 }}
               />
             </Form.Item>
-          </Input.Group>
+          </Space.Compact>
         </Form.Item>
         <Form.Item
           label={t('route.routeForm.method')}
@@ -519,11 +524,15 @@ const RouteForm: React.FC = forwardRef((props, ref) => {
                 ))}
               </Select>
             </Form.Item>
-            <Button
-              style={{ marginLeft: 8 }}
-              onClick={() => consumerResult.run()}
-              icon={<RedoOutlined />}
-            />
+            {/* 刷新钮补 Tooltip + aria（契约 §1.3.4） */}
+            <Tooltip title={t('misc.refresh', '刷新')}>
+              <Button
+                style={{ marginLeft: 8 }}
+                onClick={() => consumerResult.run()}
+                icon={<RedoOutlined />}
+                aria-label={t('misc.refresh', '刷新')}
+              />
+            </Tooltip>
           </div>
         </Form.Item>
         <Form.Item
@@ -576,12 +585,15 @@ const RouteForm: React.FC = forwardRef((props, ref) => {
                     style={{ flex: 1 }}
                   />
                 </Form.Item>
-                <Button
-                  style={{ marginLeft: 8 }}
-                  onClick={refreshServices}
-                  icon={<RedoOutlined />}
-                  aria-label={t('route.routeForm.refreshServices')}
-                />
+                {/* 刷新钮补 Tooltip + aria（契约 §1.3.4） */}
+                <Tooltip title={t('misc.refresh', '刷新')}>
+                  <Button
+                    style={{ marginLeft: 8 }}
+                    onClick={refreshServices}
+                    icon={<RedoOutlined />}
+                    aria-label={t('misc.refresh', '刷新')}
+                  />
+                </Tooltip>
               </div>
             </Form.Item>
             <Form.Item>
@@ -686,7 +698,8 @@ const RouteForm: React.FC = forwardRef((props, ref) => {
                         >
                           <Input placeholder="Header Value" style={{ width: 260 }} />
                         </Form.Item>
-                        <MinusCircleOutlined onClick={() => remove(name)} />
+                        {/* 表单行内删除统一图标化（契约 §1.3.4） */}
+                        <IconAction icon={<MinusCircleOutlined />} tip="删除响应头" danger onClick={() => remove(name)} />
                       </Space>
                     ))}
                     <Button type="dashed" onClick={() => add()} block icon={<PlusOutlined />}>

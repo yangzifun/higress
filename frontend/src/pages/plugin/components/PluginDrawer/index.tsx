@@ -1,6 +1,7 @@
 import { Button, Drawer, Space } from 'antd';
 import { useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { DRAWER_W } from '@/components/tokens';
 import GlobalPluginDetail from './GlobalPluginDetail';
 import RoutePluginDetail from './RoutePluginDetail';
 import { getI18nValue } from '../../utils';
@@ -57,7 +58,7 @@ export default function PluginDrawer(props) {
       placement="right"
       onClose={onCloseDrawer}
       open={open}
-      width={660}
+      width={DRAWER_W.complex}
       extra={
         <Space>
           <Button onClick={onCloseDrawer}>{t('misc.cancel')}</Button>

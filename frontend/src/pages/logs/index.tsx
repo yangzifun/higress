@@ -6,7 +6,7 @@ import dayjs from 'dayjs';
 import React, { useCallback, useEffect, useState } from 'react';
 import FilterTable from '@/components/FilterTable';
 import SectionCard from '@/components/SectionCard';
-import { GAP } from '@/components/tokens';
+import { DESC_COLOR, FILTER_PAD, GAP } from '@/components/tokens';
 import { ConnectionEvent, getMonitorConnections } from '@/services/monitor';
 import { AccessLogEntry, getObservabilityLogs } from '@/services/observability';
 
@@ -141,10 +141,11 @@ const Logs: React.FC = () => {
   };
 
   return (
-    <PageContainer
-      title="网关日志"
-      content="网关访问日志与连接事件明细（最新在前）。访问日志支持按 Host / 路径 / 状态码 / 路由过滤，下载为当前查询结果的客户端导出；连接日志每 30s 自动刷新。"
-    >
+    <PageContainer>
+      {/* 描述迁移：PageContainer content 被壳层隐藏，改内容顶部 12px 说明行（契约 §1.3.1） */}
+      <div style={{ fontSize: 12, color: DESC_COLOR, lineHeight: 1.5, marginBottom: GAP }}>
+        网关访问日志与连接事件明细（最新在前）。访问日志支持按 Host / 路径 / 状态码 / 路由过滤，下载为当前查询结果的客户端导出；连接日志每 30s 自动刷新。
+      </div>
       <Tabs
         activeKey={activeTab}
         onChange={setActiveTab}
@@ -154,6 +155,7 @@ const Logs: React.FC = () => {
             label: '访问日志',
             children: (
               <SectionCard
+                title="访问日志"
                 style={{ marginBottom: GAP }}
                 extra={
                   <Space>
@@ -167,28 +169,27 @@ const Logs: React.FC = () => {
                   filterBar={(
                     <Form
                       form={form}
-                      layout="inline"
                       initialValues={{ limit: 100 }}
                       onFinish={() => load()}
                     >
-                      <Space wrap size={8} style={{ padding: '8px 0' }}>
+                      <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
                         <Form.Item name="host" label="Host" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
-                          <Input size="small" placeholder="如 www.example.com" allowClear style={{ width: 160 }} />
+                          <Input placeholder="如 www.example.com" allowClear style={{ width: 160 }} />
                         </Form.Item>
                         <Form.Item name="path" label="路径" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
-                          <Input size="small" placeholder="如 /api" allowClear style={{ width: 140 }} />
+                          <Input placeholder="如 /api" allowClear style={{ width: 140 }} />
                         </Form.Item>
                         <Form.Item name="status" label="状态码" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
-                          <InputNumber size="small" placeholder="如 403" min={100} max={599} precision={0} style={{ width: 100 }} />
+                          <InputNumber placeholder="如 403" min={100} max={599} precision={0} style={{ width: 100 }} />
                         </Form.Item>
                         <Form.Item name="route" label="路由" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
-                          <Input size="small" placeholder="路由名称" allowClear style={{ width: 130 }} />
+                          <Input placeholder="路由名称" allowClear style={{ width: 130 }} />
                         </Form.Item>
                         <Form.Item name="limit" label="条数" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
-                          <InputNumber size="small" min={1} max={1000} precision={0} style={{ width: 90 }} />
+                          <InputNumber min={1} max={1000} precision={0} style={{ width: 90 }} />
                         </Form.Item>
-                        <Button size="small" type="primary" htmlType="submit" icon={<SearchOutlined />} loading={loading}>查询</Button>
-                        <Button size="small" onClick={() => { form.resetFields(); load(); }}>重置</Button>
+                        <Button type="primary" htmlType="submit" icon={<SearchOutlined />} loading={loading}>查询</Button>
+                        <Button onClick={() => { form.resetFields(); load(); }}>重置</Button>
                       </Space>
                     </Form>
                   )}
@@ -198,7 +199,7 @@ const Logs: React.FC = () => {
                   dataSource={logs}
                   pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t) => `共 ${t} 条` }}
                   scroll={{ x: 1200 }}
-                  locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无访问日志" /> }}
+                  locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无访问日志" className="hg-empty-list" /> }}
                   columns={[
                     { title: '时间', dataIndex: 'time', key: 'time', width: 170, render: (v: string) => <span title={v || undefined}>{fmtTime(v)}</span> },
                     { title: 'Host', dataIndex: 'host', key: 'host', width: 180, ellipsis: true, render: (v: string) => v || '-' },
@@ -207,7 +208,8 @@ const Logs: React.FC = () => {
                     { title: '方法', dataIndex: 'method', key: 'method', width: 80, render: (v: string) => v || '-' },
                     { title: '状态', dataIndex: 'status', key: 'status', width: 80, render: (v: number) => statusTag(v) },
                     { title: '上游', dataIndex: 'upstream', key: 'upstream', width: 160, ellipsis: true, render: (v: string) => v || '-' },
-                    { title: '耗时(ms)', dataIndex: 'duration', key: 'duration', width: 90, render: (v: number | undefined) => (v === undefined || v === null ? '-' : v) },
+                    // 数字列 tabular-nums 等宽数字（契约 §1.3.8）
+                    { title: '耗时(ms)', dataIndex: 'duration', key: 'duration', width: 90, render: (v: number | undefined) => (v === undefined || v === null ? '-' : <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v}</span>) },
                     { title: '标志', dataIndex: 'flags', key: 'flags', width: 90, render: (v: string) => v || '-' },
                   ]}
                 />
@@ -235,14 +237,12 @@ const Logs: React.FC = () => {
                   filterBar={(
                     <Form
                       form={connForm}
-                      layout="inline"
                       initialValues={{ limit: 100, event: '' }}
                       onFinish={() => loadConnections()}
                     >
-                      <Space wrap size={8} style={{ padding: '8px 0' }}>
+                      <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
                         <Form.Item name="event" label="事件" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
                           <Select
-                            size="small"
                             style={{ width: 150 }}
                             options={[
                               { value: '', label: '全部' },
@@ -254,10 +254,10 @@ const Logs: React.FC = () => {
                           />
                         </Form.Item>
                         <Form.Item name="limit" label="条数" style={{ marginBottom: 0, marginInlineEnd: 0 }}>
-                          <InputNumber size="small" min={1} max={500} precision={0} style={{ width: 90 }} />
+                          <InputNumber min={1} max={500} precision={0} style={{ width: 90 }} />
                         </Form.Item>
-                        <Button size="small" type="primary" htmlType="submit" icon={<SearchOutlined />} loading={connLoading}>查询</Button>
-                        <Button size="small" onClick={() => { connForm.resetFields(); loadConnections(); }}>重置</Button>
+                        <Button type="primary" htmlType="submit" icon={<SearchOutlined />} loading={connLoading}>查询</Button>
+                        <Button onClick={() => { connForm.resetFields(); loadConnections(); }}>重置</Button>
                       </Space>
                     </Form>
                   )}
@@ -267,7 +267,7 @@ const Logs: React.FC = () => {
                   dataSource={connections}
                   pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t) => `共 ${t} 条` }}
                   scroll={{ x: 1100 }}
-                  locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无连接日志" /> }}
+                  locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无连接日志" className="hg-empty-list" /> }}
                   columns={[
                     {
                       title: '时间',

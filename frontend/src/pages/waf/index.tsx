@@ -1,5 +1,5 @@
-import { SafetyOutlined, ThunderboltOutlined, FileProtectOutlined, StopOutlined, ExperimentOutlined, ReloadOutlined, FileTextOutlined, DashboardOutlined, CheckCircleOutlined, SearchOutlined } from '@ant-design/icons';
-import { Alert, Button, Col, Divider, Empty, Input, InputNumber, message, Radio, Row, Select, Space, Switch, Tag, Typography } from 'antd';
+import { SafetyOutlined, ThunderboltOutlined, FileProtectOutlined, StopOutlined, ExperimentOutlined, ReloadOutlined, FileTextOutlined, DashboardOutlined, CheckCircleOutlined, SearchOutlined, DeleteOutlined } from '@ant-design/icons';
+import { Alert, Button, Col, Empty, Input, InputNumber, message, Radio, Row, Select, Space, Spin, Switch, Tag, Typography } from 'antd';
 import { Column } from '@ant-design/charts';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { PageContainer } from '@ant-design/pro-components';
@@ -9,7 +9,8 @@ import FilterTable from '@/components/FilterTable';
 import SectionCard from '@/components/SectionCard';
 import StatCard from '@/components/StatCard';
 import IconAction from '@/components/IconAction';
-import { GAP } from '@/components/tokens';
+import { DESC_COLOR, FILTER_PAD, GAP, GUTTER } from '@/components/tokens';
+import { getChartSemantic } from '@/components/chartPalette';
 import { getWafConfig, getWafLogs, getWafStats, getWafTop, putWafConfig, testWaf, WafConfig, WafLogEntry, WafScope, WafFailStrategy, WafTopEntry, WafTopWindow } from '@/services/waf';
 import { getGatewayDomains } from '@/services/domain';
 import { getGatewayRoutes } from '@/services/route';
@@ -95,6 +96,8 @@ const Waf: React.FC = () => {
   const [routeOptions, setRouteOptions] = useState<{ value: string; label: string }[]>([]);
   const [stats, setStats] = useState<{ rate: number | null; total: number | null }>({ rate: null, total: null });
   const [saving, setSaving] = useState(false);
+  // 页级配置加载 Spin（峰巢对齐 §3.13：补页级 loading）
+  const [cfgLoading, setCfgLoading] = useState(false);
   const [test, setTest] = useState({ host: 'vuln.sunglowsec.com', path: '/admin', method: 'GET', body: '' });
   const [testResult, setTestResult] = useState<{ status: number; blocked: boolean } | null>(null);
   const [logs, setLogs] = useState<WafLogEntry[]>([]);
@@ -123,21 +126,27 @@ const Waf: React.FC = () => {
       setFailStrategy('FAIL_OPEN');
       setRules([]);
       setWhitelist([]);
+      setCfgLoading(false);
       return;
     }
-    const c = await getWafConfig(scope, scope === 'global' ? null : target);
-    setCfg(c);
-    setEnabled(!!c.enabled);
-    setMode(c.mode || 'on');
-    setUseCRS(!!c.useCRS);
-    setFailStrategy(c.failStrategy || 'FAIL_OPEN');
-    const parsed = splitWhitelist(c.secRules || []);
-    setRules(parsed.main);
-    setWhitelist(parsed.whitelist);
+    setCfgLoading(true);
     try {
-      const s = await getWafStats();
-      setStats({ rate: scalar(s.rate), total: scalar(s.total24h) });
-    } catch (e) { /* stats optional */ }
+      const c = await getWafConfig(scope, scope === 'global' ? null : target);
+      setCfg(c);
+      setEnabled(!!c.enabled);
+      setMode(c.mode || 'on');
+      setUseCRS(!!c.useCRS);
+      setFailStrategy(c.failStrategy || 'FAIL_OPEN');
+      const parsed = splitWhitelist(c.secRules || []);
+      setRules(parsed.main);
+      setWhitelist(parsed.whitelist);
+      try {
+        const s = await getWafStats();
+        setStats({ rate: scalar(s.rate), total: scalar(s.total24h) });
+      } catch (e) { /* stats optional */ }
+    } finally {
+      setCfgLoading(false);
+    }
   }, [scope, target]);
 
   useEffect(() => { load(); }, [load]);
@@ -298,13 +307,20 @@ const Waf: React.FC = () => {
   const modeTag = mode === 'on' ? <Tag color="green">拦截</Tag> : mode === 'detection' ? <Tag color="orange">观察</Tag> : <Tag>关闭</Tag>;
 
   return (
-    <PageContainer title={t('menu.waf')} content="WAF 引擎开关、模式与作用域配置，规则测试、自定义规则与白名单管理，拦截明细与 Top 服务排行。">
+    <PageContainer>
+      {/* 描述迁移：PageContainer content 被壳层隐藏，改内容顶部 12px 说明行（契约 §1.3.1） */}
+      <div style={{ fontSize: 12, color: DESC_COLOR, lineHeight: 1.5, marginBottom: GAP }}>
+        WAF 引擎开关、模式与作用域配置，规则测试、自定义规则与白名单管理，拦截明细与 Top 服务排行。
+      </div>
+      {/* 页级加载统一 Spin（契约 §1.3.6） */}
+      <Spin spinning={cfgLoading}>
       {rateExceeded && (
         <Alert type="error" showIcon style={{ marginBottom: GAP }}
           message="WAF 拦截速率超阈值"
           description={`当前拦截速率 ${(stats.rate ?? 0).toFixed(3)}/s，告警阈值 ${alertThreshold}/s，请关注下方拦截明细与 Top 服务。`} />
       )}
-      <Row gutter={[GAP, GAP]}>
+      {/* Row gutter 统一 GUTTER（§1.4 裁定） */}
+      <Row gutter={GUTTER}>
         <Col xs={12} sm={8} lg={4}>
           <StatCard icon={<SafetyOutlined />} tone={enabled ? 'green' : 'red'} title="防护状态" value={enabled ? '开启' : '关闭'} subnote="WAF 引擎开关" />
         </Col>
@@ -336,8 +352,9 @@ const Waf: React.FC = () => {
         <Tag color={failStrategy === 'FAIL_CLOSE' ? 'orange' : 'green'}>失败策略：{failStrategy === 'FAIL_CLOSE' ? 'FAIL_CLOSE（拦截）' : 'FAIL_OPEN（放行）'}</Tag>
       </Space>
 
-      <Row gutter={[GAP, GAP]} style={{ marginTop: GAP }}>
-        <Col span={12}>
+      <Row gutter={GUTTER} style={{ marginTop: GAP }}>
+        {/* 固定 span 补响应式断点（契约 §1.3.11） */}
+        <Col xs={24} lg={12}>
           <SectionCard title="基础配置" description="引擎开关、模式、作用域与失败策略">
             <Space direction="vertical" size={12} style={{ width: '100%' }}>
               <Space><span>启用 WAF</span><Switch checked={enabled} onChange={setEnabled} /></Space>
@@ -382,7 +399,7 @@ const Waf: React.FC = () => {
             </Space>
           </SectionCard>
         </Col>
-        <Col span={12}>
+        <Col xs={24} lg={12}>
           <SectionCard title="规则测试" description="发送探针请求验证规则拦截效果" extra={<ExperimentOutlined />}>
             <Space direction="vertical" size={8} style={{ width: '100%' }}>
               <Input addonBefore="Host" value={test.host} onChange={(e) => setTest({ ...test, host: e.target.value })} />
@@ -414,13 +431,17 @@ const Waf: React.FC = () => {
           {rules.map((r, i) => (
             <Space.Compact key={i} style={{ width: '100%' }}>
               <Input.TextArea autoSize={{ minRows: 1, maxRows: 4 }} value={r} onChange={(e) => setRules(rules.map((x, j) => j === i ? e.target.value : x))} />
-              <Button danger onClick={() => setRules(rules.filter((_, j) => j !== i))}>删除</Button>
+              {/* 表单行删除统一图标化（契约 §1.3.4） */}
+              <IconAction icon={<DeleteOutlined />} tip={t('misc.delete')} danger onClick={() => setRules(rules.filter((_, j) => j !== i))} />
             </Space.Compact>
           ))}
-          {rules.length === 0 && <Typography.Text type="secondary">暂无自定义规则，可添加预置模板或新增规则。</Typography.Text>}
+          {/* 空态统一 Empty simple + 节区固定高（契约 §1.3.6） */}
+          {rules.length === 0 && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无自定义规则，可添加预置模板或新增规则。" className="hg-empty-section" />}
         </Space>
-        <Divider />
-        <Button type="primary" loading={saving} disabled={needTarget} onClick={save}>保存并下发</Button>
+        {/* 保存栏统一 .hg-save-bar（顶部虚线 + 右对齐，§1.4） */}
+        <div className="hg-save-bar">
+          <Button type="primary" loading={saving} disabled={needTarget} onClick={save}>保存并下发</Button>
+        </div>
       </SectionCard>
 
       <SectionCard title={`白名单 / 排除（${whitelist.length}）`} description="路径白名单与规则排除，自动转换为 SecLang 规则" style={{ marginTop: GAP }}
@@ -439,31 +460,32 @@ const Waf: React.FC = () => {
               <Input value={w.value}
                 placeholder={w.kind === 'path' ? '如 /healthz（前缀匹配，关闭该路径的规则引擎）' : '如 9001（将该规则动作改为 pass）'}
                 onChange={(e) => setWhitelist(whitelist.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
-              <Button danger onClick={() => setWhitelist(whitelist.filter((_, j) => j !== i))}>删除</Button>
+              {/* 表单行删除统一图标化（契约 §1.3.4） */}
+              <IconAction icon={<DeleteOutlined />} tip={t('misc.delete')} danger onClick={() => setWhitelist(whitelist.filter((_, j) => j !== i))} />
             </Space.Compact>
           ))}
           {whitelist.length === 0 && (
-            <Typography.Text type="secondary">暂无白名单条目。路径白名单生成 ctl:ruleEngine=Off 规则（id 从 9500 起）；规则排除生成 SecRuleUpdateActionById。</Typography.Text>
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无白名单条目。路径白名单生成 ctl:ruleEngine=Off 规则（id 从 9500 起）；规则排除生成 SecRuleUpdateActionById。" className="hg-empty-section" />
           )}
           <Alert type="info" showIcon message="白名单条目在保存时自动转换为 SecLang 规则，与自定义规则一并下发；路径白名单会关闭匹配路径上的规则引擎，请谨慎配置。" />
         </Space>
-        <Divider />
-        <Button type="primary" loading={saving} disabled={needTarget} onClick={save}>保存并下发</Button>
+        <div className="hg-save-bar">
+          <Button type="primary" loading={saving} disabled={needTarget} onClick={save}>保存并下发</Button>
+        </div>
       </SectionCard>
 
       <SectionCard title="拦截明细" description="近期 WAF 拦截日志明细" style={{ marginTop: GAP }}
         extra={<Button icon={<ReloadOutlined />} loading={logsLoading} onClick={loadLogs}>刷新</Button>}>
         <FilterTable
           rowKey={(r, i) => `${r.time || ''}-${r.path || ''}-${i}`}
-          size="small"
+          size="middle"
           loading={logsLoading}
           dataSource={filteredLogs}
           pagination={{ pageSize: 10, showSizeChanger: false }}
           scroll={{ x: 1040 }}
           filterBar={(
-            <Space wrap size={8} style={{ padding: '8px 0' }}>
+            <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
               <Input
-                size="small"
                 allowClear
                 prefix={<SearchOutlined />}
                 placeholder="搜索 Host / 路径 / 路由 / 方法"
@@ -474,7 +496,6 @@ const Waf: React.FC = () => {
               />
               <span>方法</span>
               <Select
-                size="small"
                 value={logMethod}
                 onChange={(v) => setLogMethod(v)}
                 style={{ width: 120 }}
@@ -489,7 +510,7 @@ const Waf: React.FC = () => {
               />
             </Space>
           )}
-          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={hasLogFilter ? '暂无匹配的拦截日志' : '暂无拦截日志'} /> }}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={hasLogFilter ? '暂无匹配的拦截日志' : '暂无拦截日志'} className="hg-empty-list" /> }}
           columns={[
             { title: '时间', dataIndex: 'time', key: 'time', width: 180, render: (v: string) => v || '-' },
             { title: 'Host', dataIndex: 'host', key: 'host', width: 180, ellipsis: true, render: (v: string) => v || '-' },
@@ -518,7 +539,8 @@ const Waf: React.FC = () => {
           </Space>
         }>
         {topByService.length === 0 ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无拦截数据" />
+          // 图表空态固定高 260（EMPTY_H.chart，与 Column 高度一致）
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无拦截数据" className="hg-empty-chart" />
         ) : (
           <Column
             data={topByService}
@@ -529,11 +551,12 @@ const Waf: React.FC = () => {
             padding={[28, 16, 40, 48]}
             label={{ position: 'top', formatter: (v: any) => String(v.count), layout: [{ type: 'hide-overlap' }] }}
             xAxis={{ label: { autoRotate: true, autoHide: false } }}
-            color="#f5222d"
+            color={getChartSemantic().error}
             tooltip={{ formatter: (v: any) => ({ name: '拦截次数', value: v.count }) }}
           />
         )}
       </ChartCard>
+      </Spin>
     </PageContainer>
   );
 };

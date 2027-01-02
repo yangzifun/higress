@@ -2,7 +2,7 @@
 // @ts-nocheck
 import IconAction, { IconConfirmAction } from '@/components/IconAction';
 import SectionCard from '@/components/SectionCard';
-import { DRAWER_W, MODAL_W } from '@/components/tokens';
+import { DRAWER_W, FILTER_PAD, MODAL_W } from '@/components/tokens';
 import FilterTable from '@/components/FilterTable';
 import { TlsCertificate, TlsCertificateResponse } from '@/interfaces/tls-certificate';
 import { addTlsCertificate, deleteTlsCertificate, getCertContent, getGatewayDomains, getTlsCertificates, updateTlsCertificate } from '@/services';
@@ -10,7 +10,7 @@ import { AcmeCaOption, AcmeJob, AcmeState, deleteAcmeJob, getAcmeJobs, getAcmeSt
 import { DeleteOutlined, DownOutlined, EditOutlined, ExclamationCircleOutlined, EyeOutlined, RedoOutlined, SearchOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Alert, AutoComplete, Button, Collapse, ConfigProvider, Descriptions, Drawer, Dropdown, Empty, Input, Modal, Select, Space, Spin, Steps, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
+import { Alert, AutoComplete, Button, Collapse, Descriptions, Drawer, Dropdown, Empty, Input, Modal, Select, Space, Spin, Steps, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
 import dayjs from 'dayjs';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation, Trans } from 'react-i18next';
@@ -92,8 +92,9 @@ const ACME_KEY_TYPE_OPTIONS = [
 const DEFAULT_ACME_KEY_TYPE = 'RSA-2048';
 const ACME_BACKEND_KEY_TYPE = 'RSA-2048';
 
-const ACME_LABEL_STYLE = { fontSize: 13, color: '#1f2733', marginBottom: 6 };
-const ACME_SECTION_STYLE = { fontSize: 13, fontWeight: 600, color: '#1f2733', marginBottom: 8 };
+// 标题/辅助文字色走主题变量（峰巢对齐 §3.9：弃硬编码 #1f2733/#8a94a6）
+const ACME_LABEL_STYLE = { fontSize: 13, color: 'var(--hg-text)', marginBottom: 6 };
+const ACME_SECTION_STYLE = { fontSize: 13, fontWeight: 600, color: 'var(--hg-text)', marginBottom: 8 };
 
 // 解析域名输入（逗号/换行分隔），通配域名自动附带主域名：
 // *.example.com -> [*.example.com, example.com]，一张证书同时覆盖泛域名与主域名。
@@ -178,6 +179,8 @@ const TlsCertificateList: React.FC = () => {
   const [drawerTab, setDrawerTab] = useState<'upload' | 'issue'>('upload');
   const [openModal, setOpenModal] = useState(false);
   const [confirmLoading, setConfirmLoading] = useState(false);
+  // 上传证书 Drawer 保存 loading（峰巢对齐 §3.9：OK 补 loading）
+  const [drawerSubmitting, setDrawerSubmitting] = useState(false);
   // 统一证书列表展开行：签发中行自动展开显示代签解析引导；手动展开/收起由用户控制。
   const [expandedRowKeys, setExpandedRowKeys] = useState<React.Key[]>([]);
   const knownIssuingKeys = useRef<string[]>([]); // 已自动展开过的签发中行 key，避免轮询刷新时重复强制展开
@@ -513,7 +516,7 @@ const TlsCertificateList: React.FC = () => {
       columns={acmeDnsColumns}
       dataSource={acmeDnsRecords}
       rowKey={(record, index) => `${record.host}|${record.type}|${index}`}
-      locale={{ emptyText: '暂无代签解析记录' }}
+      locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无代签解析记录" className="hg-empty-list" /> }}
     />
   );
 
@@ -580,6 +583,7 @@ const TlsCertificateList: React.FC = () => {
   };
 
   const handleDrawerOK = async () => {
+    setDrawerSubmitting(true);
     try {
       const values: TlsCertificate = formRef.current && await formRef.current.handleSubmit();
       const { name, cert, key } = values;
@@ -593,6 +597,8 @@ const TlsCertificateList: React.FC = () => {
       refresh();
     } catch (errInfo) {
       console.log('Save failed:', errInfo);
+    } finally {
+      setDrawerSubmitting(false);
     }
   };
 
@@ -898,11 +904,11 @@ const TlsCertificateList: React.FC = () => {
             columns={acmeDnsColumns}
             dataSource={records}
             rowKey={(record, index) => `${record.host}|${record.type}|${index}`}
-            locale={{ emptyText: '暂无代签解析记录' }}
+            locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无代签解析记录" className="hg-empty-list" /> }}
           />
         ) : (
           <Space size={8}>
-            <span style={{ fontSize: 12, color: '#8a94a6' }}>当前 ACME 状态未包含该任务的代签解析记录</span>
+            <span style={{ fontSize: 12, color: 'var(--hg-text-muted)' }}>当前 ACME 状态未包含该任务的代签解析记录</span>
             <a onClick={() => (job ? openIssueResume(job) : onShowDrawer('issue'))}>打开签发向导查看/生成</a>
           </Space>
         )}
@@ -997,7 +1003,7 @@ const TlsCertificateList: React.FC = () => {
         return (
           <div style={{ lineHeight: '20px' }}>
             <div>{formatDateTime(record.validityStart)}</div>
-            <div style={{ color: '#8a94a6' }}>{formatDateTime(record.validityEnd)}</div>
+            <div style={{ color: 'var(--hg-text-muted)' }}>{formatDateTime(record.validityEnd)}</div>
           </div>
         );
       },
@@ -1149,7 +1155,7 @@ const TlsCertificateList: React.FC = () => {
                 autoComplete="new-password"
               />
               {acmeState?.eabConfigured && (
-                <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
+                <div style={{ fontSize: 12, color: 'var(--hg-text-muted)', marginTop: 6 }}>
                   EAB 凭据已配置，留空保持现有配置
                 </div>
               )}
@@ -1164,7 +1170,7 @@ const TlsCertificateList: React.FC = () => {
               disabled={acmeDisabled}
               style={{ width: '100%', maxWidth: 420 }}
             />
-            <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
+            <div style={{ fontSize: 12, color: 'var(--hg-text-muted)', marginTop: 6 }}>
               密钥类型随「生成代签记录」提交；当前后端固定 RSA-2048 签发，RSA-4096 / ECC 待后端支持
             </div>
           </div>
@@ -1187,17 +1193,17 @@ const TlsCertificateList: React.FC = () => {
             placeholder="填写 *.example.com，或从域名管理中选择"
             style={{ maxWidth: 420 }}
           />
-          <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
+          <div style={{ fontSize: 12, color: 'var(--hg-text-muted)', marginTop: 6 }}>
             自动附带主域名，一张证书包含：{acmePreviewDomains.join('、') || '-'}
           </div>
           <div style={{ marginTop: 12 }}>
             <Space wrap size={[8, 4]}>
               <Tag color="purple">{ACME_DNS_TAG_LABEL}</Tag>
             </Space>
-            <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
+            <div style={{ fontSize: 12, color: 'var(--hg-text-muted)', marginTop: 6 }}>
               DNS 验证固定 Worker 代签（DCV），Worker URL 与共享密钥请在「系统设置 → 证书签发」中维护
             </div>
-            <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 6 }}>
+            <div style={{ fontSize: 12, color: 'var(--hg-text-muted)', marginTop: 6 }}>
               点击「下一步」后才生成代签解析记录，并在第三步展示供复制添加
             </div>
           </div>
@@ -1213,13 +1219,13 @@ const TlsCertificateList: React.FC = () => {
           />
           <div style={{ marginBottom: 12 }}>{acmeDnsRecordsTable}</div>
           <Space wrap size={[8, 4]}>
-            <span style={{ fontSize: 13, color: '#1f2733' }}>验证状态：</span>
+            <span style={{ fontSize: 13, color: 'var(--hg-text)' }}>验证状态：</span>
             {acmeCnameVerified ? <Tag color="green">CNAME：已验证</Tag> : <Tag color="orange">CNAME：待验证</Tag>}
             {acmeAutoStatusTags}
           </Space>
           <div style={{ marginTop: 12 }}>
             <Space>
-              <span style={{ fontSize: 13, color: '#1f2733' }}>DNS 验证通过后自动签发</span>
+              <span style={{ fontSize: 13, color: 'var(--hg-text)' }}>DNS 验证通过后自动签发</span>
               <Switch
                 checked={acmeAutoIssue}
                 disabled={acmeDisabled}
@@ -1231,7 +1237,7 @@ const TlsCertificateList: React.FC = () => {
                 }}
               />
             </Space>
-            <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 4 }}>
+            <div style={{ fontSize: 12, color: 'var(--hg-text-muted)', marginTop: 4 }}>
               系统每 60 秒自动验证 DNS 解析，验证通过后自动签发，无需手动点击验证/签发
             </div>
           </div>
@@ -1242,7 +1248,7 @@ const TlsCertificateList: React.FC = () => {
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
             <div>
               <Space>
-                <span style={{ fontSize: 13, color: '#1f2733' }}>自动续期</span>
+                <span style={{ fontSize: 13, color: 'var(--hg-text)' }}>自动续期</span>
                 <Switch
                   checked={!!acmeState?.enabled}
                   loading={acmeAction === 'auto'}
@@ -1250,11 +1256,11 @@ const TlsCertificateList: React.FC = () => {
                   onChange={handleAcmeAuto}
                 />
               </Space>
-              <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 4 }}>开启后到期前自动续期并自动部署到网关</div>
+              <div style={{ fontSize: 12, color: 'var(--hg-text-muted)', marginTop: 4 }}>开启后到期前自动续期并自动部署到网关</div>
             </div>
             <div>
               <Space>
-                <span style={{ fontSize: 13, color: '#1f2733' }}>签发后自动监听域名</span>
+                <span style={{ fontSize: 13, color: 'var(--hg-text)' }}>签发后自动监听域名</span>
                 <Switch
                   checked={acmeAutoListen}
                   loading={acmeAction === 'auto'}
@@ -1262,7 +1268,7 @@ const TlsCertificateList: React.FC = () => {
                   onChange={handleAcmeAutoListen}
                 />
               </Space>
-              <div style={{ fontSize: 12, color: '#8a94a6', marginTop: 4 }}>
+              <div style={{ fontSize: 12, color: 'var(--hg-text-muted)', marginTop: 4 }}>
                 签发后自动为域名启用 HTTPS 并绑定证书；快到期自动续期；仅删除已到期证书，临期证书保留
               </div>
             </div>
@@ -1275,7 +1281,7 @@ const TlsCertificateList: React.FC = () => {
             {acmeIssuing && (
               <Space style={{ marginBottom: 8 }}>
                 <Spin size="small" />
-                <span style={{ fontSize: 13, color: '#8a94a6' }}>签发中…（每 3 秒自动查询，最长等待 180 秒）</span>
+                <span style={{ fontSize: 13, color: 'var(--hg-text-muted)' }}>签发中…（每 3 秒自动查询，最长等待 180 秒）</span>
               </Space>
             )}
             {acmeState?.status === 'error' && (
@@ -1305,7 +1311,7 @@ const TlsCertificateList: React.FC = () => {
                 {(acmeState.lastCert.domains || []).map((d) => <Tag key={d} color="blue">{d}</Tag>)}
               </Space>
             ) : (
-              <span style={{ color: '#8a94a6' }}>{acmeIssuing ? '正在签发，请稍候…' : '尚未签发证书，点击「立即签发」开始'}</span>
+              <span style={{ color: 'var(--hg-text-muted)' }}>{acmeIssuing ? '正在签发，请稍候…' : '尚未签发证书，点击「立即签发」开始'}</span>
             )}
           </div>
         </div>
@@ -1354,7 +1360,7 @@ const TlsCertificateList: React.FC = () => {
             )}
           </>
         ) : (
-          <Button type="primary" onClick={handleDrawerOK}>
+          <Button type="primary" loading={drawerSubmitting} onClick={handleDrawerOK}>
             {t('misc.confirm')}
           </Button>
         )}
@@ -1364,7 +1370,7 @@ const TlsCertificateList: React.FC = () => {
 
   return (
     <PageContainer>
-      <ConfigProvider theme={{ components: { Table: { headerBg: '#f5f7fa', rowHoverBg: '#e6f4ff' } } }}>
+      {/* 删除局部实色表头覆盖：表头半透明/行 hover 由全局主题 token 统一（峰巢对齐 §3.9） */}
         <SectionCard
           title={t('menu.certManagement')}
           description="支持上传已有证书，或 ACME 自动签发（Worker 代签 DCV）；列表统一展示已上传、签发中与已签发的证书"
@@ -1383,7 +1389,7 @@ const TlsCertificateList: React.FC = () => {
                   {t('tlsCertificate.createTlsCertificate')} <DownOutlined />
                 </Button>
               </Dropdown>
-              <span style={{ fontSize: 12, color: '#8a94a6' }}>每 60 秒自动刷新</span>
+              <span style={{ fontSize: 12, color: 'var(--hg-text-muted)' }}>每 60 秒自动刷新</span>
               <Button
                 shape="circle"
                 icon={<RedoOutlined />}
@@ -1401,11 +1407,10 @@ const TlsCertificateList: React.FC = () => {
             pagination={false}
             rowKey="key"
             size="middle"
-            locale={{ emptyText: <Empty description="暂无证书" /> }}
+            locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无证书" className="hg-empty-list" /> }}
             filterBar={(
-              <Space wrap size={8} style={{ padding: '8px 0' }}>
+              <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
                 <Input
-                  size="small"
                   allowClear
                   prefix={<SearchOutlined />}
                   placeholder="搜索名称 / 域名 / CA / 类型"
@@ -1417,7 +1422,6 @@ const TlsCertificateList: React.FC = () => {
                 <Space size={6}>
                   <Typography.Text type="secondary" style={{ fontSize: 13 }}>状态</Typography.Text>
                   <Select
-                    size="small"
                     aria-label="状态筛选"
                     value={statusFilter}
                     onChange={(value) => setStatusFilter(value || '')}
@@ -1428,7 +1432,6 @@ const TlsCertificateList: React.FC = () => {
                 <Space size={6}>
                   <Typography.Text type="secondary" style={{ fontSize: 13 }}>来源</Typography.Text>
                   <Select
-                    size="small"
                     aria-label="来源筛选"
                     value={sourceFilter}
                     onChange={(value) => setSourceFilter(value || '')}
@@ -1447,9 +1450,8 @@ const TlsCertificateList: React.FC = () => {
             }}
           />
         </SectionCard>
-      </ConfigProvider>
       <Modal
-        title={<div><ExclamationCircleOutlined style={{ color: '#ffde5c', marginRight: 8 }} />{t('misc.delete')}</div>}
+        title={<div><ExclamationCircleOutlined style={{ color: 'var(--hg-warning)', marginRight: 8 }} />{t('misc.delete')}</div>}
         open={openModal}
         onOk={handleModalOk}
         confirmLoading={confirmLoading}
@@ -1460,7 +1462,7 @@ const TlsCertificateList: React.FC = () => {
       >
         <p>
           <Trans t={t} i18nKey="tlsCertificate.deleteConfirmation">
-            确定删除 <span style={{ color: '#0070cc' }}>{{ currentTlsCertificateName: (currentTlsCertificate && currentTlsCertificate.name) || '' }}</span> 吗？
+            确定删除 <span style={{ color: 'var(--hg-info)' }}>{{ currentTlsCertificateName: (currentTlsCertificate && currentTlsCertificate.name) || '' }}</span> 吗？
           </Trans>
         </p>
       </Modal>
@@ -1505,7 +1507,7 @@ const TlsCertificateList: React.FC = () => {
                 {certContentLoading ? (
                   <Space size={8}>
                     <Spin size="small" />
-                    <span style={{ fontSize: 12, color: '#8a94a6' }}>正在加载证书文件…</span>
+                    <span style={{ fontSize: 12, color: 'var(--hg-text-muted)' }}>正在加载证书文件…</span>
                   </Space>
                 ) : certContentError ? (
                   <Alert
@@ -1542,7 +1544,7 @@ const TlsCertificateList: React.FC = () => {
                         ),
                         children: (
                           <>
-                            <div style={{ fontSize: 12, color: '#8a94a6', marginBottom: 8 }}>私钥为敏感信息，请妥善保管，避免泄露</div>
+                            <div style={{ fontSize: 12, color: 'var(--hg-text-muted)', marginBottom: 8 }}>私钥为敏感信息，请妥善保管，避免泄露</div>
                             <Typography.Paragraph
                               code
                               copyable={certContent.key ? { text: certContent.key } : false}
@@ -1556,7 +1558,8 @@ const TlsCertificateList: React.FC = () => {
                     ]}
                   />
                 ) : (
-                  <span style={{ fontSize: 12, color: '#8a94a6' }}>未获取到证书文件内容</span>
+                  // 详情空态统一 Empty simple + 节区固定高（契约 §1.3.6）
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="未获取到证书文件内容" className="hg-empty-section" />
                 )}
               </div>
             )}
@@ -1585,7 +1588,7 @@ const TlsCertificateList: React.FC = () => {
                   columns={acmeDnsColumns}
                   dataSource={detailDnsRecords}
                   rowKey={(record, index) => `${record.host}|${record.type}|${index}`}
-                  locale={{ emptyText: '暂无代签解析记录' }}
+                  locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无代签解析记录" className="hg-empty-list" /> }}
                 />
               </div>
             )}
@@ -1620,12 +1623,11 @@ const TlsCertificateList: React.FC = () => {
                 children: (
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12 }}>
-                      <span style={{ fontSize: 12, color: '#8a94a6' }}>
+                      <span style={{ fontSize: 12, color: 'var(--hg-text-muted)' }}>
                         四步完成自动签发：选择 CA 与类型 → 填写域名 → 解析 DNS（自动生成代签记录）→ 签发并开启自动续期
                       </span>
                       <Button
                         shape="circle"
-                        size="small"
                         icon={<RedoOutlined />}
                         onClick={() => { refreshAcmeState(); refreshAcmeJobs(); }}
                         disabled={acmeLoading}

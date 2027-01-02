@@ -16,7 +16,8 @@ import ChartCard from '@/components/ChartCard';
 import SegmentedRange from '@/components/SegmentedRange';
 import StatCard from '@/components/StatCard';
 import TrafficMap from '@/components/TrafficMap';
-import { GAP } from '@/components/tokens';
+import { getChartPalette, getChartSemantic } from '@/components/chartPalette';
+import { EMPTY_H, GAP, GUTTER } from '@/components/tokens';
 import { getMetricsHealth, instant, MetricsHealth, range, rangeParams, scalar, toSeries } from '@/services/metrics';
 
 const BIZ = 'http_conn_manager_prefix=~"outbound_0.0.0.0_8080|outbound_0.0.0.0_8443"';
@@ -27,12 +28,13 @@ const lineCfg = (data: any[]) => ({
   yField: 'value',
   seriesField: 'series',
   smooth: true,
-  height: 260,
+  height: EMPTY_H.chart, // 图表统一固定高 260（EMPTY_H.chart）
   animation: false as const,
   legend: { position: 'bottom' as const },
   xAxis: { tickCount: 6 },
   tooltip: { shared: true, formatter: (d: any) => ({ name: d.series, value: fmtRate(d.value) }) },
-  color: ['#1677ff', '#52c41a', '#faad14', '#f5222d', '#722ed1', '#13c2c2'],
+  // 统一主题色板 [accent, success, warning, error, purple, cyan]，随浅/深主题切换，弃旧硬编码色板
+  color: getChartPalette(),
 });
 
 // Adaptive precision: integers stay integers, trailing zeros trimmed, decimals scale with magnitude.
@@ -159,6 +161,9 @@ const Dashboard: React.FC = () => {
   // so a Prometheus outage no longer produces a false "abnormal".
   const gatewayNormal = health.gatewayUp;
 
+  // 当前主题语义色：Gauge 区间/指针与 Column 单色序列共用（渲染时取值，主题切换后随重渲染更新）
+  const chartSem = getChartSemantic();
+
   // 空数据时以固定高度 Empty 占位，避免图表卡片整块留白、行高塌陷。
   const chartOrEmpty = (data: any[] | undefined, node: React.ReactNode) =>
     data && data.length ? node : (
@@ -170,9 +175,22 @@ const Dashboard: React.FC = () => {
     );
 
   return (
-    <PageContainer title={t('menu.dashboard')} content="网关流量、延迟、协议、上游后端、安全拦截与资源水位总览，30s 自动刷新。">
-      <Space style={{ marginBottom: GAP, width: '100%', justifyContent: 'flex-end' }}>
-        <Space style={{ marginLeft: 'auto' }}>
+    <PageContainer title={t('menu.dashboard')}>
+      {/* 顶部说明行（左，12px 弱色，PageContainer content 描述迁移）+ 页面级工具条（右对齐），§1.3.1/§1.3.2 */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: GAP,
+          marginBottom: GAP,
+        }}
+      >
+        <span style={{ fontSize: 12, color: 'var(--hg-text-muted)', lineHeight: 1.5 }}>
+          网关流量、延迟、协议、上游后端、安全拦截与资源水位总览，30s 自动刷新。
+        </span>
+        <Space>
           <span>{t('dashboard.timeRange') || '时间范围'}</span>
           <SegmentedRange
             value={hours}
@@ -185,7 +203,7 @@ const Dashboard: React.FC = () => {
           />
           <Tag color={loading ? 'processing' : 'success'}>{loading ? '刷新中' : '30s 自动刷新'}</Tag>
         </Space>
-      </Space>
+      </div>
 
       {!health.metricsUp && (
         <Alert
@@ -198,7 +216,7 @@ const Dashboard: React.FC = () => {
       )}
 
       <Spin spinning={loading && !d.qpsListener}>
-        <Row gutter={[GAP, GAP]} className="hg-stat" align="stretch">
+        <Row gutter={GUTTER} align="stretch">
           <Col xs={12} sm={8} lg={4}>
             <StatCard
               icon={<SafetyOutlined />}
@@ -230,14 +248,14 @@ const Dashboard: React.FC = () => {
             />
           </Col>
         </Row>
-        <Row gutter={[GAP, GAP]} style={{ marginTop: GAP }} align="stretch">
+        <Row gutter={GUTTER} style={{ marginTop: GAP }} align="stretch">
           <Col xs={24} lg={12}>
             <ChartCard
               title="下游请求速率（按监听器）"
               description="按监听器统计下游请求速率"
               style={{ height: '100%' }}
               extra={
-                <Button type="link" size="small" style={{ padding: 0 }} onClick={() => history?.push('/listeners')}>
+                <Button type="link" onClick={() => history?.push('/listeners')}>
                   查看监听器
                 </Button>
               }
@@ -251,7 +269,7 @@ const Dashboard: React.FC = () => {
             </ChartCard>
           </Col>
         </Row>
-        <Row gutter={[GAP, GAP]} style={{ marginTop: GAP }} align="stretch">
+        <Row gutter={GUTTER} style={{ marginTop: GAP }} align="stretch">
           <Col xs={24} lg={12}>
             <ChartCard title="协议分布（HTTP/1.1 · HTTP/2 · HTTP/3）" description="按 HTTP 协议版本统计请求速率趋势" style={{ height: '100%' }}>
               {chartOrEmpty(d.proto, <Area {...lineCfg(d.proto || [])} />)}
@@ -263,36 +281,37 @@ const Dashboard: React.FC = () => {
               description="按上游后端服务统计请求速率"
               style={{ height: '100%' }}
               extra={
-                <Button type="link" size="small" style={{ padding: 0 }} onClick={() => history?.push('/service')}>
+                <Button type="link" onClick={() => history?.push('/service')}>
                   查看服务
                 </Button>
               }
             >
+              {/* padding 字面量保留：为顶部标签/坐标轴预留绘制区（功能必需）；颜色走主题语义色 */}
               {chartOrEmpty(d.upQps, (
                 <Column
                   data={d.upQps || []}
                   xField="cluster"
                   yField="value"
-                  height={260}
+                  height={EMPTY_H.chart}
                   animation={false}
                   padding={[28, 16, 40, 48]}
                   label={{ position: 'top', formatter: (v: any) => fmtRate(v.value), layout: [{ type: 'hide-overlap' }] }}
                   xAxis={{ label: { autoRotate: true, autoHide: false } }}
-                  color="#1677ff"
+                  color={chartSem.accent}
                   tooltip={{ formatter: (d: any) => ({ name: d.cluster, value: fmtRate(d.value) }) }}
                 />
               ))}
             </ChartCard>
           </Col>
         </Row>
-        <Row gutter={[GAP, GAP]} style={{ marginTop: GAP }} align="stretch">
+        <Row gutter={GUTTER} style={{ marginTop: GAP }} align="stretch">
           <Col xs={24} lg={12}>
             <ChartCard
               title="安全态势：拦截与错误趋势（403 / 404 / 5xx）"
               description="403 拦截与 404 / 5xx 错误速率趋势"
               style={{ height: '100%' }}
               extra={
-                <Button type="link" size="small" style={{ padding: 0 }} onClick={() => history?.push('/waf')}>
+                <Button type="link" onClick={() => history?.push('/waf')}>
                   查看WAF明细
                 </Button>
               }
@@ -307,27 +326,32 @@ const Dashboard: React.FC = () => {
                   data={d.latDist || []}
                   xField="le"
                   yField="count"
-                  height={260}
+                  height={EMPTY_H.chart}
                   animation={false}
                   xAxis={{ label: { formatter: (v: any) => humanDur(parseFloat(v)), autoRotate: true } }}
                   label={{ position: 'top', formatter: (v: any) => fmtInt(v.count), layout: [{ type: 'hide-overlap' }] }}
-                  color="#1677ff"
+                  color={chartSem.accent}
                   tooltip={{ formatter: (v: any) => ({ name: '请求数', value: fmtInt(v.count) }) }}
                 />
               ))}
             </ChartCard>
           </Col>
         </Row>
-        <Row gutter={[GAP, GAP]} style={{ marginTop: GAP }} align="stretch">
+        <Row gutter={GUTTER} style={{ marginTop: GAP }} align="stretch">
           <Col xs={24} md={12} lg={8}>
             <ChartCard title="内存使用率（占限额）" description="容器内存占限额的百分比" style={{ height: '100%' }}>
-              <Gauge
-                percent={(d.memRatio || 0) / 100}
-                height={240}
-                range={{ color: ['#52c41a', '#faad14', '#f5222d'] }}
-                indicator={{ pointer: { style: { stroke: '#1677ff' } } }}
-                statistic={{ title: { formatter: () => '内存' }, content: { formatter: () => fmtPct(d.memRatio) + '%' } }}
-              />
+              {/* 无数据时 Empty 兜底（.hg-empty-chart 固定高 260）；区间/指针色走主题语义色 */}
+              {d.memRatio == null ? (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" className="hg-empty-chart" />
+              ) : (
+                <Gauge
+                  percent={(d.memRatio || 0) / 100}
+                  height={EMPTY_H.chart}
+                  range={{ color: [chartSem.success, chartSem.warning, chartSem.error] }}
+                  indicator={{ pointer: { style: { stroke: chartSem.accent } } }}
+                  statistic={{ title: { formatter: () => '内存' }, content: { formatter: () => fmtPct(d.memRatio) + '%' } }}
+                />
+              )}
             </ChartCard>
           </Col>
           <Col xs={24} md={12} lg={8}>
@@ -341,14 +365,16 @@ const Dashboard: React.FC = () => {
                   data={pieData}
                   angleField="value"
                   colorField="type"
-                  height={240}
+                  height={EMPTY_H.chart}
                   radius={0.8}
                   innerRadius={0.7}
+                  color={getChartPalette()}
                   label={{ type: 'outer', formatter: (d: any) => `${d.type} ${trim((d.percent || 0) * 100, 1)}%` }}
                   legend={{ position: 'bottom' }}
                   statistic={{
                     title: { formatter: () => '合计请求 (req/s)' },
-                    content: { formatter: () => fmtRate(pieTotal), style: { fontSize: '22px' } },
+                    // 统计值字号走契约阶梯 20（§1.2：统计值 20–26），弃 22px 字面量
+                    content: { formatter: () => fmtRate(pieTotal), style: { fontSize: 20 } },
                   }}
                   interactions={[{ type: 'element-active' }]}
                 />
@@ -363,7 +389,7 @@ const Dashboard: React.FC = () => {
             </ChartCard>
           </Col>
         </Row>
-        <Row gutter={[GAP, GAP]} style={{ marginTop: GAP }} align="stretch">
+        <Row gutter={GUTTER} style={{ marginTop: GAP }} align="stretch">
           <Col span={24}>
             <ChartCard title="流量地图" description="按请求来源聚合的省份 / 国家分布 · 中国 / 全球双视图 · 60s 自动刷新" style={{ height: '100%' }}>
               <TrafficMap />

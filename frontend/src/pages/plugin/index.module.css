@@ -1,6 +1,4 @@
-.routeConfig :global {
+/* 白底页头已删除（顶栏已有标题），仅保留容器盒模型；死规则 .hi-page-container-warp 一并清理 */
+.routeConfig {
   box-sizing: border-box;
-  .hi-page-container-warp {
-    background-color: #fff;
-  }
 }

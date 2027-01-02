@@ -3,7 +3,6 @@ import { Alert, Button, Divider, Form, Input, InputNumber, message, Select, Spac
 import { PageContainer } from '@ant-design/pro-components';
 import { useTranslation } from 'react-i18next';
 import SectionCard from '@/components/SectionCard';
-import { GAP } from '@/components/tokens';
 import { AlbInstanceScope, getScopedInstance, putScopedInstance } from '@/services/alb';
 import { getGatewayDomains } from '@/services/domain';
 import { getGatewayRoutes } from '@/services/route';
@@ -330,7 +329,8 @@ const Cache: React.FC = () => {
 
         {rcScope !== 'route' && (
           <>
-            <Divider style={{ margin: '8px 0 12px' }} />
+            {/* 卡内 Divider 一律 dashed（§1.3.5） */}
+            <Divider dashed style={{ margin: '8px 0 12px' }} />
             <div style={{ marginBottom: 12 }}>
               <Text strong>缓存服务（cache，必填）</Text>
             </div>
@@ -378,7 +378,7 @@ const Cache: React.FC = () => {
           </>
         )}
 
-        <Divider style={{ margin: '8px 0 12px' }} />
+        <Divider dashed style={{ margin: '8px 0 12px' }} />
         <div style={{ marginBottom: 12 }}>
           <Text strong>缓存键值提取</Text>
         </div>
@@ -435,12 +435,13 @@ const Cache: React.FC = () => {
         showIcon
         message="schema 说明：cacheKeyFromHeader 与 cacheKeyFromBody 非空时只能配置一项，同时配置插件解析会报错；cacheKeyPrefix 位于 cache 对象内（默认 higress-resp-cache:，README 的顶层写法已过时）；路由作用域不下发 cache 段，复用全局缓存服务配置。域名/路由作用域分别读写 /v1/domains/{域名}/plugin-instances 与 /v1/routes/{路由}/plugin-instances。"
       />
-      <Space style={{ display: 'flex', width: '100%', justifyContent: 'flex-end', marginTop: GAP }}>
+      {/* 保存栏统一 .hg-save-bar：底部右对齐 + 顶部虚线（§1.4 配置页豁免） */}
+      <div className="hg-save-bar">
         <Button onClick={loadResponseCache}>重新加载</Button>
         <Button type="primary" loading={rcSaving} disabled={rcNeedTarget} onClick={saveResponseCache}>
           保存
         </Button>
-      </Space>
+      </div>
     </SectionCard>
   );
 
@@ -504,12 +505,12 @@ const Cache: React.FC = () => {
         showIcon
         message="schema 说明：expires 必填，仅接受数字秒数或 epoch / max；suffix 选填，多后缀用 | 分割，留空匹配所有后缀。示例：suffix=jpg|png|jpeg、expires=3600 表示缓存图片文件 1 小时。"
       />
-      <Space style={{ display: 'flex', width: '100%', justifyContent: 'flex-end', marginTop: GAP }}>
+      <div className="hg-save-bar">
         <Button onClick={loadCacheControl}>重新加载</Button>
         <Button type="primary" loading={ccSaving} disabled={ccNeedTarget} onClick={saveCacheControl}>
           保存
         </Button>
-      </Space>
+      </div>
     </SectionCard>
   );
 

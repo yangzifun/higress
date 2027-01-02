@@ -2,7 +2,7 @@
 // @ts-nocheck
 import IconAction from '@/components/IconAction';
 import SectionCard from '@/components/SectionCard';
-import { DRAWER_W, MODAL_W } from '@/components/tokens';
+import { DRAWER_W, FILTER_PAD, MODAL_W } from '@/components/tokens';
 import FilterTable from '@/components/FilterTable';
 import { DEFAULT_DOMAIN, Domain, DomainResponse, EnableHttpsValue, Protocol } from '@/interfaces/domain';
 import {
@@ -16,7 +16,7 @@ import {
 import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, RedoOutlined, SearchOutlined, SettingOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Button, ConfigProvider, Drawer, Empty, Input, message, Modal, Select, Space, Table, Tag, Typography } from 'antd';
+import { Button, Drawer, Empty, Input, message, Modal, Select, Space, Table, Tag, Typography } from 'antd';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation, Trans } from 'react-i18next';
 import DomainForm from './components/DomainForm';
@@ -94,6 +94,8 @@ const DomainList: React.FC = () => {
   const [openDrawer, setOpenDrawer] = useState(false);
   const [openModal, setOpenModal] = useState(false);
   const [confirmLoading, setConfirmLoading] = useState(false);
+  // Drawer 保存 loading（峰巢对齐 §3.8：OK 补 loading）
+  const [drawerSubmitting, setDrawerSubmitting] = useState(false);
   const [pluginData, setPluginsData] = useState<Record<string, WasmPluginData[]>>({});
   const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
   const [pluginInfoList, setPluginInfoList] = useState<WasmPluginData[]>([]);
@@ -222,6 +224,7 @@ const DomainList: React.FC = () => {
   };
 
   const handleDrawerOK = async () => {
+    setDrawerSubmitting(true);
     try {
       const values: DomainFormProps = formRef.current && (await formRef.current.handleSubmit());
       const { name, certIdentifier } = values;
@@ -246,6 +249,8 @@ const DomainList: React.FC = () => {
       refresh();
     } catch (errInfo) {
       console.log('Save failed:', errInfo);
+    } finally {
+      setDrawerSubmitting(false);
     }
   };
 
@@ -277,7 +282,7 @@ const DomainList: React.FC = () => {
 
   return (
     <PageContainer>
-      <ConfigProvider theme={{ components: { Table: { headerBg: '#f5f7fa', rowHoverBg: '#e6f4ff' } } }}>
+      {/* 删除局部实色表头覆盖：表头半透明/行 hover 由全局主题 token 统一（峰巢对齐 §3.8） */}
         <SectionCard
           title={t('menu.domainManagement')}
           extra={
@@ -301,11 +306,10 @@ const DomainList: React.FC = () => {
             columns={columns}
             pagination={false}
             size="middle"
-            locale={{ emptyText: <Empty description="暂无域名" /> }}
+            locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无域名" className="hg-empty-list" /> }}
             filterBar={(
-              <Space wrap size={8} style={{ padding: '8px 0' }}>
+              <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
                 <Input
-                  size="small"
                   allowClear
                   prefix={<SearchOutlined />}
                   placeholder="搜索域名 / 证书"
@@ -317,7 +321,6 @@ const DomainList: React.FC = () => {
                 <Space size={6}>
                   <Typography.Text type="secondary" style={{ fontSize: 13 }}>协议</Typography.Text>
                   <Select
-                    size="small"
                     aria-label="协议筛选"
                     value={protocolFilter}
                     onChange={(value) => setProtocolFilter(value || '')}
@@ -368,18 +371,18 @@ const DomainList: React.FC = () => {
                     ]}
                     pagination={false}
                     rowKey={(plugin) => `${plugin.name}`}
-                    locale={{ emptyText: '暂无策略' }}
+                    locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无策略" className="hg-empty-list" /> }}
                   />
                 );
               },
             }}
           />
         </SectionCard>
-      </ConfigProvider>
       <Modal
         title={
           <div>
-            <ExclamationCircleOutlined style={{ color: '#ffde5c', marginRight: 8 }} />
+            {/* 删除确认图标/名称色走语义变量（峰巢对齐 §3.8） */}
+            <ExclamationCircleOutlined style={{ color: 'var(--hg-warning)', marginRight: 8 }} />
             {t('misc.delete')}
           </div>
         }
@@ -394,7 +397,7 @@ const DomainList: React.FC = () => {
         <p>
           <Trans t={t} i18nKey="domain.deleteConfirmation">
             确定删除
-            <span style={{ color: '#0070cc' }}>
+            <span style={{ color: 'var(--hg-info)' }}>
               {{ currentDomainName: (currentDomain && currentDomain.name) || '' }}
             </span>
             吗？
@@ -407,12 +410,12 @@ const DomainList: React.FC = () => {
         width={DRAWER_W.form}
         onClose={handleDrawerCancel}
         open={openDrawer}
-        destroyOnClose={true}
+        destroyOnHidden={true}
         footer={
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
             <Space>
               <Button onClick={handleDrawerCancel}>{t('misc.cancel')}</Button>
-              <Button type="primary" onClick={handleDrawerOK}>
+              <Button type="primary" loading={drawerSubmitting} onClick={handleDrawerOK}>
                 {t('misc.confirm')}
               </Button>
             </Space>

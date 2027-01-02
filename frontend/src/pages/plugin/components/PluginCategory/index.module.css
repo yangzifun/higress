@@ -1,5 +1,5 @@
 .categoryContainer {
-  margin-bottom: 24px;
+  margin-bottom: 16px; /* 容器间距走 GAP=16（§3.19） */
 }
 
 /* Styling for the panel header */
@@ -8,17 +8,18 @@
   border: none !important;
 }
 
+/* 分类头：16/600 + 圆角 12 + 主题变量（替代 15/500/#f5f7fa/radius4，§3.19） */
 .categoryPanel :global(.ant-collapse-header) {
   font-size: 16px;
-  font-weight: 500;
+  font-weight: 600;
   padding: 12px 12px 12px 8px !important;
-  background-color: #f5f7fa;
-  border-radius: 4px !important;
+  background-color: var(--hg-card-bg);
+  border-radius: var(--hg-radius) !important;
   transition: all 0.3s ease;
 }
 
 .categoryPanel :global(.ant-collapse-header):hover {
-  background-color: #e6f7ff;
+  background-color: var(--hg-accent-soft);
 }
 
 .categoryPanel :global(.ant-collapse-content) {
@@ -32,38 +33,34 @@
 
 .categoryPanel :global(.ant-collapse-arrow) {
   font-size: 12px;
-  color: #1890ff;
+  color: var(--hg-accent);
 }
 
 .categoryContent {
   margin-bottom: 16px;
 }
 
-/* Add styling for cards within category */
+/* 分类内插件卡：圆角/边框/悬浮走全局变量（§3.19） */
 .categoryContent :global(.ant-card) {
-  border-radius: 4px;
+  border-radius: var(--hg-radius);
   overflow: hidden;
   transition: all 0.3s;
-  border: 1px solid #f0f0f0;
+  border: 1px solid var(--hg-glass-border);
 }
 
 .categoryContent :global(.ant-card:hover) {
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  box-shadow: var(--hg-card-shadow-hover);
   transform: translateY(-2px);
 }
 
 .categoryContent :global(.ant-card-meta-title) {
   font-size: 14px;
   font-weight: 500;
-  color: rgba(0, 0, 0, 0.85);
-}
-
-.categoryContent :global(.ant-card-actions) {
-  background-color: #fafafa;
+  color: var(--hg-text);
 }
 
 .emptyCategory {
   text-align: center;
   padding: 24px;
-  color: rgba(0, 0, 0, 0.45);
+  color: var(--hg-text-muted);
 }

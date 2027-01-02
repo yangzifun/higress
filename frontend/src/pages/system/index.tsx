@@ -1,6 +1,6 @@
 import CodeEditor, { CodeEditorRef } from '@/components/CodeEditor';
-import SectionCard from '@/components/SectionCard';
-import { DESC_COLOR, GAP } from '@/components/tokens';
+import SectionCard, { SubSection } from '@/components/SectionCard';
+import { DESC_COLOR, GAP, GUTTER } from '@/components/tokens';
 import { Mode } from '@/interfaces/config';
 import { AcmeCaOption, AcmeState, getAcmeState, setupAcme } from '@/services/acme';
 import { MonitorOverview, MonitorSettings, MonitorSource, getMonitorOverview, getMonitorSettings, putMonitorSettings } from '@/services/monitor';
@@ -11,7 +11,7 @@ import { getConfigDraftStorageKey } from '@/utils/configDraft';
 import { RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Alert, Button, Card, Col, Form, Input, InputNumber, message, Row, Segmented, Select, Space, Spin, Switch, Tabs, Tag } from 'antd';
+import { Alert, Button, Col, Form, Input, InputNumber, message, Row, Segmented, Space, Spin, Switch, Tabs, Tag, Tooltip } from 'antd';
 import dayjs from 'dayjs';
 import yaml from 'js-yaml';
 import React, { useEffect, useRef, useState } from 'react';
@@ -27,8 +27,9 @@ const ACME_CA_OPTIONS: AcmeCaOption[] = [
   { value: 'letsencrypt_staging', label: '测试（Staging）' },
 ];
 
-const ACME_LABEL_STYLE: React.CSSProperties = { fontSize: 13, color: '#1f2733', marginBottom: 6 };
-const ACME_HINT_STYLE: React.CSSProperties = { fontSize: 12, color: '#8a94a6', marginTop: 6 };
+// 文字色走主题变量，深色随 token 切换（契约 §1.3.10/12）
+const ACME_LABEL_STYLE: React.CSSProperties = { fontSize: 13, color: 'var(--hg-text)', marginBottom: 6 };
+const ACME_HINT_STYLE: React.CSSProperties = { fontSize: 12, color: 'var(--hg-text-muted)', marginTop: 6 };
 const ACME_ROW_STYLE: React.CSSProperties = { marginTop: 12, display: 'flex', alignItems: 'center', gap: 8 };
 
 const AcmeSettingsPanel: React.FC = () => {
@@ -112,15 +113,15 @@ const AcmeSettingsPanel: React.FC = () => {
       <SectionCard
         title="证书签发配置（ACME）"
         extra={(
-          <Button
-            shape="circle"
-            size="small"
-            icon={<RedoOutlined />}
-            onClick={refresh}
-            disabled={loading}
-            aria-label="刷新 ACME 状态"
-            title="刷新 ACME 状态"
-          />
+          // 刷新钮去 circle/small→默认 34，补 Tooltip（§3.23）
+          <Tooltip title="刷新 ACME 状态">
+            <Button
+              icon={<RedoOutlined />}
+              onClick={refresh}
+              disabled={loading}
+              aria-label="刷新 ACME 状态"
+            />
+          </Tooltip>
         )}
       >
         {alertMessage && (
@@ -142,7 +143,7 @@ const AcmeSettingsPanel: React.FC = () => {
         </div>
 
         <div style={ACME_ROW_STYLE}>
-          <span style={{ fontSize: 13, color: '#1f2733' }}>DNS 验证方式</span>
+          <span style={{ fontSize: 13, color: 'var(--hg-text)' }}>DNS 验证方式</span>
           <Tag color="purple">Worker 代签（DCV）</Tag>
         </div>
         <div style={ACME_HINT_STYLE}>
@@ -203,7 +204,8 @@ const AcmeSettingsPanel: React.FC = () => {
           </>
         )}
 
-        <div style={{ marginTop: GAP, paddingTop: GAP, borderTop: '1px solid #f0f0f0', display: 'flex', justifyContent: 'flex-end' }}>
+        {/* 保存栏统一 .hg-save-bar：底部右对齐 + 顶部虚线（§1.4 配置页豁免） */}
+        <div className="hg-save-bar">
           <Button type="primary" loading={saving} disabled={disabled} onClick={handleSave}>
             保存配置
           </Button>
@@ -217,7 +219,7 @@ const AcmeSettingsPanel: React.FC = () => {
 // GET/PUT /v1/monitor/settings：source(native/prometheus) + 指标/日志保留天数；PUT 返回与 GET 相同结构。
 // DB 状态（路径/大小/行数/最近采集）由 /v1/monitor/overview（或 settings 附加字段）只读展示。
 
-const MONITOR_LABEL_STYLE: React.CSSProperties = { fontSize: 13, color: '#1f2733', marginBottom: 6 };
+const MONITOR_LABEL_STYLE: React.CSSProperties = { fontSize: 13, color: 'var(--hg-text)', marginBottom: 6 };
 const MONITOR_HINT_STYLE: React.CSSProperties = { fontSize: 12, color: DESC_COLOR, marginTop: 6 };
 const MONITOR_ROW_STYLE: React.CSSProperties = { marginTop: 12 };
 
@@ -333,15 +335,14 @@ const MonitorStoragePanel: React.FC = () => {
         title="监控存储"
         description="监控全原生：控制台内置采集 + PostgreSQL 存储（独立容器持久化），零外部监控服务依赖；只读展示数据来源，可配置保留策略。"
         extra={(
-          <Button
-            shape="circle"
-            size="small"
-            icon={<RedoOutlined />}
-            onClick={refresh}
-            disabled={loading}
-            aria-label="刷新监控存储状态"
-            title="刷新监控存储状态"
-          />
+          <Tooltip title="刷新监控存储状态">
+            <Button
+              icon={<RedoOutlined />}
+              onClick={refresh}
+              disabled={loading}
+              aria-label="刷新监控存储状态"
+            />
+          </Tooltip>
         )}
       >
         {settingsError && (
@@ -401,7 +402,7 @@ const MonitorStoragePanel: React.FC = () => {
           <div style={MONITOR_HINT_STYLE}>访问日志（access_log）与连接事件（connection_event）保留天数；默认 7 天</div>
         </div>
 
-        <div style={{ marginTop: GAP, paddingTop: GAP, borderTop: '1px solid #f0f0f0', display: 'flex', justifyContent: 'flex-end' }}>
+        <div className="hg-save-bar">
           <Button type="primary" loading={saving} disabled={disabled} onClick={handleSave}>
             保存配置
           </Button>
@@ -734,7 +735,8 @@ const SystemSettings: React.FC = () => {
                           description={(
                             <>
                               <div>{formParseError}</div>
-                              <Button size="small" style={{ marginTop: 8 }} onClick={() => setEditMode('yaml')}>
+                              {/* Alert action 按钮去 small→34（§1.3.13） */}
+                              <Button style={{ marginTop: 8 }} onClick={() => setEditMode('yaml')}>
                                 前往 YAML 高级修正
                               </Button>
                             </>
@@ -742,13 +744,12 @@ const SystemSettings: React.FC = () => {
                         />
                       ) : (
                         <>
-                          <Card
+                          {/* 内层分组卡改 SubSection 透明节区，禁止卡中卡（§1.3.5 / §3.23） */}
+                          <SubSection
                             title="下游（客户端 → 网关）"
-                            size="small"
                             style={{ marginBottom: GAP }}
-                            styles={{ body: { padding: 16 } }}
                           >
-                            <Row gutter={GAP}>
+                            <Row gutter={GUTTER}>
                               <Col xs={24} md={8}>
                                 <Form.Item
                                   name={['downstream', 'connectionBufferLimits']}
@@ -780,7 +781,7 @@ const SystemSettings: React.FC = () => {
                                 </Form.Item>
                               </Col>
                             </Row>
-                            <Row gutter={GAP}>
+                            <Row gutter={GUTTER}>
                               <Col xs={24} md={8}>
                                 <Form.Item
                                   name={['downstream', 'http2', 'initialConnectionWindowSize']}
@@ -812,14 +813,12 @@ const SystemSettings: React.FC = () => {
                                 </Form.Item>
                               </Col>
                             </Row>
-                          </Card>
-                          <Card
+                          </SubSection>
+                          <SubSection
                             title="上游（网关 → 后端服务）"
-                            size="small"
                             style={{ marginBottom: GAP }}
-                            styles={{ body: { padding: 16 } }}
                           >
-                            <Row gutter={GAP}>
+                            <Row gutter={GUTTER}>
                               <Col xs={24} md={8}>
                                 <Form.Item
                                   name={['upstream', 'connectionBufferLimits']}
@@ -841,14 +840,12 @@ const SystemSettings: React.FC = () => {
                                 </Form.Item>
                               </Col>
                             </Row>
-                          </Card>
-                          <Card
+                          </SubSection>
+                          <SubSection
                             title="请求头"
-                            size="small"
                             style={{ marginBottom: GAP }}
-                            styles={{ body: { padding: 16 } }}
                           >
-                            <Row gutter={GAP}>
+                            <Row gutter={GUTTER}>
                               <Col xs={24} md={12}>
                                 <Form.Item
                                   name="addXRealIpHeader"
@@ -870,12 +867,10 @@ const SystemSettings: React.FC = () => {
                                 </Form.Item>
                               </Col>
                             </Row>
-                          </Card>
-                          <Card
+                          </SubSection>
+                          <SubSection
                             title="Gzip 压缩"
-                            size="small"
                             style={{ marginBottom: GAP }}
-                            styles={{ body: { padding: 16 } }}
                           >
                             <Form.Item
                               name={['gzip', 'enable']}
@@ -886,13 +881,11 @@ const SystemSettings: React.FC = () => {
                             >
                               <Switch />
                             </Form.Item>
-                          </Card>
-                          <Card
+                          </SubSection>
+                          <SubSection
                             title="链路追踪（Tracing）"
-                            size="small"
-                            styles={{ body: { padding: 16 } }}
                           >
-                            <Row gutter={GAP}>
+                            <Row gutter={GUTTER}>
                               <Col xs={24} md={12}>
                                 <Form.Item
                                   name={['tracing', 'enable']}
@@ -914,7 +907,7 @@ const SystemSettings: React.FC = () => {
                                 </Form.Item>
                               </Col>
                             </Row>
-                          </Card>
+                          </SubSection>
                         </>
                       )}
                     </>
@@ -937,15 +930,7 @@ const SystemSettings: React.FC = () => {
                       />
                     </>
                   )}
-                  <div
-                    style={{
-                      marginTop: GAP,
-                      paddingTop: GAP,
-                      borderTop: '1px solid #f0f0f0',
-                      display: 'flex',
-                      justifyContent: 'flex-end',
-                    }}
-                  >
+                  <div className="hg-save-bar">
                     <Button
                       type="primary"
                       loading={submitting}

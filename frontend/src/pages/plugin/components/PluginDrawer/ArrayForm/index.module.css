@@ -1,4 +1,5 @@
-.ant-empty-normal {
+/* 修复死规则：CSS Modules 下裸 .ant-empty-normal 会被哈希而失效；
+   以 .factor 作用域 + :global 命中 antd 空态类名（§3.19） */
+.factor :global(.ant-empty-normal) {
   margin: 0;
 }
-

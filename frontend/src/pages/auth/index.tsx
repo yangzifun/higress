@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Card, Divider, Form, Input, InputNumber, message, Select, Space, Switch, Tabs, Typography } from 'antd';
+import { Alert, Button, Divider, Form, Input, InputNumber, message, Select, Space, Switch, Tabs, Typography } from 'antd';
 import { PageContainer } from '@ant-design/pro-components';
 import { useTranslation } from 'react-i18next';
-import SectionCard from '@/components/SectionCard';
+import SectionCard, { SubSection } from '@/components/SectionCard';
+import IconAction from '@/components/IconAction';
 import { GAP } from '@/components/tokens';
+import { DeleteOutlined } from '@ant-design/icons';
 import {
   AUTH_PLUGINS,
   getConsumers,
@@ -170,10 +172,11 @@ const EnabledItem: React.FC<{ label: string }> = ({ label }) => (
 );
 
 const SaveBar: React.FC<{ api: PluginApi }> = ({ api }) => (
-  <Space style={{ display: 'flex', width: '100%', justifyContent: 'flex-end', marginTop: GAP }}>
+  // 保存栏统一 .hg-save-bar：底部右对齐 + 顶部虚线（§1.4 配置页豁免）
+  <div className="hg-save-bar">
     <Button onClick={api.load}>重新加载</Button>
     <Button type="primary" loading={api.saving} disabled={api.needTarget} onClick={api.save}>保存</Button>
-  </Space>
+  </div>
 );
 
 const GlobalAuthItem: React.FC = () => (
@@ -267,7 +270,8 @@ const JwtAuthPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions, consu
             </Form.Item>
             <Form.Item noStyle shouldUpdate={(p, c) => p.consumerNames !== c.consumerNames}>
               {({ getFieldValue }) => (getFieldValue('consumerNames') || []).map((name: string) => (
-                <Card key={name} size="small" title={`消费者「${name}」`} style={{ marginBottom: 12 }}>
+                // 内层消费者卡改 SubSection 透明节区，禁止卡中卡（§1.3.5 / §3.15）
+                <SubSection key={name} title={`消费者「${name}」`} style={{ marginBottom: GAP }}>
                   <Form.Item label="签发者（issuer）" name={['jwtConsumers', name, 'issuer']} rules={[{ required: true, message: '请输入 issuer（需与 JWT payload 的 iss 一致）' }]}>
                     <Input placeholder="如 abcd 或 https://issuer.example.com" style={{ width: 360 }} />
                   </Form.Item>
@@ -294,7 +298,8 @@ const JwtAuthPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions, consu
                             <Form.Item {...rest} name={[fieldName, 'value_prefix']} style={{ marginBottom: 0 }}>
                               <Input placeholder="值前缀，如 Bearer " style={{ width: 200 }} />
                             </Form.Item>
-                            <Button danger onClick={() => remove(fieldName)}>删除</Button>
+                            {/* 表单行删除统一图标化（§1.3.4） */}
+                            <IconAction icon={<DeleteOutlined />} tip="删除请求头" danger onClick={() => remove(fieldName)} />
                           </Space>
                         ))}
                         <Button onClick={() => add({ name: '', value_prefix: '' })}>添加请求头</Button>
@@ -307,7 +312,7 @@ const JwtAuthPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions, consu
                   <Form.Item label="从 Cookie 抽取（from_cookies）" name={['jwtConsumers', name, 'from_cookies']} tooltip="每行一个 Cookie 名">
                     <Input.TextArea rows={2} placeholder={'token'} style={{ width: 360 }} />
                   </Form.Item>
-                </Card>
+                </SubSection>
               ))}
             </Form.Item>
           </>
@@ -538,7 +543,7 @@ const HmacAuthPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions, cons
                       <Form.Item {...rest} name={[name, 'secret']} rules={[{ required: true, message: '请输入 secret' }]} style={{ marginBottom: 0 }}>
                         <Input.Password placeholder="secret" style={{ width: 200 }} autoComplete="new-password" />
                       </Form.Item>
-                      <Button danger onClick={() => remove(name)} disabled={fields.length <= 1}>删除</Button>
+                      <IconAction icon={<DeleteOutlined />} tip="删除消费者" danger disabled={fields.length <= 1} onClick={() => remove(name)} />
                     </Space>
                   ))}
                   <Button onClick={() => add({ name: '', key: '', secret: '' })}>添加消费者</Button>
@@ -641,7 +646,8 @@ const OidcPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions }) => {
         <Form.Item label="Provider（provider）" name="provider" tooltip="OAuth provider，默认 oidc；可为 aliyun/github 等">
           <Input placeholder="oidc" style={{ width: 240 }} />
         </Form.Item>
-        <Divider style={{ margin: '8px 0 12px' }} />
+        {/* 卡内 Divider 一律 dashed（§1.3.5） */}
+        <Divider dashed style={{ margin: '8px 0 12px' }} />
         <Text strong>OIDC 服务（需先在服务来源中配置）</Text>
         <Space wrap style={{ marginTop: 8 }}>
           <Form.Item label="服务名称（service_name）" name="service_name" rules={[{ required: true, message: '请输入 service_name' }]}>
@@ -654,7 +660,7 @@ const OidcPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions }) => {
             <Input placeholder="选填" style={{ width: 220 }} />
           </Form.Item>
         </Space>
-        <Divider style={{ margin: '8px 0 12px' }} />
+        <Divider dashed style={{ margin: '8px 0 12px' }} />
         <Text strong>Cookie 与令牌传递</Text>
         <Space wrap style={{ marginTop: 8 }}>
           <Form.Item label="Cookie 密钥（cookie_secret）" name="cookie_secret" tooltip="用于加密 cookie 的种子串（可 base64），建议填写">
@@ -679,7 +685,7 @@ const OidcPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions }) => {
         <Form.Item label="Verifier 发现超时毫秒（oidc_verifier_request_timeout）" name="oidc_verifier_request_timeout">
           <InputNumber min={1} precision={0} style={{ width: 180 }} />
         </Form.Item>
-        <Divider style={{ margin: '8px 0 12px' }} />
+        <Divider dashed style={{ margin: '8px 0 12px' }} />
         <Text strong>黑白名单（match_type / match_list）</Text>
         <Form.Item label="匹配模式（match_type）" name="match_type" style={{ marginTop: 8 }} tooltip="whitelist：命中规则跳过验证；blacklist：命中规则才验证">
           <Select style={{ width: 220 }} options={[{ value: 'whitelist', label: '白名单（whitelist）' }, { value: 'blacklist', label: '黑名单（blacklist）' }]} />
@@ -698,7 +704,7 @@ const OidcPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions }) => {
                   <Form.Item {...rest} name={[name, 'match_rule_type']} style={{ marginBottom: 0 }}>
                     <Select style={{ width: 130 }} options={[{ value: 'exact', label: 'exact' }, { value: 'prefix', label: 'prefix' }, { value: 'regex', label: 'regex' }]} />
                   </Form.Item>
-                  <Button danger onClick={() => remove(name)}>删除</Button>
+                  <IconAction icon={<DeleteOutlined />} tip="删除匹配规则" danger onClick={() => remove(name)} />
                 </Space>
               ))}
               <Button onClick={() => add({ match_rule_domain: '', match_rule_path: '', match_rule_type: 'prefix' })}>添加匹配规则</Button>
@@ -841,7 +847,7 @@ const ExtAuthPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions }) => 
             </Form.Item>
           )}
         </Form.Item>
-        <Divider style={{ margin: '8px 0 12px' }} />
+        <Divider dashed style={{ margin: '8px 0 12px' }} />
         <Text strong>鉴权请求/响应（可选）</Text>
         <Space wrap style={{ marginTop: 8 }}>
           <Form.Item label="携带请求体（with_request_body）" name={['http_service', 'authorization_request', 'with_request_body']} valuePropName="checked" tooltip="缓冲客户端请求体发送至鉴权请求，默认 false"><Switch /></Form.Item>
@@ -855,7 +861,7 @@ const ExtAuthPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions }) => 
         <Form.Item label="回传至上游的响应头（allowed_upstream_headers）" name={['http_service', 'authorization_response', 'allowed_upstream_headers']} tooltip="每行一个响应头名，按精确匹配（exact）下发">
           <Input.TextArea rows={2} placeholder={'x-user-id'} style={{ width: 360 }} />
         </Form.Item>
-        <Divider style={{ margin: '8px 0 12px' }} />
+        <Divider dashed style={{ margin: '8px 0 12px' }} />
         <Text strong>失败策略与黑白名单</Text>
         <Space wrap style={{ marginTop: 8 }}>
           <Form.Item label="失败放行（failure_mode_allow）" name="failure_mode_allow" valuePropName="checked" tooltip="通信失败或 5xx 时仍放行，默认 false"><Switch /></Form.Item>
@@ -881,7 +887,7 @@ const ExtAuthPanel: React.FC<PanelProps> = ({ domainOptions, routeOptions }) => 
                   <Form.Item {...rest} name={[name, 'match_rule_type']} style={{ marginBottom: 0 }}>
                     <Select style={{ width: 130 }} options={['exact', 'prefix', 'suffix', 'contains', 'regex'].map((t) => ({ value: t, label: t }))} />
                   </Form.Item>
-                  <Button danger onClick={() => remove(name)}>删除</Button>
+                  <IconAction icon={<DeleteOutlined />} tip="删除匹配规则" danger onClick={() => remove(name)} />
                 </Space>
               ))}
               <Button onClick={() => add({ match_rule_domain: '', match_rule_path: '', match_rule_type: 'prefix' })}>添加匹配规则</Button>

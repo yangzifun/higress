@@ -1,11 +1,10 @@
 import { WasmPluginData } from '@/interfaces/route';
+import { GUTTER } from '@/components/tokens';
 import { Empty, Row, Collapse } from 'antd';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CaretRightOutlined } from '@ant-design/icons';
 import styles from './index.module.css';
-
-const { Panel } = Collapse;
 
 interface CategoryItem {
   key: string;
@@ -46,6 +45,7 @@ const PluginCategory = (props: Props) => {
   return (
     <div className={styles.categoryContainer}>
       {visibleCategories.length > 0 ? (
+        // 统一 items API（弃 Collapse.Panel 弃用写法，§5.8）；头样式走 css 变量（16/600/radius12）
         <Collapse
           defaultActiveKey={categoryList.map(item => item.key)}
           ghost
@@ -57,34 +57,23 @@ const PluginCategory = (props: Props) => {
               style={{ fontSize: '12px', marginRight: '4px' }}
             />
           )}
-        >
-          {visibleCategories.map(category => (
-            <Panel
-              key={category.key}
-              header={
-                <span
-                  style={{
-                    fontWeight: 500,
-                    fontSize: '15px',
-                    color: 'rgba(0, 0, 0, 0.85)',
-                  }}
-                >
-                  {category.label}
-                </span>
-              }
-              className={styles.categoryPanel}
-            >
+          items={visibleCategories.map(category => ({
+            key: category.key,
+            label: category.label,
+            className: styles.categoryPanel,
+            children: (
               <div className={styles.categoryContent}>
-                <Row gutter={[20, 20]}>
+                <Row gutter={GUTTER}>
                   {groupedPlugins[category.key].map(item => renderPluginItem(item))}
                 </Row>
               </div>
-            </Panel>
-          ))}
-        </Collapse>
+            ),
+          }))}
+        />
       ) : (
         <div className={styles.emptyCategory}>
-          <Empty description={emptyText ?? t('plugins.noPlugins')} />
+          {/* 空态统一 Empty simple + 固定高（§1.3.6） */}
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} className="hg-empty-list" description={emptyText ?? t('plugins.noPlugins')} />
         </div>
       )}
     </div>

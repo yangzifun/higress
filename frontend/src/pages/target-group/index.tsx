@@ -1,6 +1,6 @@
 import IconAction, { IconConfirmAction } from '@/components/IconAction';
 import SectionCard from '@/components/SectionCard';
-import { GAP, MODAL_W } from '@/components/tokens';
+import { FILTER_PAD, GAP, GUTTER, MODAL_W } from '@/components/tokens';
 import FilterTable from '@/components/FilterTable';
 import { ServiceSource, ServiceSourceTypes } from '@/interfaces/service-source';
 import { Service } from '@/interfaces/service';
@@ -10,7 +10,7 @@ import { getGatewayServices } from '@/services';
 import { DeleteOutlined, EditOutlined, PlusOutlined, RedoOutlined, SearchOutlined, SettingOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Alert, Button, Col, Divider, Form, Input, InputNumber, Modal, Row, Select, Space, Switch, Tag, Typography, message } from 'antd';
+import { Alert, Button, Col, Divider, Empty, Form, Input, InputNumber, Modal, Row, Select, Space, Switch, Tag, Tooltip, Typography, message } from 'antd';
 import { history } from 'ice';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -389,15 +389,20 @@ const TargetGroup: React.FC = () => {
   ];
 
   return (
-    <PageContainer content={t('targetGroup.description')}>
+    // 描述迁移：PageContainer content 被壳层隐藏，改 SectionCard 顶部 12px 说明行（契约 §1.3.1）
+    <PageContainer>
       <SectionCard
         title={t('targetGroup.cardTitle')}
+        description={t('targetGroup.description')}
         style={{ marginBottom: GAP }}
         extra={
           <Space>
             <a onClick={() => history?.push('/route')}>{t('targetGroup.configureRoutes')}</a>
             <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>{t('targetGroup.create')}</Button>
-            <Button icon={<RedoOutlined />} onClick={() => { run(); runServices(); }} />
+            {/* 刷新钮补 Tooltip + aria（契约 §1.3.4） */}
+            <Tooltip title={t('misc.refresh', '刷新')}>
+              <Button icon={<RedoOutlined />} onClick={() => { run(); runServices(); }} aria-label={t('misc.refresh', '刷新')} />
+            </Tooltip>
           </Space>
         }
       >
@@ -408,11 +413,10 @@ const TargetGroup: React.FC = () => {
           columns={columns}
           size="middle"
           pagination={false}
-          locale={{ emptyText: '暂无数据' }}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" className="hg-empty-list" /> }}
           filterBar={(
-            <Space wrap size={8} style={{ padding: '8px 0' }}>
+            <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
               <Input
-                size="small"
                 allowClear
                 prefix={<SearchOutlined />}
                 placeholder="搜索组名 / 域名 / 成员"
@@ -424,7 +428,6 @@ const TargetGroup: React.FC = () => {
               <Space size={6}>
                 <Typography.Text type="secondary" style={{ fontSize: 13 }}>类型</Typography.Text>
                 <Select
-                  size="small"
                   aria-label="类型筛选"
                   value={typeFilter}
                   onChange={(value) => setTypeFilter(value || '')}
@@ -474,7 +477,7 @@ const TargetGroup: React.FC = () => {
           <Alert
             type="warning"
             showIcon
-            style={{ marginBottom: 16 }}
+            style={{ marginBottom: GAP }}
             message="策略接口不可用，已启用本地兜底"
             description={`${policyModalMeta.message || ''}以下配置仅保存在浏览器 localStorage（${POLICY_LS_KEY}），不会下发到网关。`}
           />
@@ -483,18 +486,19 @@ const TargetGroup: React.FC = () => {
           <Alert
             type="info"
             showIcon
-            style={{ marginBottom: 16 }}
+            style={{ marginBottom: GAP }}
             message="策略将保存到服务端"
             description="通过 GET/PUT /v1/target-groups/{name}/policy 读写；若接口不可用将自动回退到浏览器本地缓存。"
           />
         )}
         <Form form={policyForm} layout="vertical">
-          <Divider>被动离群检测（outlierDetection）</Divider>
+          {/* 卡内 Divider 一律 dashed（契约 §1.3.5）；Row gutter 统一 GUTTER；Col 补断点 */}
+          <Divider dashed>被动离群检测（outlierDetection）</Divider>
           <Form.Item name={['outlierDetection', 'enabled']} label="启用被动离群检测" valuePropName="checked">
             <Switch />
           </Form.Item>
-          <Row gutter={16}>
-            <Col span={12}>
+          <Row gutter={GUTTER}>
+            <Col xs={24} md={12}>
               <Form.Item
                 name={['outlierDetection', 'consecutive5xx']}
                 label="连续 5xx 次数"
@@ -503,7 +507,7 @@ const TargetGroup: React.FC = () => {
                 <InputNumber min={1} max={100} precision={0} disabled={!outlierOn} style={{ width: '100%' }} />
               </Form.Item>
             </Col>
-            <Col span={12}>
+            <Col xs={24} md={12}>
               <Form.Item
                 name={['outlierDetection', 'interval']}
                 label="检测间隔"
@@ -513,8 +517,8 @@ const TargetGroup: React.FC = () => {
               </Form.Item>
             </Col>
           </Row>
-          <Row gutter={16}>
-            <Col span={12}>
+          <Row gutter={GUTTER}>
+            <Col xs={24} md={12}>
               <Form.Item
                 name={['outlierDetection', 'baseEjectionTime']}
                 label="基础驱逐时间"
@@ -523,7 +527,7 @@ const TargetGroup: React.FC = () => {
                 <InputNumber min={1} precision={0} addonAfter="秒" disabled={!outlierOn} style={{ width: '100%' }} />
               </Form.Item>
             </Col>
-            <Col span={12}>
+            <Col xs={24} md={12}>
               <Form.Item
                 name={['outlierDetection', 'maxEjectionPercent']}
                 label="最大驱逐比例"
@@ -533,12 +537,12 @@ const TargetGroup: React.FC = () => {
               </Form.Item>
             </Col>
           </Row>
-          <Divider>会话保持（Cookie）</Divider>
+          <Divider dashed>会话保持（Cookie）</Divider>
           <Form.Item name={['sessionAffinity', 'enabled']} label="启用会话保持" valuePropName="checked">
             <Switch />
           </Form.Item>
-          <Row gutter={16}>
-            <Col span={12}>
+          <Row gutter={GUTTER}>
+            <Col xs={24} md={12}>
               <Form.Item
                 name={['sessionAffinity', 'cookieName']}
                 label="Cookie 名称"
@@ -550,7 +554,7 @@ const TargetGroup: React.FC = () => {
                 <Input placeholder="alb-affinity" disabled={!sessionOn} />
               </Form.Item>
             </Col>
-            <Col span={12}>
+            <Col xs={24} md={12}>
               <Form.Item
                 name={['sessionAffinity', 'ttl']}
                 label="Cookie TTL"
@@ -561,12 +565,12 @@ const TargetGroup: React.FC = () => {
               </Form.Item>
             </Col>
           </Row>
-          <Divider>慢启动（slowStart）</Divider>
+          <Divider dashed>慢启动（slowStart）</Divider>
           <Form.Item name={['slowStart', 'enabled']} label="启用慢启动" valuePropName="checked">
             <Switch />
           </Form.Item>
-          <Row gutter={16}>
-            <Col span={12}>
+          <Row gutter={GUTTER}>
+            <Col xs={24} md={12}>
               <Form.Item
                 name={['slowStart', 'window']}
                 label="慢启动窗口"
@@ -575,7 +579,7 @@ const TargetGroup: React.FC = () => {
                 <InputNumber min={1} precision={0} addonAfter="秒" disabled={!slowStartOn} style={{ width: '100%' }} />
               </Form.Item>
             </Col>
-            <Col span={12}>
+            <Col xs={24} md={12}>
               <Form.Item
                 name={['slowStart', 'aggression']}
                 label="激进系数（aggression）"

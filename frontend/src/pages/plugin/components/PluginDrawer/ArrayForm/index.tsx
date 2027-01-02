@@ -1,6 +1,7 @@
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { Button, Form, Input, Select, Table } from 'antd';
 import type { FormInstance } from 'antd/es/form';
+import IconAction from '@/components/IconAction';
 import { uniqueId } from 'lodash';
 import React, { useContext, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -217,9 +218,8 @@ const ArrayForm: React.FC = ({ array, value, onChange }) => {
     width: 60,
     render: (_, record: { uid: number }) =>
       (dataSource.length >= 1 ? (
-        <div onClick={() => handleDelete(record.uid)}>
-          <DeleteOutlined />
-        </div>
+        // 裸 div 删除改 IconAction（Tooltip+aria，§1.3.4 / §3.19）
+        <IconAction icon={<DeleteOutlined />} tip={t('misc.delete')} danger onClick={() => handleDelete(record.uid)} />
       ) : null),
   });
 
@@ -285,14 +285,14 @@ const ArrayForm: React.FC = ({ array, value, onChange }) => {
     <div>
       <Table
         components={components}
-        size="small"
+        size="middle"
         className={styles.factor}
         dataSource={dataSource}
         columns={columns as ColumnTypes}
         pagination={false}
         rowKey={(record) => record.uid}
       />
-      <Button onClick={handleAdd} type="link">
+      <Button onClick={handleAdd} type="link" aria-label={t('misc.add', '添加')}>
         <PlusOutlined />
       </Button>
     </div>

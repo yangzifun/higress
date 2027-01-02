@@ -1,36 +1,16 @@
+/* 语言切换悬浮右上角（与 login 统一，保留 LanguageDropdown 原有定位） */
 .language-dropdown {
   position: absolute;
   right: 90px;
   top: 15px;
 }
 
+/* 背景透明：露出 global.css 的 body 主题渐变（网格 + 光斑），弃外链 SVG。
+   垂直居中由卡片 margin: auto 完成（flex 列容器）；矮视口内容溢出时仍可滚动，不裁切顶部。 */
 .container {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100vh;
   overflow: auto;
-}
-
-.container :global {
-  .ant-pro-form-login-container {
-    padding-top: 200px;
-  }
-
-  .ant-pro-form-login-logo {
-    width: 70px;
-    height: 70px;
-  }
-}
-
-@media (min-width: 768px) {
-  .container {
-    background-image: url('https://gw.alipayobjects.com/zos/rmsportal/TVYTbAXWheQpRcWDaDMu.svg');
-    background-repeat: no-repeat;
-    background-position: center 110px;
-    background-size: 100%;
-  }
-
-  .content {
-    padding: 32px 0 24px;
-  }
 }

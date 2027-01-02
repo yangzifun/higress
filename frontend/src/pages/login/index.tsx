@@ -1,12 +1,13 @@
 import logo from '@/assets/logo.png';
 import LanguageDropdown from '@/components/LanguageDropdown';
+import { BODY_PAD, CARD_RADIUS } from '@/components/tokens';
 import { LOGIN_PROMPT, SYSTEM_INITIALIZED } from '@/interfaces/config';
 import type { LoginParams, UserInfo } from '@/interfaces/user';
 import { login } from '@/services';
 import store from '@/store';
 import { LockOutlined, UserOutlined } from '@ant-design/icons';
 import { LoginForm, ProFormCheckbox, ProFormText } from '@ant-design/pro-components';
-import { Alert, Card, message } from 'antd';
+import { Card, message } from 'antd';
 import { history, useAuth, useNavigate } from 'ice';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -74,18 +75,19 @@ const Login: React.FC = () => {
         className="higress-login-card"
         variant="borderless"
         style={{
-          width: 400,
+          width: 400, // 入口卡统一宽 400（§1.4 login/init 裁定）
           maxWidth: 'calc(100% - 48px)',
           margin: 'auto',
-          borderRadius: 12,
-          boxShadow: '0 12px 32px rgba(15, 35, 95, 0.10), 0 2px 8px rgba(15, 35, 95, 0.04)',
+          borderRadius: CARD_RADIUS,
+          boxShadow: 'var(--hg-card-shadow)',
+          // 网格装饰色走主题变量（浅/深自动适配），弃硬编码 rgba
           backgroundImage:
-            'linear-gradient(rgba(22, 119, 255, 0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(22, 119, 255, 0.05) 1px, transparent 1px)',
+            'linear-gradient(var(--hg-grid-line) 1px, transparent 1px), linear-gradient(90deg, var(--hg-grid-line) 1px, transparent 1px)',
           backgroundSize: '24px 24px',
         }}
-        styles={{ body: { padding: '32px 32px 24px' } }}
+        styles={{ body: { padding: BODY_PAD } }}
       >
-        {/* Scoped overrides: enlarge logo/product name and stack them centered inside the card. */}
+        {/* 品牌特例：logo 88 / 标题 24 保留并居中堆叠；颜色走主题变量 */}
         <style>{`
           .higress-login-card .ant-pro-form-login-container .ant-pro-form-login-header {
             height: auto;
@@ -108,6 +110,7 @@ const Login: React.FC = () => {
           .higress-login-card .ant-pro-form-login-container .ant-pro-form-login-title {
             font-size: 24px;
             inset-block-start: 0;
+            color: var(--hg-text);
           }
         `}</style>
         <LoginForm
@@ -130,7 +133,6 @@ const Login: React.FC = () => {
           <ProFormText
             name="username"
             fieldProps={{
-              size: 'large',
               prefix: <UserOutlined className={'prefixIcon'} />,
             }}
             placeholder={t('login.usernamePlaceholder')}
@@ -144,7 +146,6 @@ const Login: React.FC = () => {
           <ProFormText.Password
             name="password"
             fieldProps={{
-              size: 'large',
               prefix: <LockOutlined className={'prefixIcon'} />,
             }}
             placeholder={t('login.passwordPlaceholder')}
@@ -174,13 +175,6 @@ const Login: React.FC = () => {
             <ProFormCheckbox noStyle name="autoLogin">
               {t('login.autoLogin')}
             </ProFormCheckbox>
-            <a
-              style={{
-                float: 'right',
-              }}
-            >
-              {t('login.forgotPassword')}
-            </a>
           </div>
         </LoginForm>
       </Card>

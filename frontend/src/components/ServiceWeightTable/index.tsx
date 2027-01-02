@@ -1,4 +1,6 @@
 import { distributeWeightsEqually } from '@/interfaces/route';
+import IconAction from '@/components/IconAction';
+import { GAP } from '@/components/tokens';
 import { MinusCircleOutlined, WarningOutlined } from '@ant-design/icons';
 import { Alert, Button, InputNumber, Space, Table, Tooltip, Typography } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -205,7 +207,8 @@ function ServiceWeightTable({
           <Text type="secondary">%</Text>
           {record.weight === 0 && (
             <Tooltip title={t('route.weightTable.zeroWeightWarning')}>
-              <WarningOutlined style={{ color: '#faad14' }} />
+              {/* 零权重警示色走语义变量（峰巢对齐 §3.6） */}
+              <WarningOutlined style={{ color: 'var(--hg-warning)' }} />
             </Tooltip>
           )}
         </Space>
@@ -217,16 +220,14 @@ function ServiceWeightTable({
       width: 80,
       render: (_: unknown, record: WeightedService) => (
         value.length > 0 && (
-          <Tooltip title={t('route.weightTable.delete')}>
-            <Button
-              type="text"
-              danger
-              icon={<MinusCircleOutlined />}
-              onClick={() => handleDelete(record.id)}
-              disabled={disabled}
-              aria-label={String(t('route.weightTable.delete'))}
-            />
-          </Tooltip>
+          // 删除统一 IconAction（Tooltip + aria 内置，契约 §1.3.4）
+          <IconAction
+            icon={<MinusCircleOutlined />}
+            tip={String(t('route.weightTable.delete'))}
+            danger
+            onClick={() => handleDelete(record.id)}
+            disabled={disabled}
+          />
         )
       ),
     },
@@ -245,7 +246,7 @@ function ServiceWeightTable({
             message={t('route.weightTable.invalidSum', { sum })}
             type="error"
             showIcon
-            style={{ marginBottom: 16 }}
+            style={{ marginBottom: GAP }}
           />
         )
       }
@@ -254,9 +255,9 @@ function ServiceWeightTable({
         dataSource={value}
         columns={columns}
         pagination={false}
-        size="small"
+        size="middle"
         rowKey="id"
-        style={{ marginBottom: 16 }}
+        style={{ marginBottom: GAP }}
       />
 
       <Space>

@@ -2,8 +2,8 @@
 // @ts-nocheck
 import IconAction, { IconConfirmAction } from '@/components/IconAction';
 import FilterTable from '@/components/FilterTable';
-import SectionCard from '@/components/SectionCard';
-import { DRAWER_W, GAP, MODAL_W } from '@/components/tokens';
+import SectionCard, { SubSection } from '@/components/SectionCard';
+import { DRAWER_W, FILTER_PAD, GAP, GUTTER, MODAL_W } from '@/components/tokens';
 import { Mode } from '@/interfaces/config';
 import { ProxyServer, ProxyServerTypes, DEFAULT_CONNECT_TIMEOUT } from '@/interfaces/proxy-server';
 import { getServiceSourceTypeConfig, ServiceProtocols, ServiceSource, ServiceSourceFormProps, ServiceSourceTypes  } from '@/interfaces/service-source';
@@ -14,7 +14,7 @@ import { isInternalResource } from '@/utils';
 import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, PlusOutlined, RedoOutlined, SearchOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Button, Col, ConfigProvider, Divider, Drawer, Empty, Form, Input, InputNumber, Tabs, Modal, Row, Select, Space, Table, Tag, Typography } from 'antd';
+import { Button, Col, Divider, Drawer, Empty, Form, Input, InputNumber, Modal, Row, Select, Space, Table, Tag, Typography } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import SourceForm from './components/SourceForm';
@@ -144,6 +144,8 @@ const SourceList: React.FC = () => {
   const [openDrawer, setOpenDrawer] = useState(false);
   const [openModal, setOpenModal] = useState(false);
   const [confirmLoading, setConfirmLoading] = useState(false);
+  // Drawer 保存 loading（与 domain/tls/consumer 各页一致）
+  const [drawerSubmitting, setDrawerSubmitting] = useState(false);
   const [mode, setMode] = useState<string>(Mode.K8S);
 
   const [proxyServers, setProxyServers] = useState<ProxyServer[]>([]);
@@ -254,6 +256,7 @@ const SourceList: React.FC = () => {
   };
 
   const handleDrawerOK = async () => {
+    setDrawerSubmitting(true);
     try {
       const values: ServiceSourceFormProps = formRef.current ? await formRef.current.handleSubmit() : {} as ServiceSourceFormProps;
 
@@ -325,6 +328,8 @@ const SourceList: React.FC = () => {
       refresh();
     } catch (errInfo) {
       console.log('Save failed: ', errInfo);
+    } finally {
+      setDrawerSubmitting(false);
     }
   };
 
@@ -436,7 +441,7 @@ const SourceList: React.FC = () => {
 
   return (
     <PageContainer>
-      <ConfigProvider theme={{ components: { Table: { headerBg: '#f5f7fa', rowHoverBg: '#e6f4ff' } } }}>
+      {/* 删除局部实色表头覆盖：表头半透明/行 hover 由全局主题 token 统一（峰巢对齐 §3.12） */}
         <SectionCard
           title={t('menu.serviceSources')}
           extra={
@@ -469,11 +474,10 @@ const SourceList: React.FC = () => {
             columns={columns}
             size="middle"
             pagination={false}
-            locale={{ emptyText: <Empty description="暂无服务来源" /> }}
+            locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无服务来源" className="hg-empty-list" /> }}
             filterBar={(
-              <Space wrap size={8} style={{ padding: '8px 0' }}>
+              <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
                 <Input
-                  size="small"
                   placeholder={t('serviceSource.columns.name')}
                   aria-label={t('serviceSource.columns.name')}
                   value={keyword}
@@ -486,7 +490,6 @@ const SourceList: React.FC = () => {
             )}
           />
         </SectionCard>
-      </ConfigProvider>
       <Drawer
         title={t(currentServiceSource ? "serviceSource.editServiceSource" : "serviceSource.createServiceSource")}
         placement="right"
@@ -497,7 +500,7 @@ const SourceList: React.FC = () => {
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
             <Space>
               <Button onClick={handleDrawerCancel}>{t('misc.cancel')}</Button>
-              <Button type="primary" onClick={handleDrawerOK}>
+              <Button type="primary" loading={drawerSubmitting} onClick={handleDrawerOK}>
                 {t('misc.confirm')}
               </Button>
             </Space>
@@ -507,12 +510,14 @@ const SourceList: React.FC = () => {
         <SourceForm ref={formRef} value={currentServiceSource} />
         {(!currentServiceSource || (getServiceSourceTypeConfig(currentServiceSource.type) || {}).customVportSupported) && (
           <>
-            <Divider style={{ margin: '8px 0 12px' }} />
+            {/* 卡内/抽屉内分区一律虚线（契约 §1.3.5） */}
+            <Divider dashed style={{ margin: '8px 0 12px' }} />
             <div style={{ marginBottom: 4 }}>
               <Text strong>自定义端口映射（vport）</Text>
             </div>
             <div style={{ marginBottom: 12 }}>
-              <Text type="secondary">
+              {/* 描述统一 12px（契约 §1.2） */}
+              <Text type="secondary" style={{ fontSize: 12 }}>
                 默认端口（defaultValue）+ 按服务名的端口映射（vportServices），仅 Nacos 1.x/2.x/3.x 与 Eureka 类型生效；此处的修改在保存时优先于上方表单中的端口映射配置。
               </Text>
             </div>
@@ -557,7 +562,8 @@ const SourceList: React.FC = () => {
                         >
                           <InputNumber min={1} max={65535} precision={0} placeholder="端口" style={{ width: 140 }} />
                         </Form.Item>
-                        <Button danger icon={<DeleteOutlined />} onClick={() => remove(name)} aria-label="删除端口映射" />
+                        {/* 表单行删除统一 IconAction（Tooltip + aria 内置，契约 §1.3.4） */}
+                        <IconAction icon={<DeleteOutlined />} tip="删除端口映射" danger onClick={() => remove(name)} />
                       </Space>
                     ))}
                     <Form.Item>
@@ -573,7 +579,7 @@ const SourceList: React.FC = () => {
         )}
       </Drawer>
       <Modal
-        title={<div><ExclamationCircleOutlined style={{ color: '#ffde5c', marginRight: 8 }} />{t('misc.delete')}</div>}
+        title={<div><ExclamationCircleOutlined style={{ color: 'var(--hg-warning)', marginRight: 8 }} />{t('misc.delete')}</div>}
         open={openModal}
         onOk={handleModalOk}
         confirmLoading={confirmLoading}
@@ -584,7 +590,7 @@ const SourceList: React.FC = () => {
       >
         <p>
           <Trans t={t} i18nKey="serviceSource.deleteConfirmation">
-            确定删除 <span style={{ color: '#0070cc' }}>{{ currentServiceSourceName: (currentServiceSource && currentServiceSource.name) || '' }}</span> 吗？
+            确定删除 <span style={{ color: 'var(--hg-info)' }}>{{ currentServiceSourceName: (currentServiceSource && currentServiceSource.name) || '' }}</span> 吗？
           </Trans>
         </p>
       </Modal>
@@ -598,12 +604,14 @@ const SourceList: React.FC = () => {
       >
         <div
           style={{
-            background: '#fff',
+            // 浮层表面色走主题变量（弃 #fff，深色适配）
+            background: 'var(--hg-card-bg)',
             marginBottom: GAP,
           }}
         >
-          <Row gutter={24}>
-            <Col span={12}>
+          {/* Row gutter 统一 GUTTER；Col 补响应式断点（契约 §1.3.11） */}
+          <Row gutter={GUTTER}>
+            <Col xs={24} md={12}>
               <Button
                 type="primary"
                 onClick={createProxyServer}
@@ -617,19 +625,15 @@ const SourceList: React.FC = () => {
           dataSource={proxyServers}
           columns={proxyServerColumns}
           size="middle"
-          locale={{ emptyText: <Empty description="暂无代理服务器" /> }}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无代理服务器" className="hg-empty-list" /> }}
           pagination={true}
         />
         {
           currentProxyServer && (
-            <Tabs
-              defaultActiveKey="1"
-              centered
-              items={[
-                {
-                  label: `${t(currentProxyServer.new ? 'serviceSource.proxyServerModal.createProxyServer' : 'serviceSource.proxyServerModal.editProxyServer')}`,
-                  key: "proxy-edit",
-                  children: (
+            // 单 tab Tabs 改 SubSection 透明节区（峰巢对齐 §3.12，禁止无意义单页签）
+            <SubSection
+              title={t(currentProxyServer.new ? 'serviceSource.proxyServerModal.createProxyServer' : 'serviceSource.proxyServerModal.editProxyServer')}
+            >
                     <Form
                       form={proxyServerForm}
                       layout="vertical"
@@ -710,15 +714,13 @@ const SourceList: React.FC = () => {
                       </Form.Item>
                       <Form.Item>
                         <Space>
-                          <Button type="primary" onClick={() => saveProxyServer()}>{t('misc.save')}</Button>
+                          {/* 保存补 loading（savingProxyServer 已有状态，此前未接按钮） */}
+                          <Button type="primary" loading={savingProxyServer} onClick={() => saveProxyServer()}>{t('misc.save')}</Button>
                           <Button onClick={() => finishProxyServerEditing()}>{t('misc.cancel')}</Button>
                         </Space>
                       </Form.Item>
                     </Form>
-                  ),
-                }
-              ]}
-            />
+            </SubSection>
           )
         }
       </Modal>

@@ -1,4 +1,5 @@
-import { Form, Input, Select, Card, Switch, message } from 'antd';
+// 清理未用 Card import；Input.Group→Space.Compact（§3.19 / §5.8）
+import { Form, Input, Select, Space, Switch, message } from 'antd';
 import React, { useEffect, forwardRef, useImperativeHandle } from 'react';
 
 import styles from './index.module.css';
@@ -51,22 +52,19 @@ const Rewrite = forwardRef((props, ref) => {
 
   return (
     <div className={styles.rewrite}>
-      <Form name="basic" autoComplete="off" form={form} layout="horizontal">
+      {/* Form horizontal→vertical（继承全局 optional）；labelCol/wrapperCol 横向占位一并移除 */}
+      <Form name="basic" autoComplete="off" form={form} layout="vertical">
         <Form.Item name="enabled" label={t('plugins.configForm.enableStatus')} valuePropName="checked">
           <Switch />
         </Form.Item>
 
         <Form.Item
           label={t('plugins.builtIns.rewrite.path')}
-          labelCol={{ span: 24 }}
-          wrapperCol={{ span: 24 }}
         >
           <Form.Item
             label={t('plugins.builtIns.rewrite.originalPath')}
-            labelCol={{ span: 24 }}
-            wrapperCol={{ span: 24 }}
           >
-            <Input.Group compact>
+            <Space.Compact style={{ width: '100%' }}>
               <Form.Item name={['origin', 'matchType']} noStyle>
                 <Select disabled style={{ width: '40%' }}>
                   <Option value="PRE">{t('route.matchTypes.PRE')}</Option>
@@ -77,14 +75,12 @@ const Rewrite = forwardRef((props, ref) => {
               <Form.Item name={['origin', 'path']} noStyle>
                 <Input disabled style={{ width: '60%' }} placeholder="Path /a" />
               </Form.Item>
-            </Input.Group>
+            </Space.Compact>
           </Form.Item>
           <Form.Item
             label={t('plugins.builtIns.rewrite.rewritePath')}
-            labelCol={{ span: 24 }}
-            wrapperCol={{ span: 24 }}
           >
-            <Input.Group compact>
+            <Space.Compact style={{ width: '100%' }}>
               <Form.Item name={['new', 'matchType']} noStyle>
                 <Select disabled style={{ width: '40%' }} placeholder={t('route.routeForm.matchType')}>
                   <Option value="PRE">{t('plugins.builtIns.rewrite.rewriteType.PRE')}</Option>
@@ -95,28 +91,22 @@ const Rewrite = forwardRef((props, ref) => {
               <Form.Item name={['new', 'path']} noStyle>
                 <Input style={{ width: '60%' }} placeholder={t('plugins.builtIns.rewrite.rewritePathPlaceholder')} maxLength={1024} />
               </Form.Item>
-            </Input.Group>
+            </Space.Compact>
           </Form.Item>
         </Form.Item>
 
         <Form.Item
           label={t('plugins.builtIns.rewrite.host')}
-          labelCol={{ span: 24 }}
-          wrapperCol={{ span: 24 }}
         >
           <Form.Item
             label={t('plugins.builtIns.rewrite.originalHost')}
             name="origin_host"
-            labelCol={{ span: 24 }}
-            wrapperCol={{ span: 24 }}
           >
             <Input disabled />
           </Form.Item>
           <Form.Item
             label={t('plugins.builtIns.rewrite.rewriteHost')}
             name="host"
-            labelCol={{ span: 24 }}
-            wrapperCol={{ span: 24 }}
           >
             <Input placeholder={t('plugins.builtIns.rewrite.rewriteHostPlaceholder')} maxLength={1024} />
           </Form.Item>

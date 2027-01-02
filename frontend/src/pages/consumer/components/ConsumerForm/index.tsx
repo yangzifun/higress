@@ -1,7 +1,10 @@
 import { CredentialType } from '@/interfaces/consumer';
+import IconAction from '@/components/IconAction';
+import { SubSection } from '@/components/SectionCard';
+import { GAP } from '@/components/tokens';
 import { resolveConsumerKeyAuthPayload } from '@/utils/write-only';
 import { MinusCircleOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import { Button, Form, Input, Select, Tabs, Typography } from 'antd';
+import { Button, Form, Input, Select, Tabs, Tooltip, Typography } from 'antd';
 import React, { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -143,11 +146,11 @@ const ConsumerForm: React.FC = forwardRef((props, ref) => {
           disabled={value}
         />
       </Form.Item>
-      <div>{t("consumer.columns.authMethods")}</div>
+      {/* 分区标题走 SubSection 透明节区（弃裸 div，契约 §1.3.5）；Tabs 去 small 统一 48 高 */}
+      <SubSection title={t("consumer.columns.authMethods")}>
       <Tabs
         activeKey={activeTabKey}
         onChange={key => setActiveTabKey(key)}
-        size="small"
         items={[
           {
             label: CredentialType.KEY_AUTH.displayName,
@@ -161,7 +164,7 @@ const ConsumerForm: React.FC = forwardRef((props, ref) => {
                   {(fields, { add, remove }, { errors }) => (
                     <>
                       {value && (
-                        <div style={{ marginBottom: '0.5rem' }}>
+                        <div style={{ marginBottom: GAP }}>
                           <Text type="secondary">
                             {t('consumer.consumerForm.configuredCount', { count: keyAuthCredentialCount })}
                             {' '}
@@ -171,7 +174,7 @@ const ConsumerForm: React.FC = forwardRef((props, ref) => {
                           </Text>
                           {!!keyAuthCredentialCount && (
                             <Link
-                              style={{ marginLeft: '0.5rem' }}
+                              style={{ marginLeft: 8 }} // 间距刻度 8（§1.2）
                               onClick={toggleKeyAuthClearRequest}
                             >
                               {t(clearKeyAuthRequested
@@ -185,7 +188,7 @@ const ConsumerForm: React.FC = forwardRef((props, ref) => {
                         <Form.Item
                           required={false}
                           key={index}
-                          style={{ marginBottom: '0.5rem' }}
+                          style={{ marginBottom: GAP }}
                         >
                           <Form.Item
                             {...field}
@@ -211,17 +214,21 @@ const ConsumerForm: React.FC = forwardRef((props, ref) => {
                             />
                           </Form.Item>
                           <div style={{ display: "inline-block", width: '15%', textAlign: 'right' }}>
-                            <Button
-                              onClick={() => randomizeKeyAuthToken(index)}
-                              title={t("consumer.randomGeneration") || ''}
-                              icon={<ReloadOutlined />}
-                              style={{ marginRight: '0.5rem' }}
-                            />
-                            <Button
-                              type="dashed"
+                            {/* 随机钮补 Tooltip + aria；表单行删除统一 IconAction（契约 §1.3.4） */}
+                            <Tooltip title={t("consumer.randomGeneration") || ''}>
+                              <Button
+                                onClick={() => randomizeKeyAuthToken(index)}
+                                aria-label={t("consumer.randomGeneration") || ''}
+                                icon={<ReloadOutlined />}
+                                style={{ marginRight: 8 }} // 间距刻度 8（§1.2）
+                              />
+                            </Tooltip>
+                            <IconAction
+                              icon={<MinusCircleOutlined />}
+                              tip={t('misc.delete')}
+                              danger
                               disabled={!(fields.length > 1)}
                               onClick={() => remove(field.name)}
-                              icon={<MinusCircleOutlined />}
                             />
                           </div>
                         </Form.Item>
@@ -233,6 +240,7 @@ const ConsumerForm: React.FC = forwardRef((props, ref) => {
                           type="dashed"
                           onClick={() => add()}
                           icon={<PlusOutlined />}
+                          aria-label={t('misc.add', '添加')}
                         />
                         <Form.ErrorList errors={errors} />
                       </Form.Item>
@@ -268,7 +276,8 @@ const ConsumerForm: React.FC = forwardRef((props, ref) => {
                       name={['credentials', CredentialType.KEY_AUTH.key, 'key']}
                       rules={[{ required: true, message: t("consumer.consumerForm.headerNameRequired") || '' }]}
                     >
-                      <Input.TextArea rows={1} style={{ width: "100%" }} />
+                      {/* 单行输入用 Input（弃 rows=1 TextArea，峰巢对齐 §3.10） */}
+                      <Input style={{ width: "100%" }} />
                     </Form.Item>
                     : null
                 }
@@ -282,7 +291,7 @@ const ConsumerForm: React.FC = forwardRef((props, ref) => {
                       name={['credentials', CredentialType.KEY_AUTH.key, 'key']}
                       rules={[{ required: true, message: t("consumer.consumerForm.paramNameRequired") || '' }]}
                     >
-                      <Input.TextArea rows={1} style={{ width: "100%" }} />
+                      <Input style={{ width: "100%" }} />
                     </Form.Item>
                     : null
                 }
@@ -305,6 +314,7 @@ const ConsumerForm: React.FC = forwardRef((props, ref) => {
           },
         ]}
       />
+      </SubSection>
     </Form>
   );
 });

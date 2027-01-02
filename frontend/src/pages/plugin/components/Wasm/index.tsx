@@ -1,4 +1,5 @@
 import { ImagePullPolicy, PluginPhase, WasmPluginData } from '@/interfaces/wasm-plugin';
+import { DRAWER_W } from '@/components/tokens';
 import { Button, Drawer, Form, Input, InputNumber, Select, Space } from 'antd';
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -38,10 +39,10 @@ export const WasmPluginDrawer = forwardRef((props: Props, ref) => {
     <Drawer
       title={!editData ? t('plugins.custom.title.add') : t('plugins.custom.title.edit')}
       placement="right"
-      destroyOnClose
+      destroyOnHidden
       onClose={onCloseDrawer}
       open={open}
-      width={660}
+      width={DRAWER_W.complex}
       extra={
         <Space>
           <Button onClick={onCloseDrawer}>{t('misc.cancel')}</Button>

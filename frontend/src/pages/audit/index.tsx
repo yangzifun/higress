@@ -6,7 +6,7 @@ import dayjs from 'dayjs';
 import { useTranslation } from 'react-i18next';
 import FilterTable from '@/components/FilterTable';
 import SectionCard from '@/components/SectionCard';
-import { GAP } from '@/components/tokens';
+import { FILTER_PAD, GAP } from '@/components/tokens';
 import { AuditRecord, getAuditLogs } from '@/services/ops';
 
 // 操作审计页：GET /v1/observability/audit?limit=100 → Array<{time,user,method,path,status}>，
@@ -117,8 +117,11 @@ const Audit: React.FC = () => {
   ];
 
   return (
-    <PageContainer title={t('audit.title')} content={t('audit.description')}>
+    // 描述迁移 + 补卡标题「操作审计」（峰巢对齐 §3.22）
+    <PageContainer>
       <SectionCard
+        title={t('audit.title')}
+        description={t('audit.description')}
         style={{ marginBottom: GAP }}
         extra={
           <Button icon={<ReloadOutlined />} loading={loading} onClick={load}>
@@ -133,10 +136,9 @@ const Audit: React.FC = () => {
           dataSource={filtered}
           size="middle"
           filterBar={(
-            <Space wrap size={8} style={{ padding: '8px 0' }}>
+            <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
               <Text>{t('audit.methodFilter')}</Text>
               <Select
-                size="small"
                 allowClear
                 style={{ width: 140 }}
                 placeholder={t('audit.allMethods')}
@@ -146,7 +148,6 @@ const Audit: React.FC = () => {
               />
               <Text>{t('audit.userFilter')}</Text>
               <Select
-                size="small"
                 allowClear
                 showSearch
                 style={{ width: 180 }}
@@ -163,6 +164,7 @@ const Audit: React.FC = () => {
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
                 description={records.length === 0 ? t('audit.empty') : t('audit.emptyFiltered')}
+                className="hg-empty-list"
               />
             ),
           }}

@@ -1,3 +1,4 @@
+/* markdown 表格/代码块颜色走主题变量，深色随 token 切换（§3.19） */
 .readmeMarkdown table {
   width: 100%;
   border-collapse: collapse;
@@ -8,30 +9,30 @@
 .readmeMarkdown table th,
 .readmeMarkdown table td {
   padding: 8px 12px;
-  border: 1px solid #d9d9d9;
+  border: 1px solid var(--hg-glass-border);
   text-align: left;
 }
 
 .readmeMarkdown table th {
-  background: #fafafa;
+  background: var(--hg-card-bg);
   font-weight: 600;
 }
 
 .readmeMarkdown table tr:nth-child(even) {
-  background: #fafafa;
+  background: var(--hg-card-bg);
 }
 
 .readmeMarkdown code {
-  background: #f5f5f5;
+  background: var(--hg-card-bg);
   padding: 2px 6px;
   border-radius: 4px;
   font-size: 0.9em;
 }
 
 .readmeMarkdown pre {
-  background: #f5f5f5;
+  background: var(--hg-card-bg);
   padding: 16px;
-  border-radius: 8px;
+  border-radius: var(--hg-radius);
   overflow-x: auto;
 }
 

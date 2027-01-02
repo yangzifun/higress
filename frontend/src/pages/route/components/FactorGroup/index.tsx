@@ -1,7 +1,7 @@
 import IconAction from '@/components/IconAction';
 import { containsNonAscii, looksUrlEncoded, urlDecodeValue, urlEncodeValue } from '@/utils';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
-import { Button, Form, Input, Select, Table } from 'antd';
+import { Button, Empty, Form, Input, Select, Table } from 'antd';
 import type { FormInstance } from 'antd/es/form';
 import { uniqueId } from 'lodash';
 import React, { useContext, useEffect, useRef, useState } from 'react';
@@ -267,11 +267,12 @@ const FactorGroup: React.FC = ({ value, onChange }) => {
     <div>
       <Table
         components={components}
-        size="small"
+        size="middle"
         className={styles.factor}
         dataSource={dataSource}
         columns={columns as ColumnTypes}
         pagination={false}
+        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} className="hg-empty-list" /> }}
       />
       <Button onClick={handleAdd} type="link">
         <PlusOutlined />

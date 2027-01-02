@@ -14,7 +14,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PageContainer } from '@ant-design/pro-components';
 import FilterTable from '@/components/FilterTable';
 import SectionCard from '@/components/SectionCard';
-import { GAP, MODAL_W } from '@/components/tokens';
+import { DESC_COLOR, FILTER_PAD, GAP, GUTTER, MODAL_W } from '@/components/tokens';
 import IconAction, { IconConfirmAction } from '@/components/IconAction';
 import StatCard from '@/components/StatCard';
 import { instant, scalar } from '@/services/metrics';
@@ -270,10 +270,11 @@ const Alerts: React.FC = () => {
   const valueText = (m: MetricKey) => (stats[m] === null ? '-' : fmtVal(m, stats[m] as number));
 
   return (
-    <PageContainer
-      title="告警规则"
-      content="Webhook 通知渠道已支持（见下方「通知渠道」），邮件 / 钉钉待接入。规则保存在浏览器 localStorage（alb-alert-rules），每 30 秒自动评估一次。"
-    >
+    <PageContainer>
+      {/* 描述迁移：PageContainer content 被壳层隐藏，改内容顶部 12px 说明行（契约 §1.3.1） */}
+      <div style={{ fontSize: 12, color: DESC_COLOR, lineHeight: 1.5, marginBottom: GAP }}>
+        Webhook 通知渠道已支持（见下方「通知渠道」），邮件 / 钉钉待接入。规则保存在浏览器 localStorage（alb-alert-rules），每 30 秒自动评估一次。
+      </div>
       {triggeredRules.length > 0 && (
         <Alert
           type="error"
@@ -281,7 +282,8 @@ const Alerts: React.FC = () => {
           style={{ marginBottom: GAP }}
           message={`已触发 ${triggeredRules.length} 条告警规则`}
           description={
-            <Space direction="vertical" size={2}>
+            // 间距走刻度 4（弃 size=2 字面量，§1.2）
+            <Space direction="vertical" size={4}>
               {triggeredRules.map((r) => (
                 <span key={r.id}>
                   {r.name}：当前 {METRIC_META[r.metric].label} {valueText(r.metric)} {METRIC_META[r.metric].unit}，条件 {r.op} {r.threshold} {METRIC_META[r.metric].unit}
@@ -291,7 +293,8 @@ const Alerts: React.FC = () => {
           }
         />
       )}
-      <Row gutter={[GAP, GAP]} style={{ marginBottom: GAP }}>
+      {/* Row gutter 统一 GUTTER（§1.4 裁定） */}
+      <Row gutter={GUTTER} style={{ marginBottom: GAP }}>
         <Col xs={12} sm={8} lg={6}>
           <StatCard icon={<StopOutlined />} tone={metricTriggered('rate403') ? 'red' : 'blue'} title="403 速率" value={valueText('rate403')} subnote="次/秒" />
         </Col>
@@ -313,6 +316,7 @@ const Alerts: React.FC = () => {
       </Row>
 
       <SectionCard
+        title="告警规则"
         description="规则存储于浏览器本地（localStorage）；指标来源：内置统计接口 /v1/metrics/stats（若可用）或 Prometheus 即时查询。"
         style={{ marginBottom: GAP }}
         extra={
@@ -325,12 +329,12 @@ const Alerts: React.FC = () => {
         <FilterTable
           rowKey="id"
           size="middle"
+          loading={evaluating}
           dataSource={filteredRules}
           pagination={false}
           filterBar={(
-            <Space wrap size={8} style={{ padding: '8px 0' }}>
+            <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
               <Input
-                size="small"
                 allowClear
                 prefix={<SearchOutlined />}
                 placeholder="搜索规则名称"
@@ -341,7 +345,6 @@ const Alerts: React.FC = () => {
               />
               <span>状态</span>
               <Select
-                size="small"
                 value={statusFilter}
                 onChange={(v) => setStatusFilter(v)}
                 style={{ width: 120 }}
@@ -354,13 +357,15 @@ const Alerts: React.FC = () => {
               />
             </Space>
           )}
-          onRow={(r) => ({ style: triggeredIds.has(r.id) ? { background: '#fff1f0' } : {} })}
-          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={hasRuleFilter ? '无匹配的告警规则' : '暂无告警规则，点击右上角新建规则'} /> }}
+          // 触发行底色走语义变量（弃 #fff1f0，深色适配）
+          onRow={(r) => ({ style: triggeredIds.has(r.id) ? { background: 'var(--hg-error-soft)' } : {} })}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={hasRuleFilter ? '无匹配的告警规则' : '暂无告警规则，点击右上角新建规则'} className="hg-empty-list" /> }}
           columns={[
             { title: '名称', dataIndex: 'name', key: 'name', ellipsis: true },
             { title: '指标', dataIndex: 'metric', key: 'metric', width: 120, render: (v: MetricKey) => <Tag color="blue">{METRIC_META[v] ? METRIC_META[v].label : v}</Tag> },
             { title: '触发条件', key: 'cond', width: 180, render: (_: any, r: AlertRule) => `${r.op} ${r.threshold} ${METRIC_META[r.metric].unit}` },
-            { title: '当前值', key: 'cur', width: 120, render: (_: any, r: AlertRule) => valueText(r.metric) },
+            // 数字列 tabular-nums 等宽数字（契约 §1.3.8）
+            { title: '当前值', key: 'cur', width: 120, render: (_: any, r: AlertRule) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{valueText(r.metric)}</span> },
             {
               title: '启用', dataIndex: 'enabled', key: 'enabled', width: 80,
               render: (v: boolean, r: AlertRule) => (

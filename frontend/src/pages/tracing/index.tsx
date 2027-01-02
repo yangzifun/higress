@@ -1,11 +1,11 @@
 import { NodeIndexOutlined, PercentageOutlined, ReloadOutlined } from '@ant-design/icons';
-import { Alert, Button, Col, InputNumber, Row, Space, Spin, Switch, Typography, message } from 'antd';
+import { Alert, Button, Col, Form, InputNumber, Row, Space, Spin, Switch, Typography, message } from 'antd';
 import React, { useCallback, useEffect, useState } from 'react';
 import { PageContainer } from '@ant-design/pro-components';
 import { useTranslation } from 'react-i18next';
 import SectionCard from '@/components/SectionCard';
 import StatCard from '@/components/StatCard';
-import { GAP } from '@/components/tokens';
+import { DESC_COLOR, GAP, GUTTER } from '@/components/tokens';
 import { getTracingConfig, putTracingConfig, TracingConfig } from '@/services/observability';
 
 const clampSampling = (v: any): number => {
@@ -62,8 +62,12 @@ const Tracing: React.FC = () => {
   const readonly = !writable;
 
   return (
-    <PageContainer title={t('menu.tracing')} content="启用网关链路追踪并设置采样率，保存后下发至网关。">
-      <Row gutter={[GAP, GAP]}>
+    <PageContainer title={t('menu.tracing')}>
+      {/* 页面描述迁移为内容顶部 12px 说明行（顶栏已有标题，§1.3.1 / §3.3） */}
+      <div style={{ fontSize: 12, color: DESC_COLOR, marginBottom: GAP, lineHeight: 1.5 }}>
+        启用网关链路追踪并设置采样率，保存后下发至网关。
+      </div>
+      <Row gutter={GUTTER}>
         <Col xs={12} sm={8} lg={6}>
           <StatCard icon={<NodeIndexOutlined />} tone={enabled ? 'green' : 'red'} title="追踪状态" value={enabled ? '开启' : '关闭'} subnote="网关链路追踪开关" />
         </Col>
@@ -74,12 +78,11 @@ const Tracing: React.FC = () => {
 
       <SectionCard
         title="链路追踪配置"
-        description="启用链路追踪并设置采样率，保存后下发至网关。"
         style={{ marginTop: GAP }}
         extra={<Button icon={<ReloadOutlined />} loading={loading} onClick={load}>刷新</Button>}
       >
         <Spin spinning={loading}>
-          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          <Space direction="vertical" size={GAP} style={{ width: '100%' }}>
             {readonly && (
               <Alert
                 type="warning"
@@ -94,31 +97,35 @@ const Tracing: React.FC = () => {
                 showIcon
                 message="配置加载失败"
                 description="无法获取链路追踪配置，请重试。"
-                action={<Button size="small" onClick={load}>重试</Button>}
+                action={<Button onClick={load}>重试</Button>}
               />
             )}
-            <Space>
-              <span>启用链路追踪</span>
-              <Switch checked={enabled} disabled={readonly || loading} onChange={setEnabled} />
-            </Space>
-            <Space>
-              <span>采样率</span>
-              <InputNumber
-                min={0}
-                max={100}
-                step={1}
-                value={sampling}
-                disabled={readonly || loading}
-                onChange={(v) => setSampling(typeof v === 'number' && Number.isFinite(v) ? v : 0)}
-                addonAfter="%"
-                style={{ width: 160 }}
-              />
-              <Typography.Text type="secondary">0~100 的百分比</Typography.Text>
-            </Space>
+            {/* 手排 span+控件改 Form(vertical)+Form.Item（§3.3）；仍由 useState 受控，业务逻辑不变 */}
+            <Form layout="vertical" component={false}>
+              <Form.Item label="启用链路追踪">
+                <Switch checked={enabled} disabled={readonly || loading} onChange={setEnabled} />
+              </Form.Item>
+              <Form.Item label="采样率" style={{ marginBottom: 0 }}>
+                <Space>
+                  <InputNumber
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={sampling}
+                    disabled={readonly || loading}
+                    onChange={(v) => setSampling(typeof v === 'number' && Number.isFinite(v) ? v : 0)}
+                    addonAfter="%"
+                    style={{ width: 160 }}
+                  />
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>0~100 的百分比</Typography.Text>
+                </Space>
+              </Form.Item>
+            </Form>
             <Alert type="info" showIcon message="采样率表示被记录请求的百分比：100 为全量采样，0 为不采样；生产环境建议按流量规模适当降低采样率以控制开销。" />
           </Space>
         </Spin>
-        <div style={{ marginTop: GAP, paddingTop: GAP, borderTop: '1px solid #f0f0f0', display: 'flex', justifyContent: 'flex-end' }}>
+        {/* 保存栏统一 .hg-save-bar：底部右对齐 + 顶部虚线（§1.4 配置页豁免） */}
+        <div className="hg-save-bar">
           <Button type="primary" loading={saving} disabled={readonly || loading || !loaded} onClick={save}>保存</Button>
         </div>
       </SectionCard>

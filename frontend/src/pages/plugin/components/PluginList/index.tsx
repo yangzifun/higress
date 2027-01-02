@@ -1,4 +1,5 @@
 import i18n from '@/i18n';
+import { CARD_RADIUS } from '@/components/tokens';
 import { fetchPluginsByRoute } from '@/interfaces/route';
 import { WasmPluginData } from '@/interfaces/wasm-plugin';
 import { getDomainPluginInstances, getGatewayRouteDetail, getGlobalPluginInstances, getWasmPlugins } from '@/services';
@@ -175,7 +176,8 @@ const PluginList = forwardRef((props: Props, ref) => {
               onDelete?.(plugin.name);
             }}
           >
-            <span style={{ color: '#ff4d4f' }}>{t('misc.delete')}</span>
+            {/* 删除色走语义变量（契约 §1.3.10） */}
+            <span style={{ color: 'var(--hg-error)' }}>{t('misc.delete')}</span>
           </Popconfirm>
         ),
       });
@@ -185,8 +187,12 @@ const PluginList = forwardRef((props: Props, ref) => {
         menu={{
           items,
         }}
+        trigger={['click']}
       >
-        <EllipsisOutlined />
+        {/* 裸图标触发器改 Button+Tooltip（补 aria，§3.19） */}
+        <Tooltip title={t('misc.actions')}>
+          <Button type="text" size="small" icon={<EllipsisOutlined />} aria-label={t('misc.actions')} />
+        </Tooltip>
       </Dropdown>
     )
   };
@@ -198,7 +204,7 @@ const PluginList = forwardRef((props: Props, ref) => {
       <Col span={6} key={key} xl={6} lg={12} md={12} sm={12} xs={24}>
         <Card
           hoverable
-          style={{ borderRadius: 8 }}
+          style={{ borderRadius: CARD_RADIUS }}
         >
           <Meta
             avatar={
@@ -207,7 +213,7 @@ const PluginList = forwardRef((props: Props, ref) => {
                 src={item?.icon || DEFAULT_PLUGIN_IMG}
                 style={{
                   opacity: item?.icon ? '0.5' : '0.2',
-                  border: '1px solid #ddd',
+                  border: '1px solid var(--hg-glass-border)',
                   padding: '8px',
                 }}
 
@@ -222,7 +228,7 @@ const PluginList = forwardRef((props: Props, ref) => {
                   item.enabled && (
                     <Tag
                       color="green"
-                      style={{ marginLeft: 6, fontSize: '10px', lineHeight: '16px', padding: '0 4px', borderRadius: '2px' }}
+                      style={{ marginLeft: 6, fontSize: 12, lineHeight: '18px', padding: '0 6px', borderRadius: 12 }}
                     >{t('plugins.enabled')}
                     </Tag>
                   )
@@ -232,7 +238,7 @@ const PluginList = forwardRef((props: Props, ref) => {
                     <Tooltip title={t('plugins.productCoveredTip')}>
                       <Tag
                         color="orange"
-                        style={{ marginLeft: 6, fontSize: '10px', lineHeight: '16px', padding: '0 4px', borderRadius: '2px' }}
+                        style={{ marginLeft: 6, fontSize: 12, lineHeight: '18px', padding: '0 6px', borderRadius: 12 }}
                       >
                         {t('plugins.productCovered')}
                       </Tag>
@@ -252,10 +258,11 @@ const PluginList = forwardRef((props: Props, ref) => {
                   WebkitLineClamp: 2,
                   WebkitBoxOrient: 'vertical',
                   overflow: 'hidden',
-                  height: 44,
-                  lineHeight: '22px',
-                  fontSize: 14,
-                  color: '#00000073',
+                  // 描述统一 12px/弱文字色（契约 §1.2）；两行行高 20×2
+                  height: 40,
+                  lineHeight: '20px',
+                  fontSize: 12,
+                  color: 'var(--hg-text-muted)',
                 }}
               >
                 {getI18nValue(item, 'description')}
@@ -263,10 +270,9 @@ const PluginList = forwardRef((props: Props, ref) => {
             }
           />
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
+            {/* 配置入口去 small/ padding:0 → 默认控件高 34（§1.3.13） */}
             <Button
               type="link"
-              size="small"
-              style={{ padding: 0, height: 'auto' }}
               onClick={() => handleClickPlugin(item)}
             >
               {t('misc.configure')}
@@ -302,9 +308,9 @@ const PluginList = forwardRef((props: Props, ref) => {
                 marginLeft: 8,
                 fontSize: 12,
                 lineHeight: '18px',
-                borderRadius: 9,
-                color: 'rgba(0, 0, 0, 0.65)',
-                background: '#f0f0f0',
+                borderRadius: 12,
+                color: 'var(--hg-info)',
+                background: 'var(--hg-info-soft)',
                 border: 'none',
               }}
             >

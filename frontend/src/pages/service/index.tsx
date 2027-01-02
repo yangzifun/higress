@@ -1,12 +1,13 @@
 import FilterTable from '@/components/FilterTable';
 import SectionCard from '@/components/SectionCard';
+import { FILTER_PAD } from '@/components/tokens';
 import { OptionItem } from '@/interfaces/common';
 import { Service, serviceToString } from '@/interfaces/service';
 import { getGatewayServices } from '@/services';
 import { RedoOutlined, SearchOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Button, ConfigProvider, Empty, Form, Input, Select, Space, Tag } from 'antd';
+import { Button, Empty, Form, Input, Select, Space, Tag } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -116,7 +117,7 @@ const ServiceList: React.FC = () => {
 
   return (
     <PageContainer>
-      <ConfigProvider theme={{ components: { Table: { headerBg: '#f5f7fa', rowHoverBg: '#e6f4ff' } } }}>
+      {/* 删除局部实色表头覆盖：表头半透明/行 hover 由全局主题 token 统一（峰巢对齐 §3.11） */}
         <SectionCard
           title={t('menu.serviceList')}
           extra={
@@ -134,17 +135,17 @@ const ServiceList: React.FC = () => {
             dataSource={dataSource}
             columns={columns}
             size="middle"
-            locale={{ emptyText: <Empty description="暂无服务" /> }}
+            locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无服务" className="hg-empty-list" /> }}
             filterBar={(
-              <Form form={form} layout="inline">
-                <Space wrap size={8} style={{ padding: '8px 0' }}>
+              // 筛选 Form 去 inline（继承全局 vertical，峰巢对齐 §3.11）；控件去 small 统一 34 高
+              <Form form={form}>
+                <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
                   <Form.Item
                     label={t('service.name')}
                     name="name"
                     style={{ marginBottom: 0, marginInlineEnd: 0 }}
                   >
                     <Input
-                      size="small"
                       allowClear
                       prefix={<SearchOutlined />}
                       placeholder={t('service.namePlaceholder') || ''}
@@ -157,7 +158,6 @@ const ServiceList: React.FC = () => {
                     style={{ marginBottom: 0, marginInlineEnd: 0 }}
                   >
                     <Select
-                      size="small"
                       showSearch
                       allowClear
                       placeholder={t('service.namespacePlaceholder')}
@@ -166,13 +166,12 @@ const ServiceList: React.FC = () => {
                     />
                   </Form.Item>
                   <Button
-                    size="small"
                     type="primary"
                     onClick={onSearch}
                   >
                     {t('misc.search')}
                   </Button>
-                  <Button size="small" onClick={onReset}>
+                  <Button onClick={onReset}>
                     {t('misc.reset')}
                   </Button>
                 </Space>
@@ -185,7 +184,6 @@ const ServiceList: React.FC = () => {
             }}
           />
         </SectionCard>
-      </ConfigProvider>
     </PageContainer>
   );
 };

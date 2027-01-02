@@ -1,6 +1,6 @@
 import IconAction from '@/components/IconAction';
 import SectionCard from '@/components/SectionCard';
-import { DRAWER_W, GAP, MODAL_W } from '@/components/tokens';
+import { DRAWER_W, FILTER_PAD, GAP, MODAL_W } from '@/components/tokens';
 import i18n from "@/i18n";
 import {
   fetchPluginsByRoute,
@@ -25,7 +25,7 @@ import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, RedoOutlined, 
 import { PageContainer } from '@ant-design/pro-components';
 import FilterTable from '@/components/FilterTable';
 import { useRequest } from 'ahooks';
-import { Alert, Button, Drawer, Form, message, Modal, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Button, Drawer, Empty, Form, message, Modal, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import { history } from 'ice';
 import React, { useEffect, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
@@ -134,7 +134,8 @@ const RouteList: React.FC = () => {
             return (
               <span key={service.name} title={`${name} (${Math.max(0, weight)}%)`}>
                 {index !== 0 && (<br />)}
-                {name} {weight > 0 ? `(${weight}%)` : <span style={{ color: '#faad14' }}>(0%)</span>}
+                {/* 零权重警示色走语义变量（峰巢对齐 §3.6） */}
+                {name} {weight > 0 ? `(${weight}%)` : <span style={{ color: 'var(--hg-warning)' }}>(0%)</span>}
               </span>
             );
           })
@@ -514,7 +515,10 @@ const RouteList: React.FC = () => {
             >
               {t('route.createRoute')}
             </Button>
-            <Button icon={<RedoOutlined />} onClick={refresh} />
+            {/* 刷新钮补 Tooltip + aria（契约 §1.3.4） */}
+            <Tooltip title={t('misc.refresh', '刷新')}>
+              <Button icon={<RedoOutlined />} onClick={refresh} aria-label={t('misc.refresh', '刷新')} />
+            </Tooltip>
           </Space>
         }
       >
@@ -523,16 +527,15 @@ const RouteList: React.FC = () => {
         dataSource={dataSource}
         columns={columns}
         size="middle"
-        locale={{ emptyText: '暂无数据' }}
+        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" className="hg-empty-list" /> }}
         pagination={false}
         filterBar={(
           // 筛选行渲染进表格头部 <thead>；保留 Form/Form.Item 绑定，刷新时 form.setFieldsValue 清空筛选仍生效
           <Form form={form}>
-            <Space wrap size={8} style={{ padding: '8px 0' }}>
+            <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
               {/* 路由名称 */}
               <Form.Item label={t('route.columns.name')} name="name" style={{ marginBottom: 0 }}>
                 <Select
-                  size="small"
                   mode="multiple"
                   allowClear
                   maxTagCount="responsive"
@@ -551,7 +554,6 @@ const RouteList: React.FC = () => {
               {/* 域名 */}
               <Form.Item label={t('route.columns.domains')} name="domains" style={{ marginBottom: 0 }}>
                 <Select
-                  size="small"
                   mode="multiple"
                   allowClear
                   maxTagCount="responsive"
@@ -574,7 +576,6 @@ const RouteList: React.FC = () => {
               {/* 匹配类型 */}
               <Form.Item label={t('route.columns.routePredicates')} name="routePredicates" style={{ marginBottom: 0 }}>
                 <Select
-                  size="small"
                   mode="multiple"
                   allowClear
                   maxTagCount="responsive"
@@ -595,7 +596,6 @@ const RouteList: React.FC = () => {
               {/* 目标服务 */}
               <Form.Item label={t('route.columns.services')} name="services" style={{ marginBottom: 0 }}>
                 <Select
-                  size="small"
                   mode="multiple"
                   allowClear
                   maxTagCount="responsive"
@@ -619,7 +619,6 @@ const RouteList: React.FC = () => {
               {/* 请求授权 */}
               <Form.Item label={t('aiRoute.columns.auth')} name="auth" style={{ marginBottom: 0 }}>
                 <Select
-                  size="small"
                   mode="multiple"
                   allowClear
                   maxTagCount="responsive"
@@ -684,13 +683,15 @@ const RouteList: React.FC = () => {
                 size="middle"
                 pagination={false}
                 rowKey={(plugin) => `${plugin.name}-${plugin.internal}`}
+                locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无策略" className="hg-empty-list" /> }}
               />
             );
           },
         }}
       />
       {!loading && (
-        <Space direction="horizontal" style={{ width: '100%', justifyContent: 'center', marginTop: '0.5rem' }}>
+        // 底部提示间距走 GAP token（弃 rem 字面量）
+        <Space direction="horizontal" style={{ width: '100%', justifyContent: 'center', marginTop: GAP }}>
           <Text>{t('route.noCustomIngresses')}</Text>
         </Space>
       )}
@@ -698,7 +699,8 @@ const RouteList: React.FC = () => {
       <Modal
         title={
           <div>
-            <ExclamationCircleOutlined style={{ color: '#ffde5c', marginRight: 8 }} />
+            {/* 删除确认图标/名称色走语义变量（峰巢对齐 §3.6） */}
+            <ExclamationCircleOutlined style={{ color: 'var(--hg-warning)', marginRight: 8 }} />
             {t('misc.delete')}
           </div>
         }
@@ -711,7 +713,7 @@ const RouteList: React.FC = () => {
         <p>
           <Trans t={t} i18nKey="route.deleteConfirmation">
             确定删除
-            <span style={{ color: '#0070cc' }}>{{ currentRouteName: (currentRoute && currentRoute.name) || '' }}</span>
+            <span style={{ color: 'var(--hg-info)' }}>{{ currentRouteName: (currentRoute && currentRoute.name) || '' }}</span>
             吗？
           </Trans>
         </p>
