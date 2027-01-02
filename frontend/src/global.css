@@ -136,6 +136,10 @@ body {
   height: 100vh !important;
   z-index: 20;
 }
+/* ProLayout 在内容区渲染的空白占位顶栏（无 ant-pro-layout-header 类）→ 隐藏，消除重复顶栏 */
+.hg-with-sider .ant-layout-header:not(.ant-pro-layout-header) {
+  display: none !important;
+}
 
 /* 侧栏 logo 栏（VulnHub 56px 高、padding 0 20、底边线；logo 高 34、品牌字 15/600） */
 .hg-sider-logo {
