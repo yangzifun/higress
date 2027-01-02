@@ -13,7 +13,7 @@ export interface StatCardProps {
 }
 
 const TONE_STYLES: Record<StatCardTone, { bg: string; color: string }> = {
-  blue: { bg: '#e6f4ff', color: '#1677ff' },
+  blue: { bg: 'var(--hg-accent-soft)', color: 'var(--hg-accent)' },
   green: { bg: '#f6ffed', color: '#52c41a' },
   orange: { bg: '#fff7e6', color: '#fa8c16' },
   purple: { bg: '#f9f0ff', color: '#722ed1' },
@@ -21,7 +21,7 @@ const TONE_STYLES: Record<StatCardTone, { bg: string; color: string }> = {
   red: { bg: '#fff1f0', color: '#ff4d4f' },
 };
 
-const CARD_SHADOW = '0 1px 2px rgba(0,0,0,.04), 0 4px 12px rgba(0,0,0,.06)';
+const CARD_SHADOW = 'var(--hg-card-shadow)';
 
 const VALUE_FONT_MAX = 26;
 const VALUE_FONT_MIN = 14;
@@ -64,19 +64,19 @@ const StatCard = ({ icon, tone = 'blue', title, value, subnote }: StatCardProps)
   return (
     <Card
       variant="borderless"
-      style={{ borderRadius: 12, boxShadow: CARD_SHADOW, height: '100%' }}
-      styles={{ body: { padding: 16, height: '100%' } }}
+      style={{ borderRadius: 'var(--hg-radius)', boxShadow: CARD_SHADOW, height: '100%' }}
+      styles={{ body: { padding: 20, height: '100%' } }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, height: '100%' }}>
         <div style={iconBox} aria-hidden="true">{icon}</div>
         <div style={{ minWidth: 0, flex: 1 }}>
-          <div style={{ fontSize: 12, color: '#8a94a6', lineHeight: 1.4 }}>{title}</div>
+          <div style={{ fontSize: 12, color: 'var(--hg-text-muted)', lineHeight: 1.4 }}>{title}</div>
           <div
             ref={valueRef}
             style={{
               fontSize: VALUE_FONT_MAX,
               fontWeight: 700,
-              color: '#1f2733',
+              color: 'var(--hg-text)',
               lineHeight: 1.25,
               margin: '2px 0',
               whiteSpace: 'nowrap',
@@ -87,7 +87,7 @@ const StatCard = ({ icon, tone = 'blue', title, value, subnote }: StatCardProps)
           >
             {value}
           </div>
-          {subnote ? <div style={{ fontSize: 12, color: '#8a94a6', lineHeight: 1.4 }}>{subnote}</div> : null}
+          {subnote ? <div style={{ fontSize: 12, color: 'var(--hg-text-muted)', lineHeight: 1.4 }}>{subnote}</div> : null}
         </div>
       </div>
     </Card>

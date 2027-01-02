@@ -31,21 +31,22 @@ interface Route {
   routes?: Route[];
   children?: Route[];
 }
-import { Badge, Button, ConfigProvider, Divider, Dropdown, Popover, Result, theme as antdTheme } from 'antd';
+import { Badge, Button, ConfigProvider, Dropdown, Popover, Result, theme as antdTheme } from 'antd';
 import enUS from 'antd/es/locale/en_US';
 import zhCN from 'antd/es/locale/zh_CN';
 import { Link, Outlet, useLocation } from 'ice';
 import { useTranslation } from 'react-i18next';
 import styles from './layout.module.css';
 import defaultProps from './_defaultProps';
+import { glassComponentClassNames, glassLightTheme, midnightTheme } from '@/theme/vulnhub';
 
-// P2: theme capsule options, persisted in localStorage('hg-theme').
-const THEME_MODES = ['default', 'compact', 'glass', 'dark'];
+// 主题对齐 VulnHub：玻璃（浅色磨砂，默认）/ 紧凑（玻璃+紧凑算法）/ 深色（midnight 实色）。
+// 旧 'default' 存储值迁移为 'glass'。
+const THEME_MODES = ['glass', 'compact', 'dark'];
 const THEME_LABELS: Record<string, string> = {
-  default: '默认',
-  compact: '紧凑',
   glass: '玻璃',
-  dark: '暗色',
+  compact: '紧凑',
+  dark: '深色',
 };
 
 // P2: sidebar groups keyed by existing route paths (paths stay unchanged).
@@ -102,20 +103,21 @@ export default function Layout() {
   const [themeMode, setThemeMode] = useState<string>(() => {
     try {
       const saved = localStorage.getItem('hg-theme');
-      return saved && THEME_MODES.indexOf(saved) !== -1 ? saved : 'default';
+      if (saved === 'default') return 'glass';
+      return saved && THEME_MODES.indexOf(saved) !== -1 ? saved : 'glass';
     } catch {
-      return 'default';
+      return 'glass';
     }
   });
   const { data: health } = useRequest(getMetricsHealth, { pollingInterval: 30000 });
 
   const antdLocale = i18n.language === 'en-US' ? enUS : zhCN;
   const isDark = themeMode === 'dark';
-  const algorithm = isDark
-    ? antdTheme.darkAlgorithm
-    : themeMode === 'compact'
-      ? antdTheme.compactAlgorithm
-      : antdTheme.defaultAlgorithm;
+  const isGlass = !isDark;
+  const baseTheme = isDark ? midnightTheme : glassLightTheme;
+  const themeConfig = themeMode === 'compact'
+    ? { ...baseTheme, algorithm: antdTheme.compactAlgorithm }
+    : baseTheme;
 
   // P2: expose the theme to CSS before paint — <html data-hg-theme> also covers
   // portaled overlays; colorScheme keeps native scrollbars/controls readable.
@@ -137,29 +139,8 @@ export default function Layout() {
   return (
     <ConfigProvider
       locale={antdLocale}
-      theme={{
-        algorithm,
-        token: {
-          colorPrimary: '#1677ff',
-          borderRadius: 10,
-          colorBgLayout: isDark ? '#0d1220' : '#f7f9fc',
-          ...(isDark
-            ? {
-                colorBgContainer: '#151c2c',
-                colorBgElevated: '#1a2338',
-                colorBorder: '#2e3b5c',
-                colorBorderSecondary: '#243050',
-              }
-            : {}),
-        },
-        components: {
-          Card: { borderRadiusLG: 12 },
-          Table: {
-            headerBg: isDark ? '#1b2438' : '#fafafa',
-            ...(isDark ? { rowHoverBg: '#1d2740' } : {}),
-          },
-        },
-      }}
+      theme={themeConfig}
+      {...(isGlass ? glassComponentClassNames : {})}
     >
       <ProLayout
         {...defaultProps}
@@ -170,15 +151,13 @@ export default function Layout() {
         location={{
           pathname: location.pathname,
         }}
-        layout="mix"
-        siderWidth={208}
+        layout="side"
+        siderWidth={240}
+        fixSiderbar
+        fixedHeader
         collapsedButtonRender={false}
-        headerTitleRender={(logoDom, titleDom) => (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <div style={{ width: 156, display: 'flex', alignItems: 'center' }}>{logoDom}</div>
-            <Divider type="vertical" style={{ height: 20, margin: 0 }} />
-            {titleDom}
-          </div>
+        headerContentRender={() => (
+          <span className="hg-header-title">{route && route.name ? t(route.name) : ''}</span>
         )}
         actionsRender={() => [
           <Button
@@ -192,10 +171,9 @@ export default function Layout() {
             key="theme"
             menu={{
               items: [
-                { key: 'default', label: '默认' },
-                { key: 'compact', label: '紧凑' },
                 { key: 'glass', label: '玻璃' },
-                { key: 'dark', label: '暗色' },
+                { key: 'compact', label: '紧凑' },
+                { key: 'dark', label: '深色' },
               ],
               selectable: true,
               selectedKeys: [themeMode],
@@ -217,12 +195,11 @@ export default function Layout() {
                 alignItems: 'center',
                 gap: 6,
                 borderRadius: 999,
-                border: isDark ? '1px solid #2e3b5c' : '1px solid #d9d9d9',
                 paddingInline: 12,
                 height: 32,
               }}
             >
-              {THEME_LABELS[themeMode] || '默认'}
+              {THEME_LABELS[themeMode] || '玻璃'}
               <DownOutlined style={{ fontSize: 10 }} />
             </Button>
           </Dropdown>,

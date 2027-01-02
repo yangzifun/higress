@@ -1,78 +1,110 @@
 /* antd v6 uses css-in-js (auto-injected); no static antd.css import. */
 
 /* ==========================================================================
-   P2 theme tokens — default / compact / glass / dark
-   layout.tsx mirrors localStorage('hg-theme') onto <html data-hg-theme="…">
-   (before paint), so portaled overlays (dropdown/popover) share the variables.
-   Theme-sensitive colors flow through these tokens; no hardcoded conflicts.
+   主题对齐 VulnHub：玻璃 glass（浅色磨砂，默认/紧凑）与 midnight（深色实色）。
+   layout.tsx 把 localStorage('hg-theme') 镜像到 <html data-hg-theme="…">（首帧前），
+   令牌管「色」（见 theme/vulnhub.ts），本文件管「材质」（backdrop-filter/高光/阴影）。
    ========================================================================== */
 :root {
-  --hg-grid-line: rgba(22, 119, 255, 0.045);
-  --hg-content-bg-color: #f7f9fc;
-  --hg-content-bg-image:
-    linear-gradient(to right, var(--hg-grid-line) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--hg-grid-line) 1px, transparent 1px);
-  --hg-content-bg-size: 24px 24px;
-  --hg-header-bg: #ffffff;
-  --hg-sider-bg: #ffffff;
-  --hg-menu-text: #5f6b7a;
-  --hg-menu-hover-bg: rgba(0, 0, 0, 0.04);
-  --hg-menu-hover-text: #1f2733;
-  --hg-menu-selected-bg: #e6f4ff;
-  --hg-menu-selected-text: #1677ff;
-  --hg-card-bg: #ffffff;
-  --hg-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 12px rgba(0, 0, 0, 0.06);
-  --hg-card-shadow-hover: 0 2px 4px rgba(0, 0, 0, 0.06), 0 8px 20px rgba(0, 0, 0, 0.1);
-  --hg-btn-hover-shadow: 0 2px 8px rgba(15, 35, 72, 0.14);
-}
-
-/* dark: navy grid/sider/header; antd darkAlgorithm covers component internals */
-:root[data-hg-theme='dark'] {
-  --hg-grid-line: rgba(122, 162, 255, 0.07);
-  --hg-content-bg-color: #0d1220;
-  --hg-header-bg: #101728;
-  --hg-sider-bg: #101728;
-  --hg-menu-text: rgba(255, 255, 255, 0.72);
-  --hg-menu-hover-bg: rgba(255, 255, 255, 0.08);
-  --hg-menu-hover-text: #ffffff;
-  --hg-menu-selected-bg: rgba(22, 119, 255, 0.22);
-  --hg-menu-selected-text: #69b1ff;
-  --hg-card-bg: #151c2c;
-  --hg-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 12px rgba(0, 0, 0, 0.35);
-  --hg-card-shadow-hover: 0 2px 4px rgba(0, 0, 0, 0.45), 0 8px 20px rgba(0, 0, 0, 0.5);
-  --hg-btn-hover-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
-}
-
-/* glass: light gradient base + translucent blurred cards/header/sider */
-:root[data-hg-theme='glass'] {
-  --hg-content-bg-color: #eef3fb;
-  --hg-content-bg-image:
-    linear-gradient(to right, rgba(22, 119, 255, 0.05) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(22, 119, 255, 0.05) 1px, transparent 1px),
-    linear-gradient(135deg, #e7efff 0%, #f8faff 48%, #e9f3ff 100%);
-  --hg-content-bg-size: 24px 24px, 24px 24px, 100% 100%;
-  --hg-header-bg: rgba(255, 255, 255, 0.72);
-  --hg-sider-bg: rgba(255, 255, 255, 0.66);
+  --hg-bg-from: #f5f7fb;
+  --hg-bg-to: #eef2f8;
+  --hg-glow-1: rgba(31, 111, 235, 0.20);
+  --hg-glow-2: rgba(124, 92, 255, 0.16);
+  --hg-glow-3: rgba(45, 212, 191, 0.14);
+  --hg-grid-line: rgba(15, 23, 42, 0.035);
+  --hg-glass-border: rgba(15, 23, 42, 0.10);
+  --hg-glass-highlight: rgba(255, 255, 255, 0.75);
+  --hg-glass-sheen: linear-gradient(155deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0.24) 38%, rgba(255, 255, 255, 0.10) 100%);
+  --hg-glass-shadow: 0 12px 32px -14px rgba(16, 24, 40, 0.3), 0 2px 8px rgba(16, 24, 40, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  --hg-glass-shadow-sm: 0 6px 18px -10px rgba(16, 24, 40, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  --hg-popup-bg: rgba(255, 255, 255, 0.88);
+  --hg-surface: rgba(255, 255, 255, 0.62);
+  --hg-header-bg: rgba(255, 255, 255, 0.32);
+  --hg-sider-bg: rgba(255, 255, 255, 0.18);
+  --hg-menu-text: #33415a;
+  --hg-menu-hover-bg: rgba(255, 255, 255, 0.55);
+  --hg-menu-hover-text: #0f172a;
+  --hg-menu-selected-bg: rgba(31, 111, 235, 0.12);
+  --hg-menu-selected-text: #1f6feb;
   --hg-card-bg: rgba(255, 255, 255, 0.62);
-  --hg-card-shadow: 0 1px 2px rgba(31, 64, 104, 0.05), 0 4px 16px rgba(31, 64, 104, 0.08);
-  --hg-card-shadow-hover: 0 2px 4px rgba(31, 64, 104, 0.07), 0 8px 24px rgba(31, 64, 104, 0.13);
+  --hg-card-shadow: var(--hg-glass-shadow);
+  --hg-card-shadow-hover: 0 16px 40px -14px rgba(16, 24, 40, 0.36), 0 3px 10px rgba(16, 24, 40, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --hg-btn-hover-shadow: 0 2px 8px rgba(15, 35, 72, 0.14);
+  --hg-radius: 12px;
+  --hg-text: #1f2329;
+  --hg-text-muted: #4a5568;
+  --hg-accent: #1f6feb;
+  --hg-accent-soft: rgba(31, 111, 235, 0.12);
+  --hg-row-hover: rgba(31, 111, 235, 0.06);
 }
 
-/* G1: single top bar — page header transparent & compact (no duplicate white bar) */
+/* midnight 深色：实色不透明、无玻璃渐变/blur */
+:root[data-hg-theme='dark'] {
+  --hg-bg-from: #0b0d10;
+  --hg-bg-to: #0b0d10;
+  --hg-glow-1: transparent;
+  --hg-glow-2: transparent;
+  --hg-glow-3: transparent;
+  --hg-grid-line: rgba(255, 255, 255, 0.03);
+  --hg-glass-border: #232a34;
+  --hg-glass-highlight: rgba(255, 255, 255, 0.04);
+  --hg-glass-sheen: none;
+  --hg-glass-shadow: 0 1px 0 rgba(255, 255, 255, 0.02), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --hg-glass-shadow-sm: 0 1px 4px rgba(0, 0, 0, 0.3);
+  --hg-popup-bg: #171b22;
+  --hg-surface: #12151a;
+  --hg-header-bg: #141821;
+  --hg-sider-bg: #0b0d10;
+  --hg-menu-text: #9aa7b6;
+  --hg-menu-hover-bg: rgba(255, 255, 255, 0.06);
+  --hg-menu-hover-text: #e6edf6;
+  --hg-menu-selected-bg: rgba(59, 130, 246, 0.28);
+  --hg-menu-selected-text: #ffffff;
+  --hg-card-bg: #12151a;
+  --hg-card-shadow: 0 1px 0 rgba(255, 255, 255, 0.02), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --hg-card-shadow-hover: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --hg-btn-hover-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  --hg-radius: 8px;
+  --hg-text: #e6edf6;
+  --hg-text-muted: #9aa7b6;
+  --hg-accent: #3b82f6;
+  --hg-accent-soft: rgba(59, 130, 246, 0.18);
+  --hg-row-hover: rgba(255, 255, 255, 0.04);
+}
+
+/* body 背景：网格 + 三光斑 + 纵向渐变（fixed），玻璃半透明表面才有内容可模糊 */
+body {
+  background-color: var(--hg-bg-from);
+  background-image:
+    linear-gradient(to right, var(--hg-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--hg-grid-line) 1px, transparent 1px),
+    radial-gradient(1100px 620px at 6% -8%, var(--hg-glow-1), transparent 62%),
+    radial-gradient(900px 520px at 94% 2%, var(--hg-glow-2), transparent 58%),
+    radial-gradient(760px 520px at 46% 108%, var(--hg-glow-3), transparent 62%),
+    linear-gradient(180deg, var(--hg-bg-from) 0%, var(--hg-bg-to) 100%);
+  background-size: 56px 56px, 56px 56px, auto, auto, auto, auto;
+  background-attachment: fixed;
+}
+
+/* 顶栏页面标题（VulnHub 15px/600） */
+.hg-header-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--hg-text);
+}
+
+/* 单顶栏：隐藏每页重复的 page header */
 .ant-pro-page-container {
   background: transparent;
 }
 .ant-pro-page-container .ant-page-header {
-  /* page titles now live in the global top bar; hide per-page header */
   display: none;
 }
 
-/* G2: consistent content gutter + layout background (theme-driven grid/gradient) */
+/* 内容区：透明露出 body 渐变；24px gutter；1600 居中 */
 .ant-pro .ant-pro-layout .ant-pro-layout-container .ant-pro-layout-content {
-  background-color: var(--hg-content-bg-color);
-  background-image: var(--hg-content-bg-image);
-  background-size: var(--hg-content-bg-size);
-  min-height: calc(100vh - 56px - 64px);
+  background: transparent;
+  min-height: calc(100vh - 56px);
   transition: background-color 0.2s ease;
 }
 .ant-pro-layout
@@ -80,13 +112,26 @@
 .ant-pro-layout-content
 .ant-pro-page-container
 .ant-pro-page-container-children-content {
-  padding-block: 16px;
+  padding-block: 24px;
   padding-inline: 24px;
 }
+.hg-page-fade {
+  max-width: 1600px;
+  margin: 0 auto;
+}
+@media (min-width: 1920px) {
+  .hg-page-fade { max-width: 2200px; }
+}
+@media (max-width: 992px) {
+  .ant-pro-layout .ant-pro-layout-content .ant-pro-page-container .ant-pro-page-container-children-content {
+    padding-block: 16px;
+    padding-inline: 16px;
+  }
+}
 
-/* G7: card radius + subtle elevation; P2 hover transition (.2s) */
+/* 卡片：圆角 12 + 玻璃材质（浅色）/ 实色（深色） */
 .ant-card {
-  border-radius: 12px;
+  border-radius: var(--hg-radius);
   box-shadow: var(--hg-card-shadow);
   transition: box-shadow 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
 }
@@ -94,58 +139,204 @@
   box-shadow: var(--hg-card-shadow-hover);
 }
 
-/* P2 dark surfaces: header / sider / cards (override pro css-in-js) */
-:root[data-hg-theme='dark'] .ant-pro-layout .ant-layout-header,
-:root[data-hg-theme='dark'] .ant-pro-global-header {
+/* 顶栏 / 侧栏表面 */
+.ant-pro-layout .ant-layout-header,
+.ant-pro-global-header {
   background: var(--hg-header-bg) !important;
 }
-:root[data-hg-theme='dark'] .ant-pro-sider,
-:root[data-hg-theme='dark'] .ant-pro-sider .ant-layout-sider-children,
-:root[data-hg-theme='dark'] .ant-pro-sider .ant-menu,
-:root[data-hg-theme='dark'] .ant-pro-sider .ant-menu-sub {
+.ant-pro-sider,
+.ant-pro-sider .ant-layout-sider-children,
+.ant-pro-sider .ant-menu,
+.ant-pro-sider .ant-menu-sub {
   background: var(--hg-sider-bg) !important;
 }
-:root[data-hg-theme='dark'] .ant-card {
+.ant-card {
   background: var(--hg-card-bg);
-  border-color: #243050;
+  border-color: var(--hg-glass-border);
 }
 
-/* P2 glass surfaces: translucent + backdrop blur; inner menu stays transparent */
-:root[data-hg-theme='glass'] .ant-pro-layout .ant-layout-header {
-  background: var(--hg-header-bg) !important;
-  -webkit-backdrop-filter: blur(12px) saturate(1.3);
-  backdrop-filter: blur(12px) saturate(1.3);
+/* 玻璃材质（浅色 glass / compact）：backdrop-filter + 高光 + 阴影 */
+:root[data-hg-theme='glass'] .ant-pro-layout .ant-layout-header,
+:root[data-hg-theme='compact'] .ant-pro-layout .ant-layout-header {
+  -webkit-backdrop-filter: blur(16px) saturate(170%);
+  backdrop-filter: blur(16px) saturate(170%);
+  border-bottom: 1px solid var(--hg-glass-border);
+  box-shadow: inset 0 1px 0 var(--hg-glass-highlight);
 }
-:root[data-hg-theme='glass'] .ant-pro-global-header {
-  background: transparent !important;
-}
-:root[data-hg-theme='glass'] .ant-pro-sider {
-  background: var(--hg-sider-bg) !important;
-  -webkit-backdrop-filter: blur(12px) saturate(1.3);
-  backdrop-filter: blur(12px) saturate(1.3);
+:root[data-hg-theme='glass'] .ant-pro-sider,
+:root[data-hg-theme='compact'] .ant-pro-sider {
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  backdrop-filter: blur(18px) saturate(170%);
+  box-shadow: inset -1px 0 0 var(--hg-glass-border), inset 1px 0 0 var(--hg-glass-highlight);
 }
 :root[data-hg-theme='glass'] .ant-pro-sider .ant-menu,
-:root[data-hg-theme='glass'] .ant-pro-sider .ant-menu-sub {
+:root[data-hg-theme='glass'] .ant-pro-sider .ant-menu-sub,
+:root[data-hg-theme='compact'] .ant-pro-sider .ant-menu,
+:root[data-hg-theme='compact'] .ant-pro-sider .ant-menu-sub {
   background: transparent !important;
 }
-:root[data-hg-theme='glass'] .ant-card {
-  background: var(--hg-card-bg);
-  border-color: rgba(255, 255, 255, 0.7);
-  -webkit-backdrop-filter: blur(14px) saturate(1.4);
-  backdrop-filter: blur(14px) saturate(1.4);
+:root[data-hg-theme='glass'] .hg-glass-card,
+:root[data-hg-theme='compact'] .hg-glass-card {
+  border-color: var(--hg-glass-border);
+  background-image: var(--hg-glass-sheen);
+  box-shadow: var(--hg-glass-shadow);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+}
+:root[data-hg-theme='glass'] .hg-glass-card .ant-card-head,
+:root[data-hg-theme='compact'] .hg-glass-card .ant-card-head {
+  border-bottom-color: var(--hg-glass-border);
+}
+:root[data-hg-theme='glass'] .hg-glass-modal .ant-modal-container,
+:root[data-hg-theme='compact'] .hg-glass-modal .ant-modal-container {
+  border: 1px solid var(--hg-glass-border);
+  background-image: var(--hg-glass-sheen);
+  box-shadow: var(--hg-glass-shadow);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  backdrop-filter: blur(18px) saturate(170%);
+}
+:root[data-hg-theme='glass'] .ant-select-dropdown,
+:root[data-hg-theme='glass'] .ant-picker-dropdown .ant-picker-panel-container,
+:root[data-hg-theme='glass'] .ant-popover .ant-popover-container,
+:root[data-hg-theme='glass'] .ant-dropdown.hg-glass-dropdown .ant-dropdown-menu,
+:root[data-hg-theme='compact'] .ant-select-dropdown,
+:root[data-hg-theme='compact'] .ant-picker-dropdown .ant-picker-panel-container,
+:root[data-hg-theme='compact'] .ant-popover .ant-popover-container,
+:root[data-hg-theme='compact'] .ant-dropdown.hg-glass-dropdown .ant-dropdown-menu {
+  border: 1px solid var(--hg-glass-border);
+  background-color: var(--hg-popup-bg);
+  background-image: var(--hg-glass-sheen);
+  box-shadow: var(--hg-glass-shadow);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(160%);
+}
+:root[data-hg-theme='glass'] .ant-drawer .ant-drawer-section,
+:root[data-hg-theme='compact'] .ant-drawer .ant-drawer-section {
+  border: 1px solid var(--hg-glass-border);
+  background-color: var(--hg-popup-bg);
+  background-image: var(--hg-glass-sheen);
+  box-shadow: var(--hg-glass-shadow);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  backdrop-filter: blur(18px) saturate(170%);
+}
+:root[data-hg-theme='glass'] .ant-btn.hg-glass-button,
+:root[data-hg-theme='compact'] .ant-btn.hg-glass-button {
+  box-shadow: inset 0 1px 0 var(--hg-glass-highlight);
+}
+:root[data-hg-theme='glass'] .ant-btn.hg-glass-button.ant-btn-primary,
+:root[data-hg-theme='compact'] .ant-btn.hg-glass-button.ant-btn-primary {
+  background-image: linear-gradient(155deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0));
+}
+:root[data-hg-theme='glass'] .hg-glass-alert,
+:root[data-hg-theme='compact'] .hg-glass-alert {
+  box-shadow: var(--hg-glass-shadow-sm);
+}
+:root[data-hg-theme='glass'] .ant-alert.ant-alert-info,
+:root[data-hg-theme='compact'] .ant-alert.ant-alert-info {
+  border-color: rgba(31, 111, 235, 0.28);
+  background-color: rgba(31, 111, 235, 0.10);
+}
+:root[data-hg-theme='glass'] .ant-alert.ant-alert-success,
+:root[data-hg-theme='compact'] .ant-alert.ant-alert-success {
+  border-color: rgba(26, 127, 75, 0.28);
+  background-color: rgba(26, 127, 75, 0.10);
+}
+:root[data-hg-theme='glass'] .ant-alert.ant-alert-warning,
+:root[data-hg-theme='compact'] .ant-alert.ant-alert-warning {
+  border-color: rgba(150, 90, 0, 0.28);
+  background-color: rgba(150, 90, 0, 0.10);
+}
+:root[data-hg-theme='glass'] .ant-alert.ant-alert-error,
+:root[data-hg-theme='compact'] .ant-alert.ant-alert-error {
+  border-color: rgba(207, 19, 34, 0.28);
+  background-color: rgba(207, 19, 34, 0.10);
+}
+:root[data-hg-theme='glass'] .hg-glass-segmented .ant-segmented-thumb,
+:root[data-hg-theme='glass'] .hg-glass-segmented .ant-segmented-item-selected,
+:root[data-hg-theme='compact'] .hg-glass-segmented .ant-segmented-thumb,
+:root[data-hg-theme='compact'] .hg-glass-segmented .ant-segmented-item-selected {
+  background-image: var(--hg-glass-sheen);
+  box-shadow: inset 0 1px 0 var(--hg-glass-highlight), 0 1px 2px rgba(16, 24, 40, 0.08);
+}
+:root[data-hg-theme='glass'] .hg-glass-switch.ant-switch,
+:root[data-hg-theme='compact'] .hg-glass-switch.ant-switch {
+  box-shadow: inset 0 1px 2px rgba(16, 24, 40, 0.18);
+}
+:root[data-hg-theme='glass'] .ant-table-wrapper,
+:root[data-hg-theme='compact'] .ant-table-wrapper {
+  border-color: var(--hg-glass-border);
+  border-radius: var(--hg-radius);
+  background-color: var(--hg-surface);
+  background-image: var(--hg-glass-sheen);
+  box-shadow: var(--hg-glass-shadow-sm);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  backdrop-filter: blur(12px) saturate(160%);
+}
+:root[data-hg-theme='glass'] .hg-glass-card .ant-table-wrapper,
+:root[data-hg-theme='compact'] .hg-glass-card .ant-table-wrapper {
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root[data-hg-theme='glass'] .hg-glass-table .ant-table,
+:root[data-hg-theme='glass'] .hg-glass-table .ant-table-container,
+:root[data-hg-theme='compact'] .hg-glass-table .ant-table,
+:root[data-hg-theme='compact'] .hg-glass-table .ant-table-container {
+  background: transparent;
+}
+:root[data-hg-theme='glass'] .ant-table-wrapper .ant-table-cell-fix-start,
+:root[data-hg-theme='glass'] .ant-table-wrapper .ant-table-cell-fix-end,
+:root[data-hg-theme='compact'] .ant-table-wrapper .ant-table-cell-fix-start,
+:root[data-hg-theme='compact'] .ant-table-wrapper .ant-table-cell-fix-end {
+  -webkit-backdrop-filter: blur(10px) saturate(150%);
+  backdrop-filter: blur(10px) saturate(150%);
+  background-color: rgba(255, 255, 255, 0.96);
+}
+:root[data-hg-theme='glass'] .ant-table-wrapper .ant-pagination .ant-pagination-item,
+:root[data-hg-theme='compact'] .ant-table-wrapper .ant-pagination .ant-pagination-item {
+  background: transparent;
+}
+:root[data-hg-theme='glass'] .ant-table-wrapper .ant-pagination .ant-pagination-item-active,
+:root[data-hg-theme='compact'] .ant-table-wrapper .ant-pagination .ant-pagination-item-active {
+  border-color: var(--hg-accent);
+  background: var(--hg-accent-soft);
+}
+:root[data-hg-theme='glass'] .ant-tooltip .ant-tooltip-container,
+:root[data-hg-theme='compact'] .ant-tooltip .ant-tooltip-container {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: var(--hg-glass-shadow-sm);
+  -webkit-backdrop-filter: blur(10px) saturate(150%);
+  backdrop-filter: blur(10px) saturate(150%);
+}
+/* 不支持 backdrop-filter 时回退实色 */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root[data-hg-theme='glass'] .hg-glass-card,
+  :root[data-hg-theme='compact'] .hg-glass-card,
+  :root[data-hg-theme='glass'] .hg-glass-modal .ant-modal-container,
+  :root[data-hg-theme='compact'] .hg-glass-modal .ant-modal-container,
+  :root[data-hg-theme='glass'] .ant-pro-layout .ant-layout-header,
+  :root[data-hg-theme='compact'] .ant-pro-layout .ant-layout-header,
+  :root[data-hg-theme='glass'] .ant-pro-sider,
+  :root[data-hg-theme='compact'] .ant-pro-sider,
+  :root[data-hg-theme='glass'] .ant-table-wrapper,
+  :root[data-hg-theme='compact'] .ant-table-wrapper {
+    background-color: #ffffff;
+  }
 }
 
-/* G4: table density + header */
+/* 表头密度 */
 .ant-table-thead > tr > th {
   font-weight: 600;
 }
 
-/* G5: keep footer at bottom, unobtrusive */
+/* 页脚 */
 .ant-pro-layout .ant-pro-layout-footer {
   padding: 12px 0 16px;
 }
 
-/* monitoring stat values keep unit on one line */
+/* 监控统计值单行 */
 .hg-stat .ant-statistic-content {
   white-space: nowrap;
 }
@@ -153,7 +344,7 @@
   white-space: nowrap;
 }
 
-/* P0: sider selected item — rounded pill; P2 colors via theme variables */
+/* 侧栏菜单：圆角 10 / 高 40 / marginInline 8；选中主色浅底 */
 .ant-pro-sider .ant-menu-item,
 .ant-pro-sider .ant-menu-submenu-title {
   color: var(--hg-menu-text);
@@ -162,14 +353,14 @@
 .ant-pro-sider .ant-menu-item {
   margin-inline: 8px !important;
   width: calc(100% - 16px) !important;
-  border-radius: 8px !important;
+  border-radius: 10px !important;
   margin-block: 2px;
 }
 .ant-pro-sider .ant-menu-item-selected,
 .ant-pro-sider .ant-menu-submenu-selected > .ant-menu-submenu-title {
   background-color: var(--hg-menu-selected-bg) !important;
   color: var(--hg-menu-selected-text) !important;
-  border-radius: 8px !important;
+  border-radius: 10px !important;
 }
 .ant-pro-sider .ant-menu-item-selected a,
 .ant-pro-sider .ant-menu-item-selected .anticon {
@@ -181,18 +372,30 @@
   color: var(--hg-menu-hover-text);
 }
 
-/* ==========================================================================
-   P2 motion — page fade-in on route change + button hover micro-shadow.
-   Card/menu hover transitions live above (.2s). antd's own `transition: all`
-   on buttons already animates the shadow smoothly.
-   ========================================================================== */
+/* 滚动条（VulnHub：竖 8px 主色 thumb） */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(31, 111, 235, 0.2);
+  border-radius: 8px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(31, 111, 235, 0.38);
+}
+:root[data-hg-theme='dark'] ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+/* 动效：路由进入 fade-up + 按钮 hover 微阴影 */
 .hg-page-fade {
-  animation: hg-page-in 0.24s ease-out both;
+  animation: hg-page-in 0.3s ease-out both;
 }
 @keyframes hg-page-in {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
@@ -205,7 +408,7 @@
   box-shadow: var(--hg-btn-hover-shadow);
 }
 
-/* P2 a11y: honor OS reduced-motion preference for every animation/transition */
+/* a11y：尊重系统减少动效偏好 */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

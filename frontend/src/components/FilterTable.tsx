@@ -26,11 +26,9 @@ const HeaderWrapper = ({ children, ...rest }: any) => {
             style={{
               // 与列名行同处一个表头色块：同灰底、无分隔线、收紧下留白，视觉上是一体的列表头。
               padding: '6px 12px 0',
-              background: '#fafafa',
               borderBottom: 'none',
               fontWeight: 400,
               textAlign: 'left',
-              color: '#3d4f6b',
               fontSize: 13,
             }}
           >

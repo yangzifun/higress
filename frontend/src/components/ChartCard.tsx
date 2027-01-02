@@ -26,7 +26,7 @@ const ChartCard = ({ title, extra, description, children, style }: ChartCardProp
           marginBottom: 12,
         }}
       >
-        <div style={{ fontSize: TITLE_SIZE, fontWeight: 600, color: '#1f2733' }}>{title}</div>
+        <div style={{ fontSize: TITLE_SIZE, fontWeight: 600, color: 'var(--hg-text)' }}>{title}</div>
         {extra ? <div style={{ display: 'flex', alignItems: 'center' }}>{extra}</div> : null}
       </div>
       {description ? (

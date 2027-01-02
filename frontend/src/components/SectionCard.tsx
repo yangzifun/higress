@@ -19,7 +19,7 @@ const SectionCard = ({ title, extra, description, loading, children, style, body
     loading={loading}
     style={{ borderRadius: CARD_RADIUS, boxShadow: CARD_SHADOW, ...style }}
     styles={{ body: { padding: BODY_PAD, ...bodyStyle } }}
-    title={title ? <span style={{ fontSize: TITLE_SIZE, fontWeight: 600, color: '#1f2733' }}>{title}</span> : undefined}
+    title={title ? <span style={{ fontSize: TITLE_SIZE, fontWeight: 600, color: 'var(--hg-text)' }}>{title}</span> : undefined}
     extra={extra}
   >
     {description ? (
