@@ -37,7 +37,6 @@ import com.alibaba.higress.sdk.http.HttpStatus;
 import com.alibaba.higress.sdk.service.kubernetes.KubernetesClientService;
 import com.alibaba.higress.sdk.constant.KubernetesConstants;
 import com.alibaba.higress.sdk.service.kubernetes.crd.istio.ApplyTo;
-import com.alibaba.higress.sdk.service.kubernetes.crd.istio.Operation;
 import com.alibaba.higress.sdk.service.kubernetes.crd.istio.PatchContext;
 import com.alibaba.higress.sdk.service.kubernetes.crd.istio.V1alpha3EnvoyConfigObjectMatch;
 import com.alibaba.higress.sdk.service.kubernetes.crd.istio.V1alpha3EnvoyConfigObjectPatch;
@@ -315,7 +314,8 @@ public class EsaRealIpController {
             match.setListener(listenerMatch);
             configPatch.setMatch(match);
             V1alpha3Patch patch = new V1alpha3Patch();
-            patch.setOperation(Operation.INSERT_FIRST);
+            // Fully qualified to avoid clashing with the Swagger @Operation annotation imported above.
+            patch.setOperation(com.alibaba.higress.sdk.service.kubernetes.crd.istio.Operation.INSERT_FIRST);
             Map<String, Object> typedConfig = new LinkedHashMap<>();
             typedConfig.put("@type", LUA_TYPE_URL);
             typedConfig.put("inline_code", buildLua(headerName));
