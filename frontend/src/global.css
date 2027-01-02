@@ -123,14 +123,17 @@ body {
    避免 mix 布局全宽顶栏把侧栏 logo 压到下方形成左上空白块。 */
 /* 峰巢壳层：顶栏仅覆盖内容区，侧栏 logo 置顶左上（类选择器，规避构建对 :has 的丢弃） */
 .hg-with-sider .ant-pro-layout-header {
-  margin-left: 240px;
-  width: calc(100% - 240px);
+  /* ProLayout 内联 left/right/width 优先，需 !important 强制顶栏仅覆盖内容区 */
+  margin-left: 0 !important;
+  left: 240px !important;
+  right: 0 !important;
+  width: auto !important;
 }
 .hg-with-sider .ant-pro-sider {
-  position: fixed;
-  top: 0;
-  left: 0;
-  height: 100vh;
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  height: 100vh !important;
   z-index: 20;
 }
 
