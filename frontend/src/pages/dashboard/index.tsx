@@ -7,7 +7,7 @@ import {
   StopOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Col, Row, Space, Spin, Tag, Typography } from 'antd';
+import { Alert, Button, Col, Empty, Row, Space, Spin, Tag, Typography } from 'antd';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { history } from 'ice';
@@ -159,6 +159,16 @@ const Dashboard: React.FC = () => {
   // so a Prometheus outage no longer produces a false "abnormal".
   const gatewayNormal = health.gatewayUp;
 
+  // 空数据时以固定高度 Empty 占位，避免图表卡片整块留白、行高塌陷。
+  const chartOrEmpty = (data: any[] | undefined, node: React.ReactNode) =>
+    data && data.length ? node : (
+      <Empty
+        image={Empty.PRESENTED_IMAGE_SIMPLE}
+        description="暂无数据"
+        style={{ height: 260, display: 'flex', flexDirection: 'column', justifyContent: 'center', margin: 0 }}
+      />
+    );
+
   return (
     <PageContainer title={t('menu.dashboard')} content="网关流量、延迟、协议、上游后端、安全拦截与资源水位总览，30s 自动刷新。">
       <Space style={{ marginBottom: GAP, width: '100%', justifyContent: 'flex-end' }}>
@@ -221,7 +231,7 @@ const Dashboard: React.FC = () => {
           </Col>
         </Row>
         <Row gutter={[GAP, GAP]} style={{ marginTop: GAP }} align="stretch">
-          <Col span={12}>
+          <Col xs={24} lg={12}>
             <ChartCard
               title="下游请求速率（按监听器）"
               description="按监听器统计下游请求速率"
@@ -232,22 +242,22 @@ const Dashboard: React.FC = () => {
                 </Button>
               }
             >
-              <Line {...lineCfg(d.qpsListener || [])} />
+              {chartOrEmpty(d.qpsListener, <Line {...lineCfg(d.qpsListener || [])} />)}
             </ChartCard>
           </Col>
-          <Col span={12}>
+          <Col xs={24} lg={12}>
             <ChartCard title="下游延迟分位（P50 / P90 / P99，ms）" description="请求延迟分位数趋势" style={{ height: '100%' }}>
-              <Line {...lineCfg(d.lat || [])} />
+              {chartOrEmpty(d.lat, <Line {...lineCfg(d.lat || [])} />)}
             </ChartCard>
           </Col>
         </Row>
         <Row gutter={[GAP, GAP]} style={{ marginTop: GAP }} align="stretch">
-          <Col span={12}>
+          <Col xs={24} lg={12}>
             <ChartCard title="协议分布（HTTP/1.1 · HTTP/2 · HTTP/3）" description="按 HTTP 协议版本统计请求速率趋势" style={{ height: '100%' }}>
-              <Area {...lineCfg(d.proto || [])} />
+              {chartOrEmpty(d.proto, <Area {...lineCfg(d.proto || [])} />)}
             </ChartCard>
           </Col>
-          <Col span={12}>
+          <Col xs={24} lg={12}>
             <ChartCard
               title="上游各后端请求速率"
               description="按上游后端服务统计请求速率"
@@ -258,23 +268,25 @@ const Dashboard: React.FC = () => {
                 </Button>
               }
             >
-              <Column
-                data={d.upQps || []}
-                xField="cluster"
-                yField="value"
-                height={260}
-                animation={false}
-                padding={[28, 16, 40, 48]}
-                label={{ position: 'top', formatter: (v: any) => fmtRate(v.value), layout: [{ type: 'hide-overlap' }] }}
-                xAxis={{ label: { autoRotate: true, autoHide: false } }}
-                color="#1677ff"
-                tooltip={{ formatter: (d: any) => ({ name: d.cluster, value: fmtRate(d.value) }) }}
-              />
+              {chartOrEmpty(d.upQps, (
+                <Column
+                  data={d.upQps || []}
+                  xField="cluster"
+                  yField="value"
+                  height={260}
+                  animation={false}
+                  padding={[28, 16, 40, 48]}
+                  label={{ position: 'top', formatter: (v: any) => fmtRate(v.value), layout: [{ type: 'hide-overlap' }] }}
+                  xAxis={{ label: { autoRotate: true, autoHide: false } }}
+                  color="#1677ff"
+                  tooltip={{ formatter: (d: any) => ({ name: d.cluster, value: fmtRate(d.value) }) }}
+                />
+              ))}
             </ChartCard>
           </Col>
         </Row>
         <Row gutter={[GAP, GAP]} style={{ marginTop: GAP }} align="stretch">
-          <Col span={12}>
+          <Col xs={24} lg={12}>
             <ChartCard
               title="安全态势：拦截与错误趋势（403 / 404 / 5xx）"
               description="403 拦截与 404 / 5xx 错误速率趋势"
@@ -285,27 +297,29 @@ const Dashboard: React.FC = () => {
                 </Button>
               }
             >
-              <Line {...lineCfg(d.sec || [])} />
+              {chartOrEmpty(d.sec, <Line {...lineCfg(d.sec || [])} />)}
             </ChartCard>
           </Col>
-          <Col span={12}>
+          <Col xs={24} lg={12}>
             <ChartCard title="下游延迟分布（请求数 / 耗时区间）" description="按耗时区间统计请求数分布" style={{ height: '100%' }}>
-              <Column
-                data={d.latDist || []}
-                xField="le"
-                yField="count"
-                height={260}
-                animation={false}
-                xAxis={{ label: { formatter: (v: any) => humanDur(parseFloat(v)), autoRotate: true } }}
-                label={{ position: 'top', formatter: (v: any) => fmtInt(v.count), layout: [{ type: 'hide-overlap' }] }}
-                color="#1677ff"
-                tooltip={{ formatter: (v: any) => ({ name: '请求数', value: fmtInt(v.count) }) }}
-              />
+              {chartOrEmpty(d.latDist, (
+                <Column
+                  data={d.latDist || []}
+                  xField="le"
+                  yField="count"
+                  height={260}
+                  animation={false}
+                  xAxis={{ label: { formatter: (v: any) => humanDur(parseFloat(v)), autoRotate: true } }}
+                  label={{ position: 'top', formatter: (v: any) => fmtInt(v.count), layout: [{ type: 'hide-overlap' }] }}
+                  color="#1677ff"
+                  tooltip={{ formatter: (v: any) => ({ name: '请求数', value: fmtInt(v.count) }) }}
+                />
+              ))}
             </ChartCard>
           </Col>
         </Row>
         <Row gutter={[GAP, GAP]} style={{ marginTop: GAP }} align="stretch">
-          <Col span={8}>
+          <Col xs={24} md={12} lg={8}>
             <ChartCard title="内存使用率（占限额）" description="容器内存占限额的百分比" style={{ height: '100%' }}>
               <Gauge
                 percent={(d.memRatio || 0) / 100}
@@ -316,33 +330,35 @@ const Dashboard: React.FC = () => {
               />
             </ChartCard>
           </Col>
-          <Col span={8}>
+          <Col xs={24} md={12} lg={8}>
             <ChartCard
               title="协议占比"
               description={`当前请求速率中各协议占比${topProto ? ` · 主导协议 ${topProto.type} ${topProtoStr}` : ''}`}
               style={{ height: '100%' }}
             >
-              <Pie
-                data={pieData}
-                angleField="value"
-                colorField="type"
-                height={240}
-                radius={0.8}
-                innerRadius={0.7}
-                label={{ type: 'outer', formatter: (d: any) => `${d.type} ${trim((d.percent || 0) * 100, 1)}%` }}
-                legend={{ position: 'bottom' }}
-                statistic={{
-                  title: { formatter: () => '合计请求 (req/s)' },
-                  content: { formatter: () => fmtRate(pieTotal), style: { fontSize: '22px' } },
-                }}
-                interactions={[{ type: 'element-active' }]}
-              />
+              {chartOrEmpty(pieData, (
+                <Pie
+                  data={pieData}
+                  angleField="value"
+                  colorField="type"
+                  height={240}
+                  radius={0.8}
+                  innerRadius={0.7}
+                  label={{ type: 'outer', formatter: (d: any) => `${d.type} ${trim((d.percent || 0) * 100, 1)}%` }}
+                  legend={{ position: 'bottom' }}
+                  statistic={{
+                    title: { formatter: () => '合计请求 (req/s)' },
+                    content: { formatter: () => fmtRate(pieTotal), style: { fontSize: '22px' } },
+                  }}
+                  interactions={[{ type: 'element-active' }]}
+                />
+              ))}
             </ChartCard>
           </Col>
-          <Col span={8}>
+          <Col xs={24} md={12} lg={8}>
             <ChartCard title="说明" style={{ height: '100%' }}>
               <Typography.Paragraph type="secondary">
-                数据源：Prometheus（经控制台后端同源代理），流量地图为访问来源地理聚合。本面板为控制台内置页面，使用 antd + Ant Design Charts + ECharts 渲染，不依赖外部容器或 iframe。含流量/延迟/协议/上游后端/安全拦截/延迟分布/资源水位/流量地图。
+                数据源：控制台原生监控（PostgreSQL 存储，采集网关 Envoy 指标与访问日志），流量地图为访问来源地理聚合。本面板为控制台内置页面，使用 antd + Ant Design Charts + ECharts 渲染，不依赖外部容器或 iframe。含流量/延迟/协议/上游后端/安全拦截/延迟分布/资源水位/流量地图。
               </Typography.Paragraph>
             </ChartCard>
           </Col>

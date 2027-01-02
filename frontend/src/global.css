@@ -93,6 +93,14 @@ body {
   color: var(--hg-text);
 }
 
+/* 顶栏仅覆盖内容区：侧栏 logo 栏置顶左上角（对齐 VulnHub 外壳），
+   避免 mix 布局全宽顶栏把侧栏 logo 压到下方形成左上空白块。 */
+.ant-pro-layout:has(.ant-pro-sider) .ant-layout-header,
+.ant-pro-layout:has(.ant-pro-sider) .ant-pro-global-header {
+  margin-left: 240px;
+  width: calc(100% - 240px);
+}
+
 /* 侧栏 logo 栏（VulnHub 56px 高、padding 0 20、底边线；logo 高 34、品牌字 15/600） */
 .hg-sider-logo {
   display: flex;
