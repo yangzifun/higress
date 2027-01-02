@@ -1,14 +1,14 @@
-// 列表筛选统一放在表格头部（<thead> 内首行，列名之上），与列头一体呈现。
-// 用法：<FilterTable filterBar={<Space>...</Space>} columns={...} dataSource={...} />
-//
-// 注意：筛选行单元格的 colSpan 必须等于表格实际列数（含展开列/选择列）。
-// 不能用固定的 colSpan={100}：在 table-layout: fixed 下，Chrome 会按 colSpan 参与列数计算，
-// 导致未显式指定 width 的列被压缩到几像素宽。
+// 列表表格统一原语（峰巢对齐）。
+// 两种筛选形态：
+//  1) headerFilters（推荐，峰巢形态）：{ 列key: 控件 } 注入对应列头的漏斗下拉（filterDropdown），
+//     筛选控件集成在列头内，不占用独立筛选带；全局关键字搜索放 ListToolbar 左侧。
+//  2) filterBar（兼容旧用法）：thead 首行独立筛选带，与列名同色块。
+// 空态默认 Empty simple + 固定高 160；size 默认 middle。
+import { FilterOutlined } from '@ant-design/icons';
 import { Empty, Table } from 'antd';
 import React, { createContext, useContext } from 'react';
 import { FILTER_PAD } from './tokens';
 
-// 默认空态：Empty simple + 固定高 160（.hg-empty-list / EMPTY_H.list）；调用方可用 locale.emptyText 覆盖。
 const DEFAULT_LOCALE = {
   emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} className="hg-empty-list" />,
 };
@@ -30,8 +30,6 @@ const HeaderWrapper = ({ children, ...rest }: any) => {
           <th
             colSpan={colSpan}
             style={{
-              // 与列名行同处一个表头色块：同灰底、无分隔线、收紧下留白，视觉上是一体的列表头。
-              // 上/下留白引 FILTER_PAD token（左右 12 与列单元格对齐）。
               padding: `${FILTER_PAD}px 12px 0`,
               borderBottom: 'none',
               fontWeight: 400,
@@ -48,7 +46,6 @@ const HeaderWrapper = ({ children, ...rest }: any) => {
   );
 };
 
-// 统计叶子列数（兼容分组列）。
 const countLeafColumns = (columns: any[]): number => {
   if (!Array.isArray(columns)) return 0;
   return columns.reduce((sum, col) => {
@@ -58,21 +55,42 @@ const countLeafColumns = (columns: any[]): number => {
   }, 0);
 };
 
-const FilterTable = ({ filterBar, components, columns, expandable, rowSelection, locale, ...rest }: any) => {
+// 列头漏斗下拉面板：内嵌自定义控件（Select/Input 等），客户端过滤由调用方状态驱动。
+const ColFilterPanel = ({ children }: any) => (
+  <div className="hg-col-filter" style={{ padding: 8, minWidth: 160 }}>
+    {children}
+  </div>
+);
+
+const FilterTable = ({ filterBar, headerFilters, components, columns, expandable, rowSelection, locale, ...rest }: any) => {
+  // 峰巢形态：把控件注入对应列头（filterDropdown + 漏斗图标）。
+  let mergedColumns = columns;
+  if (headerFilters && Array.isArray(columns)) {
+    mergedColumns = columns.map((col: any) => {
+      if (!col) return col;
+      const key = col.key ?? col.dataIndex;
+      const node = typeof key === 'string' ? headerFilters[key] : undefined;
+      if (!node) return col;
+      return {
+        ...col,
+        filterDropdown: () => <ColFilterPanel>{node}</ColFilterPanel>,
+        filterIcon: (filtered: boolean) => (
+          <FilterOutlined style={{ color: filtered ? 'var(--hg-accent, #1f6feb)' : undefined }} />
+        ),
+      };
+    });
+  }
   const mergedComponents = filterBar
     ? { ...(components || {}), header: { ...((components && components.header) || {}), wrapper: HeaderWrapper } }
     : components;
-  // 默认 Empty simple 空态；调用方 locale（含 emptyText）优先。
   const mergedLocale = { ...DEFAULT_LOCALE, ...(locale || {}) };
   if (!filterBar) {
-    // size 默认 middle（契约 §1.3.8），调用方显式 size 可覆盖。
-    return <Table size="middle" components={mergedComponents} columns={columns} expandable={expandable} rowSelection={rowSelection} locale={mergedLocale} {...rest} />;
+    return <Table size="middle" components={mergedComponents} columns={mergedColumns} expandable={expandable} rowSelection={rowSelection} locale={mergedLocale} {...rest} />;
   }
-  // antd 在存在 expandable / rowSelection 时会额外生成一列（展开图标列 / 勾选列），需计入 colSpan。
   const colSpan = countLeafColumns(columns) + (expandable ? 1 : 0) + (rowSelection ? 1 : 0);
   return (
     <FilterContext.Provider value={{ filterBar, colSpan }}>
-      <Table size="middle" components={mergedComponents} columns={columns} expandable={expandable} rowSelection={rowSelection} locale={mergedLocale} {...rest} />
+      <Table size="middle" components={mergedComponents} columns={mergedColumns} expandable={expandable} rowSelection={rowSelection} locale={mergedLocale} {...rest} />
     </FilterContext.Provider>
   );
 };

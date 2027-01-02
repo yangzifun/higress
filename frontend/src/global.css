@@ -121,10 +121,17 @@ body {
 
 /* 顶栏仅覆盖内容区：侧栏 logo 栏置顶左上角（对齐 VulnHub 外壳），
    避免 mix 布局全宽顶栏把侧栏 logo 压到下方形成左上空白块。 */
-.ant-pro-layout:has(.ant-pro-sider) .ant-layout-header,
-.ant-pro-layout:has(.ant-pro-sider) .ant-pro-global-header {
+/* 峰巢壳层：顶栏仅覆盖内容区，侧栏 logo 置顶左上（类选择器，规避构建对 :has 的丢弃） */
+.hg-with-sider .ant-pro-layout-header {
   margin-left: 240px;
   width: calc(100% - 240px);
+}
+.hg-with-sider .ant-pro-sider {
+  position: fixed;
+  top: 0;
+  left: 0;
+  height: 100vh;
+  z-index: 20;
 }
 
 /* 侧栏 logo 栏（VulnHub 56px 高、padding 0 20、底边线；logo 高 34、品牌字 15/600） */

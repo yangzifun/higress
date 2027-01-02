@@ -145,7 +145,7 @@ export default function Layout() {
     >
       <ProLayout
         {...defaultProps}
-        className={styles.layout}
+        className={`${styles.layout} ${route && route.usePureLayout ? '' : 'hg-with-sider'}`}
         logo={<img src={logo} alt="logo" />}
         pure={route && !!route.usePureLayout}
         title={route && route.name ? t(route.name) : ''}
