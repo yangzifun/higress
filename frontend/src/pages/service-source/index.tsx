@@ -2,9 +2,8 @@
 // @ts-nocheck
 import IconAction, { IconConfirmAction } from '@/components/IconAction';
 import FilterTable from '@/components/FilterTable';
-import ListToolbar from '@/components/ListToolbar';
 import SectionCard, { SubSection } from '@/components/SectionCard';
-import { DRAWER_W, GAP, GUTTER, MODAL_W } from '@/components/tokens';
+import { DRAWER_W, FILTER_PAD, GAP, GUTTER, MODAL_W } from '@/components/tokens';
 import { Mode } from '@/interfaces/config';
 import { ProxyServer, ProxyServerTypes, DEFAULT_CONNECT_TIMEOUT } from '@/interfaces/proxy-server';
 import { getServiceSourceTypeConfig, ServiceProtocols, ServiceSource, ServiceSourceFormProps, ServiceSourceTypes  } from '@/interfaces/service-source';
@@ -12,7 +11,7 @@ import { addProxyServer, getProxyServers, deleteProxyServer as doDeleteProxyServ
 import { addServiceSource, deleteServiceSource, getServiceSources, updateServiceSource } from '@/services/service-source';
 import store from '@/store';
 import { isInternalResource } from '@/utils';
-import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, PlusOutlined, RedoOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, PlusOutlined, RedoOutlined, SearchOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
 import { Button, Col, Divider, Drawer, Empty, Form, Input, InputNumber, Modal, Row, Select, Space, Table, Tag, Typography } from 'antd';
@@ -442,29 +441,6 @@ const SourceList: React.FC = () => {
 
   return (
     <PageContainer>
-      {/* 峰巢形态：全局关键字搜索左 / 刷新右，置于列表卡之上 */}
-      <ListToolbar
-        search={(
-          <Input.Search
-            placeholder={t('serviceSource.columns.name')}
-            aria-label={t('serviceSource.columns.name')}
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-            onSearch={(value) => setKeyword(value)}
-            allowClear
-            style={{ width: 240 }}
-          />
-        )}
-        extra={(
-          <Button
-            shape="circle"
-            icon={<RedoOutlined />}
-            onClick={refresh}
-            aria-label={t('misc.refresh', '刷新')}
-            title={t('misc.refresh', '刷新')}
-          />
-        )}
-      />
       {/* 删除局部实色表头覆盖：表头半透明/行 hover 由全局主题 token 统一（峰巢对齐 §3.12） */}
         <SectionCard
           title={t('menu.serviceSources')}
@@ -482,6 +458,13 @@ const SourceList: React.FC = () => {
               >
                 {t('serviceSource.manageProxyServers')}
               </Button>
+              <Button
+                shape="circle"
+                icon={<RedoOutlined />}
+                onClick={refresh}
+                aria-label={t('misc.refresh', '刷新')}
+                title={t('misc.refresh', '刷新')}
+              />
             </Space>
           }
         >
@@ -492,6 +475,19 @@ const SourceList: React.FC = () => {
             size="middle"
             pagination={false}
             locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无服务来源" className="hg-empty-list" /> }}
+            filterBar={(
+              <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
+                <Input
+                  placeholder={t('serviceSource.columns.name')}
+                  aria-label={t('serviceSource.columns.name')}
+                  value={keyword}
+                  onChange={(e) => setKeyword(e.target.value)}
+                  allowClear
+                  prefix={<SearchOutlined />}
+                  style={{ width: 240 }}
+                />
+              </Space>
+            )}
           />
         </SectionCard>
       <Drawer

@@ -1,14 +1,13 @@
 import IconAction, { IconConfirmAction } from '@/components/IconAction';
-import ListToolbar from '@/components/ListToolbar';
 import SectionCard from '@/components/SectionCard';
-import { GAP, GUTTER, MODAL_W } from '@/components/tokens';
+import { FILTER_PAD, GAP, GUTTER, MODAL_W } from '@/components/tokens';
 import FilterTable from '@/components/FilterTable';
 import { ServiceSource, ServiceSourceTypes } from '@/interfaces/service-source';
 import { Service } from '@/interfaces/service';
 import { AlbTargetGroupPolicy, getTargetGroupPolicy, putTargetGroupPolicy } from '@/services/alb';
 import { getServiceSources, addServiceSource, updateServiceSource, deleteServiceSource } from '@/services/service-source';
 import { getGatewayServices } from '@/services';
-import { DeleteOutlined, EditOutlined, PlusOutlined, RedoOutlined, SettingOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, PlusOutlined, RedoOutlined, SearchOutlined, SettingOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
 import { Alert, Button, Col, Divider, Empty, Form, Input, InputNumber, Modal, Row, Select, Space, Switch, Tag, Tooltip, Typography, message } from 'antd';
@@ -392,25 +391,6 @@ const TargetGroup: React.FC = () => {
   return (
     // 描述迁移：PageContainer content 被壳层隐藏，改 SectionCard 顶部 12px 说明行（契约 §1.3.1）
     <PageContainer>
-      {/* 峰巢形态：全局关键字搜索左 / 刷新右，置于列表卡之上 */}
-      <ListToolbar
-        search={(
-          <Input.Search
-            allowClear
-            placeholder="搜索组名 / 域名 / 成员"
-            aria-label="搜索组名 / 域名 / 成员"
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-            onSearch={(value) => setKeyword(value)}
-            style={{ width: 240 }}
-          />
-        )}
-        extra={(
-          <Tooltip title={t('misc.refresh', '刷新')}>
-            <Button icon={<RedoOutlined />} onClick={() => { run(); runServices(); }} aria-label={t('misc.refresh', '刷新')} />
-          </Tooltip>
-        )}
-      />
       <SectionCard
         title={t('targetGroup.cardTitle')}
         description={t('targetGroup.description')}
@@ -419,6 +399,10 @@ const TargetGroup: React.FC = () => {
           <Space>
             <a onClick={() => history?.push('/route')}>{t('targetGroup.configureRoutes')}</a>
             <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>{t('targetGroup.create')}</Button>
+            {/* 刷新钮补 Tooltip + aria（契约 §1.3.4） */}
+            <Tooltip title={t('misc.refresh', '刷新')}>
+              <Button icon={<RedoOutlined />} onClick={() => { run(); runServices(); }} aria-label={t('misc.refresh', '刷新')} />
+            </Tooltip>
           </Space>
         }
       >
@@ -430,18 +414,29 @@ const TargetGroup: React.FC = () => {
           size="middle"
           pagination={false}
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" className="hg-empty-list" /> }}
-          headerFilters={{
-            // 类型 → type 列
-            type: (
-              <Select
-                aria-label="类型筛选"
-                value={typeFilter}
-                onChange={(value) => setTypeFilter(value || '')}
-                options={typeOptions}
-                style={{ width: 140 }}
+          filterBar={(
+            <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
+              <Input
+                allowClear
+                prefix={<SearchOutlined />}
+                placeholder="搜索组名 / 域名 / 成员"
+                aria-label="搜索组名 / 域名 / 成员"
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+                style={{ width: 240 }}
               />
-            ),
-          }}
+              <Space size={6}>
+                <Typography.Text type="secondary" style={{ fontSize: 13 }}>类型</Typography.Text>
+                <Select
+                  aria-label="类型筛选"
+                  value={typeFilter}
+                  onChange={(value) => setTypeFilter(value || '')}
+                  options={typeOptions}
+                  style={{ width: 140 }}
+                />
+              </Space>
+            </Space>
+          )}
         />
       </SectionCard>
 

@@ -13,9 +13,8 @@ import { Alert, Button, Col, Empty, Form, Input, InputNumber, Modal, Row, Select
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PageContainer } from '@ant-design/pro-components';
 import FilterTable from '@/components/FilterTable';
-import ListToolbar from '@/components/ListToolbar';
 import SectionCard from '@/components/SectionCard';
-import { DESC_COLOR, GAP, GUTTER, MODAL_W } from '@/components/tokens';
+import { DESC_COLOR, FILTER_PAD, GAP, GUTTER, MODAL_W } from '@/components/tokens';
 import IconAction, { IconConfirmAction } from '@/components/IconAction';
 import StatCard from '@/components/StatCard';
 import { instant, scalar } from '@/services/metrics';
@@ -316,30 +315,16 @@ const Alerts: React.FC = () => {
         </Col>
       </Row>
 
-      {/* 峰巢形态：工具条在卡之上，左关键字搜索，右立即评估/新建；状态筛选集成「状态」列头 */}
-      <ListToolbar
-        search={(
-          <Input
-            allowClear
-            prefix={<SearchOutlined />}
-            placeholder="搜索规则名称"
-            aria-label="搜索规则名称"
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-            style={{ width: 200 }}
-          />
-        )}
-        extra={(
-          <Space>
-            <Button icon={<ReloadOutlined />} loading={evaluating} onClick={evaluate}>立即评估</Button>
-            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新建规则</Button>
-          </Space>
-        )}
-      />
       <SectionCard
         title="告警规则"
         description="规则存储于浏览器本地（localStorage）；指标来源：内置统计接口 /v1/metrics/stats（若可用）或 Prometheus 即时查询。"
         style={{ marginBottom: GAP }}
+        extra={
+          <Space>
+            <Button icon={<ReloadOutlined />} loading={evaluating} onClick={evaluate}>立即评估</Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新建规则</Button>
+          </Space>
+        }
       >
         <FilterTable
           rowKey="id"
@@ -347,8 +332,18 @@ const Alerts: React.FC = () => {
           loading={evaluating}
           dataSource={filteredRules}
           pagination={false}
-          headerFilters={{
-            status: (
+          filterBar={(
+            <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
+              <Input
+                allowClear
+                prefix={<SearchOutlined />}
+                placeholder="搜索规则名称"
+                aria-label="搜索规则名称"
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+                style={{ width: 200 }}
+              />
+              <span>状态</span>
               <Select
                 value={statusFilter}
                 onChange={(v) => setStatusFilter(v)}
@@ -360,11 +355,11 @@ const Alerts: React.FC = () => {
                   { value: 'triggered', label: '已触发' },
                 ]}
               />
-            ),
-          }}
+            </Space>
+          )}
           // 触发行底色走语义变量（弃 #fff1f0，深色适配）
           onRow={(r) => ({ style: triggeredIds.has(r.id) ? { background: 'var(--hg-error-soft)' } : {} })}
-          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={hasRuleFilter ? '无匹配的告警规则' : '暂无告警规则，点击上方工具条「新建规则」'} className="hg-empty-list" /> }}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={hasRuleFilter ? '无匹配的告警规则' : '暂无告警规则，点击右上角新建规则'} className="hg-empty-list" /> }}
           columns={[
             { title: '名称', dataIndex: 'name', key: 'name', ellipsis: true },
             { title: '指标', dataIndex: 'metric', key: 'metric', width: 120, render: (v: MetricKey) => <Tag color="blue">{METRIC_META[v] ? METRIC_META[v].label : v}</Tag> },

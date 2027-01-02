@@ -1,7 +1,6 @@
 import IconAction from '@/components/IconAction';
-import ListToolbar from '@/components/ListToolbar';
 import SectionCard from '@/components/SectionCard';
-import { DRAWER_W, GAP, MODAL_W } from '@/components/tokens';
+import { DRAWER_W, FILTER_PAD, GAP, MODAL_W } from '@/components/tokens';
 import i18n from "@/i18n";
 import {
   fetchPluginsByRoute,
@@ -26,7 +25,7 @@ import { DeleteOutlined, EditOutlined, ExclamationCircleOutlined, RedoOutlined, 
 import { PageContainer } from '@ant-design/pro-components';
 import FilterTable from '@/components/FilterTable';
 import { useRequest } from 'ahooks';
-import { Alert, Button, Drawer, Empty, Form, Input, message, Modal, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Button, Drawer, Empty, Form, message, Modal, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import { history } from 'ice';
 import React, { useEffect, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
@@ -192,6 +191,7 @@ const RouteList: React.FC = () => {
 
   const [dataSource, setDataSource] = useState<Route[]>([]);
   const [originalDataSource, setOriginalDataSource] = useState<Route[]>([]);
+  const [form] = Form.useForm();
   const [openModal, setOpenModal] = useState(false);
   const [confirmLoading, setConfirmLoading] = useState(false);
   const [currentRoute, setCurrentRoute] = useState<Route | null>();
@@ -248,17 +248,14 @@ const RouteList: React.FC = () => {
         }
         return i1.name.localeCompare(i2.name);
       })
-      // 清空列头筛选选框中的内容（刷新后重置，直接复位 state/ref，等价原 form.setFieldsValue）
-      setSelectedNames([]);
-      selectedNamesRef.current = [];
-      setDomainSelectedNames([]);
-      domainSelectNamesRef.current = [];
-      setSelectedPathMatchTypes([]);
-      selectedPathMatchTypesRef.current = [];
-      setSelectedServices([]);
-      selectedServicesRef.current = [];
-      setSelectedAllowedConsumers([]);
-      selectedAllowedConsumersRef.current = [];
+      // 清空筛选选框中的内容
+      form.setFieldsValue({
+        name: [],
+        domains: [],
+        routePredicates: [],
+        services: [],
+        auth: [],
+      });
       setOriginalDataSource(result);
       handleSearch(searchValue, result);
     },
@@ -506,36 +503,23 @@ const RouteList: React.FC = () => {
           />
         )
       }
-      {/* 峰巢形态：全局关键字搜索左 / 刷新右，置于列表卡之上 */}
-      <ListToolbar
-        search={(
-          <Input.Search
-            allowClear
-            placeholder={t('route.routeSearchPlaceholder')}
-            aria-label={t('route.routeSearchPlaceholder')}
-            value={searchValue}
-            onChange={onSearchChange}
-            onSearch={(value) => handleSearch(value, originalDataSource)}
-            style={{ width: 320 }}
-          />
-        )}
-        extra={(
-          <Tooltip title={t('misc.refresh', '刷新')}>
-            <Button icon={<RedoOutlined />} onClick={refresh} aria-label={t('misc.refresh', '刷新')} />
-          </Tooltip>
-        )}
-      />
-      {/* 主操作（创建）保留卡 extra；筛选集成列头漏斗下拉（headerFilters） */}
+      {/* 动作按钮统一在 SectionCard extra；筛选保持在 Table title */}
       <SectionCard
         style={{ marginBottom: GAP }}
         extra={
-          <Button
-            type="primary"
-            onClick={onShowDrawer}
-            disabled={!routeManagementSupported}
-          >
-            {t('route.createRoute')}
-          </Button>
+          <Space>
+            <Button
+              type="primary"
+              onClick={onShowDrawer}
+              disabled={!routeManagementSupported}
+            >
+              {t('route.createRoute')}
+            </Button>
+            {/* 刷新钮补 Tooltip + aria（契约 §1.3.4） */}
+            <Tooltip title={t('misc.refresh', '刷新')}>
+              <Button icon={<RedoOutlined />} onClick={refresh} aria-label={t('misc.refresh', '刷新')} />
+            </Tooltip>
+          </Space>
         }
       >
       <FilterTable
@@ -545,121 +529,126 @@ const RouteList: React.FC = () => {
         size="middle"
         locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" className="hg-empty-list" /> }}
         pagination={false}
-        headerFilters={{
-          // 路由名称 → name 列
-          name: (
-            <Select
-              mode="multiple"
-              allowClear
-              maxTagCount="responsive"
-              placeholder={t('route.search.name') || ''}
-              value={selectedNames}
-              onChange={(values) => {
-                setSelectedNames(values as string[]);
-                selectedNamesRef.current = values;
-                applyFilters();
-              }}
-              style={{ width: 180 }}
-            >
-              {[...new Set(originalDataSource.map(item => item.name))].map(name => (<Option key={name} value={name}>{name}</Option>))}
-            </Select>
-          ),
-          // 域名 → domains 列
-          domains: (
-            <Select
-              mode="multiple"
-              allowClear
-              maxTagCount="responsive"
-              placeholder={t('route.search.domain') || ''}
-              value={domainSelectedNames}
-              onChange={(values) => {
-                setDomainSelectedNames(values as string[]);
-                domainSelectNamesRef.current = values;
-                applyFilters();
-              }}
-              style={{ width: 180 }}
-            >
-              {[...new Set(originalDataSource.flatMap(item => item.domains || []))].map(name => (
-                <Option key={name} value={name}>
-                  {name}
-                </Option>
-              ))}
-            </Select>
-          ),
-          // 路由条件（匹配类型）→ path 列
-          path: (
-            <Select
-              mode="multiple"
-              allowClear
-              maxTagCount="responsive"
-              placeholder={t('route.search.routePredicates') || ''}
-              value={selectedPathMatchTypes}
-              onChange={(values) => {
-                setSelectedPathMatchTypes(values as string[]);
-                selectedPathMatchTypesRef.current = values;
-                applyFilters();
-              }}
-              style={{ width: 150 }}
-            >
-              <Option value="PRE">{t('route.matchTypes.PRE')}</Option>
-              <Option value="EQUAL">{t('route.matchTypes.EQUAL')}</Option>
-              <Option value="REGULAR">{t('route.matchTypes.REGULAR')}</Option>
-            </Select>
-          ),
-          // 目标服务 → services 列
-          services: (
-            <Select
-              mode="multiple"
-              allowClear
-              maxTagCount="responsive"
-              placeholder={t('route.search.services') || ''}
-              value={selectedServices}
-              onChange={(values) => {
-                setSelectedServices(values as string[]);
-                selectedServicesRef.current = values;
-                applyFilters();
-              }}
-              style={{ width: 180 }}
-            >
-              {/* 动态生成所有可用的服务名称作为选项 */}
-              {[...new Set(originalDataSource.flatMap(item => item.services?.map(svc => svc.name) || []))].map(serviceName => (
-                <Option key={serviceName} value={serviceName}>
-                  {serviceName}
-                </Option>
-              ))}
-            </Select>
-          ),
-          // 请求授权 → authConfig.allowedConsumers 列
-          'authConfig.allowedConsumers': (
-            <Select
-              mode="multiple"
-              allowClear
-              maxTagCount="responsive"
-              placeholder={t('route.search.auth') || ''}
-              value={selectedAllowedConsumers}
-              onChange={(values) => {
-                setSelectedAllowedConsumers(values as string[]);
-                selectedAllowedConsumersRef.current = values;
-                applyFilters();
-              }}
-              style={{ width: 200 }}
-            >
-              {/* 手动添加特殊选项 */}
-              <Option key="__no_consumers__" value="__no_consumers__">
-                {t('aiRoute.authNotEnabled')}
-              </Option>
-              <Option key="__auth_disabled__" value="__auth_disabled__">
-                {t('aiRoute.authEnabledWithoutConsumer')}
-              </Option>
+        filterBar={(
+          // 筛选行渲染进表格头部 <thead>；保留 Form/Form.Item 绑定，刷新时 form.setFieldsValue 清空筛选仍生效
+          <Form form={form}>
+            <Space wrap size={8} style={{ padding: `${FILTER_PAD}px 0` }}>
+              {/* 路由名称 */}
+              <Form.Item label={t('route.columns.name')} name="name" style={{ marginBottom: 0 }}>
+                <Select
+                  mode="multiple"
+                  allowClear
+                  maxTagCount="responsive"
+                  placeholder={t('route.search.name') || ''}
+                  value={selectedNames}
+                  onChange={(values) => {
+                    setSelectedNames(values as string[]);
+                    selectedNamesRef.current = values;
+                    applyFilters();
+                  }}
+                  style={{ width: 180 }}
+                >
+                  {[...new Set(originalDataSource.map(item => item.name))].map(name => (<Option key={name} value={name}>{name}</Option>))}
+                </Select>
+              </Form.Item>
+              {/* 域名 */}
+              <Form.Item label={t('route.columns.domains')} name="domains" style={{ marginBottom: 0 }}>
+                <Select
+                  mode="multiple"
+                  allowClear
+                  maxTagCount="responsive"
+                  placeholder={t('route.search.domain') || ''}
+                  value={domainSelectedNames}
+                  onChange={(values) => {
+                    setDomainSelectedNames(values as string[]);
+                    domainSelectNamesRef.current = values;
+                    applyFilters();
+                  }}
+                  style={{ width: 180 }}
+                >
+                  {[...new Set(originalDataSource.flatMap(item => item.domains || []))].map(name => (
+                    <Option key={name} value={name}>
+                      {name}
+                    </Option>
+                  ))}
+                </Select>
+              </Form.Item>
+              {/* 匹配类型 */}
+              <Form.Item label={t('route.columns.routePredicates')} name="routePredicates" style={{ marginBottom: 0 }}>
+                <Select
+                  mode="multiple"
+                  allowClear
+                  maxTagCount="responsive"
+                  placeholder={t('route.search.routePredicates') || ''}
+                  value={selectedPathMatchTypes}
+                  onChange={(values) => {
+                    setSelectedPathMatchTypes(values as string[]);
+                    selectedPathMatchTypesRef.current = values;
+                    applyFilters();
+                  }}
+                  style={{ width: 150 }}
+                >
+                  <Option value="PRE">{t('route.matchTypes.PRE')}</Option>
+                  <Option value="EQUAL">{t('route.matchTypes.EQUAL')}</Option>
+                  <Option value="REGULAR">{t('route.matchTypes.REGULAR')}</Option>
+                </Select>
+              </Form.Item>
+              {/* 目标服务 */}
+              <Form.Item label={t('route.columns.services')} name="services" style={{ marginBottom: 0 }}>
+                <Select
+                  mode="multiple"
+                  allowClear
+                  maxTagCount="responsive"
+                  placeholder={t('route.search.services') || ''}
+                  value={selectedServices}
+                  onChange={(values) => {
+                    setSelectedServices(values as string[]);
+                    selectedServicesRef.current = values;
+                    applyFilters();
+                  }}
+                  style={{ width: 180 }}
+                >
+                  {/* 动态生成所有可用的服务名称作为选项 */}
+                  {[...new Set(originalDataSource.flatMap(item => item.services?.map(svc => svc.name) || []))].map(serviceName => (
+                    <Option key={serviceName} value={serviceName}>
+                      {serviceName}
+                    </Option>
+                  ))}
+                </Select>
+              </Form.Item>
+              {/* 请求授权 */}
+              <Form.Item label={t('aiRoute.columns.auth')} name="auth" style={{ marginBottom: 0 }}>
+                <Select
+                  mode="multiple"
+                  allowClear
+                  maxTagCount="responsive"
+                  placeholder={t('route.search.auth') || ''}
+                  value={selectedAllowedConsumers}
+                  onChange={(values) => {
+                    setSelectedAllowedConsumers(values as string[]);
+                    selectedAllowedConsumersRef.current = values;
+                    applyFilters();
+                  }}
+                  style={{ width: 200 }}
+                >
+                  {/* 手动添加特殊选项 */}
+                  <Option key="__no_consumers__" value="__no_consumers__">
+                    {t('aiRoute.authNotEnabled')}
+                  </Option>
+                  <Option key="__auth_disabled__" value="__auth_disabled__">
+                    {t('aiRoute.authEnabledWithoutConsumer')}
+                  </Option>
 
-              {/* 提取所有的唯一allowedConsumers */}
-              {
-                [...new Set(originalDataSource.flatMap(item => item.authConfig?.allowedConsumers || []))]
-                  .map(consumer => (<Option key={consumer} value={consumer}>{consumer}</Option>))
-              }
-            </Select>
-          ),
-        }}
+                  {/* 提取所有的唯一allowedConsumers?*/}
+                  {
+                    [...new Set(originalDataSource.flatMap(item => item.authConfig?.allowedConsumers || []))]
+                      .map(consumer => (<Option key={consumer} value={consumer}>{consumer}</Option>))
+                  }
+                </Select>
+              </Form.Item>
+            </Space>
+          </Form>
+        )}
         expandable={{
           expandedRowKeys: expandedKeys,
           onExpand: async (expanded, record) => {

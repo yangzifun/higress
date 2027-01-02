@@ -1,11 +1,11 @@
 import { WasmPluginData } from '@/interfaces/wasm-plugin';
 import { createWasmPlugin, deleteWasmPlugin, getGatewayRouteDetail, updateWasmPlugin } from '@/services';
 import { getAiRoute } from '@/services/ai-route';
-import ListToolbar from '@/components/ListToolbar';
+import { GAP } from '@/components/tokens';
 import { ArrowLeftOutlined, RedoOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Button, Input, Spin, Tooltip, Typography, message } from 'antd';
+import { Button, Input, Space, Spin, Tooltip, Typography, message } from 'antd';
 import { history, useSearchParams } from 'ice';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -115,49 +115,54 @@ export default function RouteConfig() {
     <div className={styles.routeConfig}>
       <Spin spinning={routeLoading || aiRouteLoading}>
         <PageContainer>
-          {/* 自定义白底页头已删除（顶栏已有标题，§3.19）；工具条统一 ListToolbar：
-              搜索左 / 添加插件+刷新右（峰巢形态）；返回导航与上下文说明并入左侧。 */}
-          <ListToolbar
-            search={
-              <>
-                {!!pageHeader.title && (
-                  <>
-                    <Button icon={<ArrowLeftOutlined />} onClick={handleBack} aria-label={t('misc.return')} />
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>{pageHeader.subTitle}</Typography.Text>
-                  </>
-                )}
-                <Input.Search
-                  allowClear
-                  value={keyword}
-                  onChange={(e) => setKeyword(e.target.value)}
-                  placeholder="搜索插件名称、标识或描述"
-                  aria-label="搜索插件"
-                  style={{ width: 280 }}
-                />
-              </>
-            }
-            extra={
-              <>
+          {/* 自定义白底页头已删除（顶栏已有标题，§3.19）；返回导航与上下文说明并入工具条左侧。
+              页面工具条去白底/固定高 64，主操作右对齐置顶（契约 §1.3.2）。 */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: GAP,
+              flexWrap: 'wrap',
+              marginBottom: GAP,
+            }}
+          >
+            <Space size={8}>
+              {!!pageHeader.title && (
+                <>
+                  <Button icon={<ArrowLeftOutlined />} onClick={handleBack} aria-label={t('misc.return')} />
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>{pageHeader.subTitle}</Typography.Text>
+                </>
+              )}
+            </Space>
+            <Space size={8} wrap>
+              <Input.Search
+                allowClear
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+                placeholder="搜索插件名称、标识或描述"
+                aria-label="搜索插件"
+                style={{ width: 280 }}
+              />
+              <Button
+                type="primary"
+                onClick={() => {
+                  wasmFormRef?.current?.open();
+                }}
+              >
+                {t('plugins.addPlugin')}
+              </Button>
+              <Tooltip title={t('misc.refresh', '刷新')}>
                 <Button
-                  type="primary"
+                  icon={<RedoOutlined />}
+                  aria-label={t('misc.refresh', '刷新')}
                   onClick={() => {
-                    wasmFormRef?.current?.open();
+                    listRef.current?.refresh();
                   }}
-                >
-                  {t('plugins.addPlugin')}
-                </Button>
-                <Tooltip title={t('misc.refresh', '刷新')}>
-                  <Button
-                    icon={<RedoOutlined />}
-                    aria-label={t('misc.refresh', '刷新')}
-                    onClick={() => {
-                      listRef.current?.refresh();
-                    }}
-                  />
-                </Tooltip>
-              </>
-            }
-          />
+                />
+              </Tooltip>
+            </Space>
+          </div>
           <PluginList
             onOpen={handleClickPlugin}
             data={routeDetail}
