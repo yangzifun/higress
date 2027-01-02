@@ -93,6 +93,28 @@ body {
   color: var(--hg-text);
 }
 
+/* 侧栏 logo 栏（VulnHub 56px 高、padding 0 20、底边线；logo 高 34、品牌字 15/600） */
+.hg-sider-logo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 56px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--hg-glass-border);
+}
+.hg-sider-logo img {
+  height: 34px;
+  width: auto;
+}
+.hg-sider-logo-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--hg-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* 单顶栏：隐藏每页重复的 page header */
 .ant-pro-page-container {
   background: transparent;

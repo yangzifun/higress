@@ -151,11 +151,19 @@ export default function Layout() {
         location={{
           pathname: location.pathname,
         }}
-        layout="side"
+        layout="mix"
+        navTheme="light"
         siderWidth={240}
         fixSiderbar
         fixedHeader
         collapsedButtonRender={false}
+        menuHeaderRender={(logoDom, titleDom) => (
+          <div className="hg-sider-logo">
+            {logoDom}
+            <span className="hg-sider-logo-name">{titleDom}</span>
+          </div>
+        )}
+        headerTitleRender={false}
         headerContentRender={() => (
           <span className="hg-header-title">{route && route.name ? t(route.name) : ''}</span>
         )}
